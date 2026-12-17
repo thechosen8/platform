@@ -117,3 +117,44 @@ Feature 002 is complete and 003 has its auth core and guests, so the details the
 
 - **Decision**: 004 needs from 003 only what is merged: the session by cookie or token (`resolveSession`), guests, the origin rule and the Redis rate limiter. Handles come from `profiles`; an identity without a profile cannot make or join a room (`401 SIGNED_OUT` for no session; a signed-in identity always has a profile since 003's wave 3).
 - **Rationale**: 003's remaining waves (email accounts, upgrade, profile pages, deletion) change nothing 004 reads. Deletion of an account that sits in a running match (003 edge case) is 003's hook; 004 subscribes to it in its last wave.
+
+## Choices made while building wave 3
+
+Made by the implementer of wave 3 (T002, T003, T004, T009) where the documents left a detail open (AGENTS.md, Open details). Each is the lead's to overrule.
+
+### Team tables in the lobby
+
+- **Decision**: The lobby has two layouts and no command to choose a team: no teams, or two teams that alternate by seat (seat 0 in team 0, seat 1 in team 1, seat 2 in team 0, and so on). A player chooses a side by choosing a seat, and a seated player who asks for another free seat moves to it (see below). `tableTeams(entry, options, seatCount)` picks the layout: a game with `teams: 'ffa'` gets none, a game with `teams: 'teams'` gets the two teams, and a game with `teams: 'both'` gets the first of the two, in that order, that its `setup` accepts for the options (tried through the engine's `initialState` with a fixed seed). `start` copies each seat's team into `MatchConfig.seats[].team`, so the config has a team for every seat or for none, as `checkConfig` asks, and the layout the game's own `setup` accepted.
+- **Rationale**: The lobby knows no game, so it cannot read the reference game's option `teams`. The engine contract gives a game no place to refuse a table before the match (section 13), and the reference game says which table its options need by throwing in `setup` (its rule R1); asking `setup` is the one game-neutral way to learn it. Protocol version 1 has no team command, and `LobbyState.seats[].team` already shows the side of every seat.
+- **Limits**: Uneven sides come only from an odd seat count; three or four teams, which the reference game allows, cannot be made in a room. A game with both kinds of table that accepts either for the same options gets no teams. Options for which the game sets up neither layout are refused with `ROOM_INVALID` (field `options`), at creation and in `settings`.
+- **Alternatives considered**: reading a member `teams` of the options (a convention about a game's options that the contract does not have); a team command in the lobby (a protocol change).
+
+### A seated player may take another free seat
+
+- **Decision**: `seat` from a seated player moves them to the free seat they ask for, in one step, and keeps the time they joined; asking for their own seat changes nothing and is accepted. The protocol's table names a visitor as the sender of `lobby.seat`.
+- **Rationale**: With teams by seat this is how a side is chosen. Leaving and sitting again would lose the place in the order of joining, and for a host alone in the room it would close the room. The protocol has no code for refusing it either.
+
+### What `settings` may change once players are seated
+
+- **Decision**: Everything it could change before: the options, the pace and whether spectators may watch. Nobody is unseated. When new options change the table (teams on or off), every seat gets the team of the new layout and its occupant stays. A `settings` command is checked in full before any of it is taken, so one bad field leaves the lobby as it was. The seat count cannot change (protocol contract, section 4).
+- **Rationale**: The seat count is fixed, so a seat always exists in the new table; unseating players for a change of variant would punish them for the host's click. Turning spectators off while spectators are connected is the room's to handle (wave 4); the lobby only holds the flag.
+
+### Bot levels
+
+- **Decision**: The levels a host can choose are the keys of the entry's `bots`, listed by `botLevels(entry)` from the weakest to the strongest (`strength` ascending), equally strong ones by their key. The lobby stores the key and the bot's `label`. A bot is put only on a free seat: changing a bot seat's level is clearing it and filling it again. Clearing an empty seat is accepted and changes nothing; clearing a player's seat is refused with `SEAT_TAKEN` (removing a player is `lobby.remove`).
+
+### The idle limit
+
+- **Decision**: `changedAt` is the time of the last accepted command that changed the lobby (a seat taken or given up, a bot, a removal, settings), and `closesAt` is `changedAt` plus 30 minutes. A refused command, a command that changed nothing and `tick` do not count as use. `tick` at or after `closesAt` in a waiting room answers `{ ok: true, changed: true, closed: 'idle' }` with the lobby's status `closed`; the seats, the host and `changedAt` stay as they were. Before that, and in a room that has started or closed, it answers with the same lobby and `changed: false`. Only `tick` closes an idle room: a command that arrives after `closesAt` but before the room's timer is carried out, and if it changes the lobby the room lives on.
+- **Rationale**: FR-006 and data-model.md (`matches.lobby_changed_at`, "closes 30 minutes after it, also across a restart"): the stored time and the rule give the same answer after a restart.
+
+### Smaller ones
+
+- **A room closed without a match answers every command** with `ROOM_INVALID` and `detail: { closed: 'empty' | 'idle' }`: the protocol has no code for it, and the room closes the connections anyway.
+- **The host cannot remove themselves** (`ROOM_INVALID`, `detail: { field: 'userId' }`): the host leaves with `lobby.leave`, which passes hosting on.
+- **`start` with a seed or host settings the engine refuses** answers `ROOM_INVALID` with `detail: { config: <the engine's code> }` and stays in the lobby; both come from the caller, never from a player.
+- **Hosting passes** to the remaining player with the earliest `joinedAt`, the lower seat first when two joined in the same millisecond. Bots never host and do not keep a room open.
+- **`ROOM_TOOL_GAMES`** is on only for the exact value `1`; any other value is off, not an error, so a mistyped value fails towards the live site's behaviour.
+- **`normaliseRoomCode`** drops every white-space character and hyphen, and upper-cases the letters a to z only, so no other character becomes a letter of the alphabet.
+- **`makeRoomCode`** takes a byte source (a function), not a fixed number of bytes: it reads 5 bits of a byte and draws again for the one value of 32 without a character, which needs more bytes now and then.
+- **fast-check** is a development dependency of `packages/platform` (the same version the property kit uses) for the lobby's property test.
