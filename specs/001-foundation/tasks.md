@@ -85,14 +85,14 @@ description: "Task list for 001-foundation"
 
 ### Tests for User Story 2
 
-- [ ] T023 [P] [US2] Create one fixture violation per rule (game rules importing a non-engine package, bots importing another game, UI importing the server, platform importing a game, a package importing an app, `Bun` used outside the adapter) under `packages/config/test/fixtures/violations/`, excluded from the main scan
-- [ ] T024 [US2] Test that runs the boundary check against the fixtures and asserts every rule fires with file, import and rule name in `packages/config/test/boundaries.test.ts` (SC-004)
+- [x] T023 [P] [US2] Create one fixture violation per rule (game rules importing a non-engine package, bots importing another game, UI importing the server, platform importing a game, a package importing an app, `Bun` used outside the adapter) under `packages/config/test/fixtures/violations/`, excluded from the main scan
+- [x] T024 [US2] Test that runs the boundary check against the fixtures and asserts every rule fires with file, import and rule name in `packages/config/test/boundaries.test.ts` (SC-004)
 
 ### Implementation for User Story 2
 
-- [ ] T025 [P] [US2] Write dependency-cruiser rules for FR-009 in `.dependency-cruiser.cjs`, including the single allowed type-only import of server route types by `packages/api-client`
-- [ ] T026 [P] [US2] Add ESLint `no-restricted-globals` for `Bun` with an override for `apps/server/src/runtime/bun.ts` in `eslint.config.js` (FR-010)
-- [ ] T027 [US2] Wire both into `bun run boundaries` in `package.json` and confirm the real repository passes
+- [x] T025 [P] [US2] Write dependency-cruiser rules for FR-009 in `.dependency-cruiser.cjs`, including the single allowed type-only import of server route types by `packages/api-client`
+- [x] T026 [P] [US2] Add ESLint `no-restricted-globals` for `Bun` with an override for `apps/server/src/runtime/bun.ts` in `eslint.config.js` (FR-010)
+- [x] T027 [US2] Wire both into `bun run boundaries` in `package.json` and confirm the real repository passes
 
 **Checkpoint**: User Stories 1 and 2 work; boundary failures block merges.
 
