@@ -1,0 +1,594 @@
+{
+  "$defs": {
+    "ClockSpec": {
+      "properties": {
+        "bankMs": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "firstTurnMs": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "incrementMs": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "matchCapMs": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turnMs": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "turnMs",
+        "bankMs",
+        "incrementMs"
+      ],
+      "type": "object"
+    },
+    "ConnectResponse": {
+      "properties": {
+        "expiresAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "ticket": {
+          "$ref": "#/$defs/Ticket"
+        },
+        "url": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "ticket",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "Controller": {
+      "enum": [
+        "human",
+        "autopilot",
+        "bot"
+      ],
+      "type": "string"
+    },
+    "CreateRoomRequest": {
+      "properties": {
+        "clockPreset": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "gameId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "options": {},
+        "seatCount": {
+          "maximum": 8,
+          "minimum": 2,
+          "type": "integer"
+        },
+        "spectatorsAllowed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "gameId",
+        "options",
+        "seatCount",
+        "clockPreset"
+      ],
+      "type": "object"
+    },
+    "CreateRoomResponse": {
+      "properties": {
+        "code": {
+          "maxLength": 16,
+          "minLength": 1,
+          "type": "string"
+        },
+        "matchId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "url": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "matchId",
+        "code",
+        "url"
+      ],
+      "type": "object"
+    },
+    "ErrorBody": {
+      "properties": {
+        "code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "detail": {},
+        "message": {
+          "maxLength": 1024,
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "HostSettings": {
+      "properties": {
+        "botBudgetMs": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "botReactMs": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "countdownMs": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "forfeitMissed": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "forfeitOfflineMs": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "resumeMinMs": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshotEvery": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "countdownMs",
+        "botBudgetMs",
+        "resumeMinMs",
+        "botReactMs",
+        "forfeitMissed",
+        "forfeitOfflineMs",
+        "snapshotEvery"
+      ],
+      "type": "object"
+    },
+    "LeaveHow": {
+      "enum": [
+        "resigned",
+        "forfeited",
+        "noShow"
+      ],
+      "type": "string"
+    },
+    "LeaveRecord": {
+      "properties": {
+        "acted": {
+          "type": "boolean"
+        },
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "how": {
+          "$ref": "#/$defs/LeaveHow"
+        },
+        "seat": {
+          "$ref": "#/$defs/Seat"
+        },
+        "step": {
+          "$ref": "#/$defs/Step"
+        }
+      },
+      "required": [
+        "seat",
+        "how",
+        "step",
+        "at",
+        "acted"
+      ],
+      "type": "object"
+    },
+    "MatchConfig": {
+      "properties": {
+        "clock": {
+          "$ref": "#/$defs/ClockSpec"
+        },
+        "gameId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "options": {},
+        "rulesVersion": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "seats": {
+          "items": {
+            "properties": {
+              "occupant": {
+                "oneOf": [
+                  {
+                    "properties": {
+                      "kind": {
+                        "const": "human",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "bot": {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "bot",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "bot"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "seat": {
+                "$ref": "#/$defs/Seat"
+              },
+              "team": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "seat",
+              "team",
+              "occupant"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "seed": {
+          "$ref": "#/$defs/Seed"
+        },
+        "settings": {
+          "$ref": "#/$defs/HostSettings"
+        },
+        "standInBot": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "v": {
+          "const": 1,
+          "type": "number"
+        }
+      },
+      "required": [
+        "v",
+        "gameId",
+        "rulesVersion",
+        "seats",
+        "options",
+        "clock",
+        "seed",
+        "standInBot",
+        "settings"
+      ],
+      "type": "object"
+    },
+    "MatchEnd": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/MatchEndRanked"
+        },
+        {
+          "$ref": "#/$defs/MatchEndAborted"
+        }
+      ]
+    },
+    "MatchEndAborted": {
+      "properties": {
+        "end": {
+          "const": "aborted",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 1024,
+          "type": "string"
+        }
+      },
+      "required": [
+        "end",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "MatchEndRanked": {
+      "properties": {
+        "end": {
+          "enum": [
+            "complete",
+            "cap",
+            "all-left"
+          ],
+          "type": "string"
+        },
+        "outcome": {},
+        "seed": {
+          "$ref": "#/$defs/Seed"
+        },
+        "step": {
+          "$ref": "#/$defs/Step"
+        }
+      },
+      "required": [
+        "end",
+        "step",
+        "outcome",
+        "seed"
+      ],
+      "type": "object"
+    },
+    "ReplayResponse": {
+      "properties": {
+        "config": {
+          "$ref": "#/$defs/MatchConfig"
+        },
+        "end": {
+          "$ref": "#/$defs/MatchEnd"
+        },
+        "leaves": {
+          "items": {
+            "$ref": "#/$defs/LeaveRecord"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/StepRecord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "config",
+        "steps",
+        "leaves",
+        "end"
+      ],
+      "type": "object"
+    },
+    "RoomInvalidDetail": {
+      "properties": {
+        "field": {
+          "enum": [
+            "gameId",
+            "options",
+            "seatCount",
+            "clockPreset"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "type": "object"
+    },
+    "RoomLookupResponse": {
+      "properties": {
+        "gameId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "matchId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "seatsFree": {
+          "maximum": 8,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "spectatorsAllowed": {
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "waiting",
+            "countdown",
+            "running"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "matchId",
+        "gameId",
+        "status",
+        "seatsFree",
+        "spectatorsAllowed"
+      ],
+      "type": "object"
+    },
+    "Seat": {
+      "maximum": 7,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "SeatLedger": {
+      "properties": {
+        "bankMs": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "controller": {
+          "$ref": "#/$defs/Controller"
+        },
+        "hasActed": {
+          "type": "boolean"
+        },
+        "incidents": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "missed": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "missedTotal": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seat": {
+          "$ref": "#/$defs/Seat"
+        }
+      },
+      "required": [
+        "seat",
+        "controller",
+        "bankMs",
+        "missed",
+        "missedTotal",
+        "hasActed",
+        "incidents"
+      ],
+      "type": "object"
+    },
+    "Seed": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "Step": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "StepRecord": {
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "batch": {
+          "items": {
+            "properties": {
+              "action": {},
+              "by": {
+                "enum": [
+                  "player",
+                  "bot",
+                  "default"
+                ],
+                "type": "string"
+              },
+              "seat": {
+                "$ref": "#/$defs/Seat"
+              }
+            },
+            "required": [
+              "seat",
+              "action",
+              "by"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "seats": {
+          "items": {
+            "$ref": "#/$defs/SeatLedger"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "step": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "step",
+        "at",
+        "batch",
+        "seats"
+      ],
+      "type": "object"
+    },
+    "Ticket": {
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "type": "string"
+    },
+    "Time": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Protocol version 1. POST /api/rooms: CreateRoomRequest, CreateRoomResponse. GET /api/rooms/:code: RoomLookupResponse. POST /api/matches/:id/connect: ConnectResponse. GET /api/matches/:id/replay: ReplayResponse. Every refusal: ErrorBody; the detail of a ROOM_INVALID: RoomInvalidDetail. Unknown keys are to be ignored. Values without a schema are the game's own.",
+  "protocol": 1,
+  "title": "CHOSEN8 room and match HTTP payloads"
+}
