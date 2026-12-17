@@ -1,4 +1,4 @@
-import { HANDLE_MIN_LENGTH, handleKey } from './format.ts';
+import { handleKey } from './format.ts';
 
 /** Generated guest handles start with this (research R2). */
 export const GUEST_HANDLE_PREFIX = 'guest-';
@@ -16,13 +16,14 @@ export function handleSkeleton(handle: string): string {
 }
 
 /**
- * Names nobody may take (spec FR-020), as skeletons. A handle is refused when its skeleton, or
- * its skeleton without trailing digits, is on this list.
+ * Names someone could pose as (spec FR-020), as skeletons: the platform, the game, staff, roles
+ * and the identities the system itself shows. A handle is refused when its skeleton is one of
+ * these, also with digits after it (`admin1`, `mod_2`, `bot7`).
  *
- * Kept by the platform: add a word here when a new route, role or system name appears.
- * `test/handles/reserved.test.ts` pins the whole list.
+ * Kept by the platform: add a name here when a new role or system identity appears.
+ * `test/handles/reserved.test.ts` pins both groups whole.
  */
-export const RESERVED_HANDLES: readonly string[] = [
+export const RESERVED_IMPERSONATION: readonly string[] = [
   // The platform and its first game.
   'chosen8',
   'thechosen8',
@@ -43,7 +44,6 @@ export const RESERVED_HANDLES: readonly string[] = [
   'moderator',
   'moderators',
   'staff',
-  'team',
   'owner',
   'operator',
   'root',
@@ -65,6 +65,18 @@ export const RESERVED_HANDLES: readonly string[] = [
   'hostmaster',
   'noreply',
 
+  // Identities the system itself shows.
+  'bot',
+  'bots',
+  'deleted',
+  'deletedplayer',
+];
+
+/**
+ * Routes and generic words, as skeletons. A handle is refused only when its skeleton is exactly
+ * one of these: `player` is reserved, `player1` is an ordinary handle that impersonates nobody.
+ */
+export const RESERVED_GENERIC: readonly string[] = [
   // Routes and addresses.
   'api',
   'ws',
@@ -112,13 +124,12 @@ export const RESERVED_HANDLES: readonly string[] = [
   'export',
   'delete',
 
-  // Names the interface uses for someone who is not an account.
+  // Generic words the interface uses.
+  'team',
   'guest',
   'guests',
   'anonymous',
   'anon',
-  'deleted',
-  'deletedplayer',
   'unknown',
   'nobody',
   'everyone',
@@ -126,8 +137,6 @@ export const RESERVED_HANDLES: readonly string[] = [
   'none',
   'null',
   'undefined',
-  'bot',
-  'bots',
   'player',
   'players',
   'spectator',
@@ -136,24 +145,26 @@ export const RESERVED_HANDLES: readonly string[] = [
   'self',
 ];
 
+/** Every reserved name: both groups. */
+export const RESERVED_HANDLES: readonly string[] = [...RESERVED_IMPERSONATION, ...RESERVED_GENERIC];
+
 /** The platform's and the game's names: refused anywhere inside a handle's skeleton. */
 export const RESERVED_ANYWHERE: readonly string[] = ['chosen8', 'thechosen8', 'lanternreach'];
 
 const reserved: ReadonlySet<string> = new Set(RESERVED_HANDLES);
+const impersonation: ReadonlySet<string> = new Set(RESERVED_IMPERSONATION);
 
 /**
  * True for a handle no account may take:
  * - its skeleton starts with `guest`;
  * - its skeleton contains the platform's or the game's name;
- * - its skeleton is on the list;
- * - its skeleton without trailing digits is on the list (`admin1`, `mod_2`). This last rule skips
- *   listed names shorter than a handle can be (`u`, `me`, `ws`), so `me2` stays free.
+ * - its skeleton is a reserved name of either group;
+ * - its skeleton without trailing digits is a name someone could pose as (`admin1`, `mod_2`).
  */
 export function isReservedHandle(handle: string): boolean {
   const skeleton = handleSkeleton(handle);
   if (skeleton.startsWith(GUEST_SKELETON_PREFIX)) return true;
   if (RESERVED_ANYWHERE.some((name) => skeleton.includes(name))) return true;
   if (reserved.has(skeleton)) return true;
-  const withoutDigits = skeleton.replace(/[0-9]+$/, '');
-  return withoutDigits.length >= HANDLE_MIN_LENGTH && reserved.has(withoutDigits);
+  return impersonation.has(skeleton.replace(/[0-9]+$/, ''));
 }
