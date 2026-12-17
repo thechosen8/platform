@@ -198,6 +198,17 @@ describe('FR-009 import boundary rules (dependency-cruiser)', () => {
       expect(violations.filter((v) => v.rule.name === alone)).toHaveLength(3);
       expect(violations.filter((v) => v.from.endsWith('packages/engine/src/good.ts'))).toEqual([]);
 
+      // 4e. The protocol imports only zod and itself (004 T001): no other npm package, no built-in,
+      // no workspace package by name or by path
+      const zodOnly = 'protocol-imports-only-zod';
+      expect(findViolation('packages/protocol/src/bad-workspace.ts', '@chosen8/engine', zodOnly)).toBeDefined();
+      expect(findViolation('packages/protocol/src/bad-relative.ts', 'packages/engine/src/good.ts', zodOnly)).toBeDefined();
+      expect(findViolation('packages/protocol/src/bad-npm.ts', 'hono', zodOnly)).toBeDefined();
+      expect(findViolation('packages/protocol/src/bad-builtin.ts', 'crypto', zodOnly)).toBeDefined();
+      expect(violations.filter((v) => v.rule.name === zodOnly)).toHaveLength(4);
+      expect(violations.filter((v) => v.from.endsWith('packages/protocol/src/good.ts'))).toEqual([]);
+      expect(violations.filter((v) => v.from.endsWith('packages/protocol/src/own.ts'))).toEqual([]);
+
       // 5. Non-api-client package importing an app
       expect(
         findViolation(

@@ -10,7 +10,7 @@
     "tools/*"
   ],
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json && tsc -p apps/server/tsconfig.json && tsc -p apps/worker/tsconfig.json && tsc -p packages/db/tsconfig.json && tsc -p packages/engine/tsconfig.json && tsc -p packages/engine-testkit/tsconfig.json && tsc -p packages/games-registry/tsconfig.json && tsc -p packages/platform/tsconfig.json && tsc -p packages/api-client/tsconfig.json && tsc -p packages/ui-kit/tsconfig.json && bun run --filter @chosen8/conquest-ui check && bun run --filter @chosen8/web check && bun run --filter @chosen8/demo check",
+    "typecheck": "tsc -p tsconfig.json && tsc -p apps/server/tsconfig.json && tsc -p apps/worker/tsconfig.json && tsc -p packages/db/tsconfig.json && tsc -p packages/engine/tsconfig.json && tsc -p packages/engine-testkit/tsconfig.json && tsc -p packages/games-registry/tsconfig.json && tsc -p packages/platform/tsconfig.json && tsc -p packages/protocol/tsconfig.json && tsc -p packages/api-client/tsconfig.json && tsc -p packages/ui-kit/tsconfig.json && bun run --filter @chosen8/conquest-ui check && bun run --filter @chosen8/web check && bun run --filter @chosen8/demo check",
     "test": "bun packages/config/run-workspace-tests.ts",
     "boundaries": "node --import ./packages/config/ts6-hook.mjs packages/config/node_modules/dependency-cruiser/bin/dependency-cruiser.mjs --config .dependency-cruiser.cjs apps packages games tools && bun run lint",
     "lint": "node packages/config/node_modules/eslint/bin/eslint.js --config eslint.config.js .",
@@ -18,6 +18,8 @@
     "db:migrate": "bun run --filter @chosen8/db db:migrate",
     "sim": "node tools/sim/run.ts",
     "originality": "node games/conquest/scripts/originality-scan.ts",
+    "schema:generate": "bun run --filter @chosen8/protocol schema:generate",
+    "schema:check": "bun run --filter @chosen8/protocol schema:check",
     "demo": "bun run --filter @chosen8/demo dev",
     "demo:build": "bun run --filter @chosen8/demo build",
     "demo:verify": "bun run --filter @chosen8/demo verify"
