@@ -20,6 +20,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 | Versioned migrations: one transaction each, under a lock, checked against the ledger; the one-shot `migrate` service | Built: 001 wave 5 |
 | Engine package: contract types, the frozen random source with its vectors, placements | Built: 002 wave 1 |
 | The game's interface as its own package (`games/conquest/ui`) | Built: 008 wave A1 |
+| The board on a phone and by keyboard: 44 px tap targets, arrow keys along links, letter shortcuts, a keyboard-only full match, still frames under reduced motion, guilds told apart without colour, the map filling tablet and desktop screens, rule numbers from the match's params | Built: 008 wave A2 (#24). The battle chips' tap targets on a phone are still under 44 px (T037, wave A3) |
 | The pure match host: clocks, absence and leaving, restart, replay functions | Built: 002 wave 3. Since #34 (T051) it also ends a match that outruns the game's `maxSteps`, and an `abort` for a game fault says which rules function failed |
 | Packages for accounts (`packages/platform`, `packages/api-client`, `packages/ui-kit`), the auth and mail libraries pinned and read against the plan; development mail, the accounts configuration, handle rules, the generated avatar, the mailer and its three templates | Built: 003 wave 1 |
 | The reference game (`games/refbid`): rules in two variants with teams, two bots, the registry with its first entry, whole matches under the host | Built: 002 wave 2 |
@@ -41,13 +42,13 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 | M4 | [005 Competitive play](../specs/005-competitive-play/spec.md): queue, settlement, ratings, history, replays, leaderboards | Crashing and retrying settlement gives exactly one rating event per player; every finished match replays | Needs tasks; after M3 |
 | M5 | [006 Social](../specs/006-social/spec.md): friends, blocks, chat, presence, notifications, badges | A block applies everywhere; badge backfill equals live awards | Needs tasks; after M4 |
 | M6 | [007 Safety and moderation](../specs/007-safety-moderation/spec.md): rate limits, reports, moderation, botting and collusion signals, account deletion, load | 2,000 sockets and 250 concurrent matches on a 4 vCPU / 8 GB VPS, p99 under 150 ms; 2-hour soak with memory growth under 10% | Needs tasks; after M5 |
-| M7 | [008 Lanternreach](../specs/008-lanternreach/spec.md) on the platform: rules package on the engine contract, board, balance, closed beta | Only additive changes to the engine; balance targets met; closed beta | Rules, bots and demo done; waves A1 and B1 to B3 merged, A2 in review (changes requested), A3 ready: [#2](https://github.com/thechosen8/platform/issues/2); the rest after M1 and M3 |
+| M7 | [008 Lanternreach](../specs/008-lanternreach/spec.md) on the platform: rules package on the engine contract, board, balance, closed beta | Only additive changes to the engine; balance targets met; closed beta | Rules, bots and demo done; waves A1, A2 and B1 to B3 merged, A3 ready: [#2](https://github.com/thechosen8/platform/issues/2); the rest after M1 and M3 |
 
 ## What can start now
 
 - **001 Foundation** ([#1](https://github.com/thechosen8/platform/issues/1)): wave 6 (backups proven to restore, and polish) is free now that waves 1 to 5 are merged.
 - **008 Lanternreach, two tracks** ([#2](https://github.com/thechosen8/platform/issues/2)):
-  - the game's interface: the package `games/conquest/ui` is merged (wave A1); the phone and keyboard board (wave A2) is in review and the Tide summary (wave A3) is free;
+  - the game's interface: the package `games/conquest/ui` (wave A1) and the phone and keyboard board (wave A2) are merged; the Tide summary (wave A3) is free;
   - rules package, balance and originality: the rules additions, the originality checks, the simulator measures and the draft 3 acceptance report are merged (waves B1 to B3); the acceptance task T047 stays open until the Bell 2 decision. Parts that need beta players wait for the beta. Every rule change needs simulation evidence in `games/conquest/RULES.md`, and the lead keeps that file.
 
 ## Splitting the work between agents

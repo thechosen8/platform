@@ -13,6 +13,7 @@ import type {
 } from '@chosen8/conquest-rules';
 import { guild } from './guilds.ts';
 import { placeName, sparksWord } from './describe.ts';
+import { SPARK_CAP } from './rulesText.ts';
 
 export type StepKind = 'kindle' | 'depart' | 'clash' | 'arrive' | 'scatter';
 
@@ -227,7 +228,7 @@ export function buildSteps(before: MatchState, events: readonly TideEvent[], me:
     const st = blank('scatter', 'Scatter', shards, braced);
     st.scatters = scatters;
     const lost = scatters.reduce((n, s) => n + s.lost, 0);
-    st.caption = `${sparksWord(lost)} above the cap of 8 scatter into the dark.`;
+    st.caption = `${sparksWord(lost)} above the cap of ${SPARK_CAP} scatter into the dark.`;
     st.beats = 0.9;
     steps.push(st);
   }
