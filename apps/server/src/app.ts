@@ -4,7 +4,7 @@ import type { RateLimiter } from '@chosen8/platform/ratelimit';
 import { Hono } from 'hono';
 import { errorResponse } from './errors.ts';
 import type { HealthChecker } from './health.ts';
-import { crossOriginAccess, originGuard, sessionMiddleware, type AppEnv } from './middleware/session.ts';
+import { crossOriginAccess, noStore, originGuard, sessionMiddleware, type AppEnv } from './middleware/session.ts';
 import { authRoutes } from './routes/auth.ts';
 import { meRoutes } from './routes/me.ts';
 import type { RuntimeName } from './runtime/adapter.ts';
@@ -78,6 +78,7 @@ export function createApp(options: AppOptions) {
         snapshot.ok ? 200 : 503,
       );
     })
+    .use(`${AUTH_BASE_PATH}/*`, noStore())
     .use('/api/*', crossOriginAccess(allowedOrigins))
     .use('/api/*', originGuard(allowedOrigins))
     .use('/api/*', sessionMiddleware({ auth, db, libraryPathPrefix: `${AUTH_BASE_PATH}/`, lastSeen, log }))

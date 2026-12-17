@@ -14,13 +14,17 @@ for (const runtime of selectedRuntimes()) {
 
     beforeAll(async () => {
       app = await startAccountsServer(runtime);
+      app.secrets.push('not the made-up password', 'another made-up passphrase');
     }, 60_000);
 
     afterAll(async () => {
       await app?.stop();
     }, 30_000);
 
-    const change = (newEmail: unknown, cookie?: string, headers?: Record<string, string>) => app.post('/api/auth/change-email', { newEmail }, cookie, headers);
+    const change = (newEmail: unknown, cookie?: string, headers?: Record<string, string>, currentPassword: unknown = PASSWORD) =>
+      app.post('/api/auth/change-email', { newEmail, currentPassword }, cookie, headers);
+    const pendingLinks = async (userId: string) =>
+      (await app.sql<Array<{ n: number }>>`select count(*)::int as n from verification where identifier = ${`c8-email-link-of:${userId}`}`)[0]?.n;
     const verify = (token: string, cookie?: string) => app.post('/api/auth/verify-email', { token }, cookie);
     const ownAccount = async (cookie: string) => (await (await app.request('/api/me/account', { headers: { cookie } })).json()) as { email: string | null; emailVerified: boolean };
     const stored = async (userId: string) => (await app.sql<Array<{ email: string; email_verified: boolean }>>`select email, email_verified from "user" where id = ${userId}`)[0];
@@ -161,6 +165,61 @@ for (const runtime of selectedRuntimes()) {
       expect(await stored(account.userId)).toEqual({ email: account.email, email_verified: false });
     });
 
+    it('asks for the password again: without it, or with a wrong one, nothing is mailed and nothing is pending (finding 8)', async () => {
+      const account = await app.newAccount();
+      await waitForMails(account.email);
+      const newEmail = freshEmail('wanted');
+      for (const password of ['not the made-up password', '', null, 12, 'p'.repeat(129)]) {
+        await expectRefused(await change(newEmail, account.cookie, undefined, password), 400, 'INVALID_PASSWORD');
+      }
+      // Five wrong ones in a minute: the account's bucket is full, as after five wrong sign-ins.
+      await expectRefused(await change(newEmail, account.cookie), 429, 'RATE_LIMITED');
+      await expectRefused(await app.signIn(account.email, PASSWORD), 429, 'RATE_LIMITED');
+      expect(await mailsTo(newEmail)).toEqual([]);
+      expect(await mailsTo(account.email)).toHaveLength(1);
+      expect(await pendingLinks(account.userId)).toBe(1);
+      expect(await stored(account.userId)).toEqual({ email: account.email, email_verified: false });
+    });
+
+    it('counts only the wrong passwords: a right one between them is given back', async () => {
+      const account = await app.newAccount();
+      const wrong = () => change(freshEmail('wanted'), account.cookie, undefined, 'not the made-up password');
+      for (let i = 0; i < 4; i += 1) await expectRefused(await wrong(), 400, 'INVALID_PASSWORD');
+      expect((await change(freshEmail('wanted'), account.cookie)).status).toBe(200);
+      // An address that is none costs no attempt either.
+      await expectRefused(await change('not an address', account.cookie, undefined, 'not the made-up password'), 400, 'INVALID_EMAIL');
+      await expectRefused(await wrong(), 400, 'INVALID_PASSWORD');
+      await expectRefused(await wrong(), 429, 'RATE_LIMITED');
+    });
+
+    it('a pending change ends when the other devices are signed out, and when the password is changed (finding 2)', async () => {
+      for (const takeBack of ['revoke-other-sessions', 'revoke-sessions', 'change-password'] as const) {
+        const account = await app.newAccount();
+        const bystander = await app.newAccount();
+        const wanted = freshEmail('stolen');
+        expect((await change(wanted, account.cookie)).status).toBe(200);
+        const token = await app.verifyToken(wanted);
+        const others = freshEmail('fine');
+        expect((await change(others, bystander.cookie)).status).toBe(200);
+        const othersToken = await app.verifyToken(others);
+
+        // A refused one ends nothing.
+        expect((await app.post(`/api/auth/${takeBack}`, { currentPassword: 'not the made-up password', newPassword: 'another made-up passphrase' }, account.cookie, { origin: 'https://elsewhere.example.test' })).status).toBe(403);
+        if (takeBack === 'change-password') expect((await app.post('/api/auth/change-password', { currentPassword: 'not the made-up password', newPassword: 'another made-up passphrase' }, account.cookie)).status).toBe(400);
+        expect(await pendingLinks(account.userId), takeBack).toBe(1);
+
+        const body = takeBack === 'change-password' ? { currentPassword: PASSWORD, newPassword: 'another made-up passphrase' } : {};
+        const done = await app.post(`/api/auth/${takeBack}`, body, account.cookie);
+        expect(done.status, takeBack).toBe(200);
+        expect(await pendingLinks(account.userId), takeBack).toBe(0);
+        await expectRefused(await verify(token), 400, 'INVALID_TOKEN');
+        expect((await stored(account.userId))?.email, takeBack).toBe(account.email);
+        // Somebody else's pending change is theirs.
+        expect((await verify(othersToken)).status, takeBack).toBe(200);
+        expect((await stored(bystander.userId))?.email).toBe(others);
+      }
+    });
+
     it('is for a signed-in account only: not a guest, not a signed-out cookie, not another origin', async () => {
       const newEmail = freshEmail('nobody');
       await expectRefused(await change(newEmail), 401, 'UNAUTHENTICATED');
@@ -168,8 +227,14 @@ for (const runtime of selectedRuntimes()) {
       await expectRefused(await change(newEmail, guest.cookie), 403, 'GUEST_USE_UPGRADE');
 
       const account = await app.newAccount();
-      const crossOrigin = await change(newEmail, account.cookie, { origin: 'https://elsewhere.example.test' });
-      expect(crossOrigin.status).toBe(403);
+      await expectRefused(await change(newEmail, account.cookie, { origin: 'https://elsewhere.example.test' }), 403, 'ORIGIN_NOT_ALLOWED');
+      // A body that does not say it is JSON is not read: no address is found in it.
+      const asText = await fetch(`${app.server.url}/api/auth/change-email`, {
+        method: 'POST',
+        headers: { origin: app.webOrigin, cookie: account.cookie, 'content-type': 'text/plain' },
+        body: JSON.stringify({ newEmail, currentPassword: PASSWORD }),
+      });
+      await expectRefused(asText, 400, 'INVALID_EMAIL');
 
       expect((await app.post('/api/auth/sign-out', {}, account.cookie)).status).toBe(200);
       await expectRefused(await change(newEmail, account.cookie), 401, 'UNAUTHENTICATED');

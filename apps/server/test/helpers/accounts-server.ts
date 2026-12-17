@@ -128,11 +128,17 @@ export interface AccountsServer {
   /** `POST /api/auth/sign-in/anonymous` from the web origin and `address` (a fresh one unless given). */
   guestSignIn(address?: string | null, headers?: Record<string, string>): Promise<Response>;
   newGuest(address?: string): Promise<SignedIn>;
-  /** Signs up (which signs nobody in) and then signs in with the password. */
+  /**
+   * Signs up (which signs nobody in) and then signs in with the password, from `address` (a
+   * fresh one unless given). The sign-up itself always comes from a fresh address: sign-ups
+   * are limited to 5 an hour per address, and a local Redis outlives a test run.
+   */
   newAccount(address?: string): Promise<SignedIn & { email: string; handle: string }>;
   signUp(body: unknown, headers?: Record<string, string>): Promise<Response>;
   /** `POST /api/auth/sign-in/email` from the web origin and `address` (a fresh one unless given). */
   signIn(email: string, password?: string, address?: string | null, headers?: Record<string, string>): Promise<Response>;
+  /** `POST /api/auth/request-password-reset` from the web origin and `address` (a fresh one unless given). */
+  askReset(email: unknown, address?: string | null): Promise<Response>;
   /** A JSON `POST` from the web origin, with the session cookie when one is given. */
   post(path: string, body: unknown, cookie?: string, headers?: Record<string, string>): Promise<Response>;
   /** The token of the newest verification link mailed to `address`. */
@@ -222,6 +228,8 @@ function build(scratch: ScratchDatabase, sql: ReturnType<typeof postgres>, serve
   const signUp: AccountsServer['signUp'] = (body, headers = {}) => post('/api/auth/sign-up/email', body, undefined, { 'x-forwarded-for': freshAddress(), ...headers });
   const signIn: AccountsServer['signIn'] = (email, password = PASSWORD, address = freshAddress(), headers = {}) =>
     post('/api/auth/sign-in/email', { email, password }, undefined, { ...(address === null ? {} : { 'x-forwarded-for': address }), ...headers });
+  const askReset: AccountsServer['askReset'] = (email, address = freshAddress()) =>
+    post('/api/auth/request-password-reset', { email }, undefined, address === null ? {} : { 'x-forwarded-for': address });
   const tokenIn = async (address: string, count: number, pattern: RegExp): Promise<string> => {
     const [newest] = await waitForMails(address, count);
     const token = pattern.exec(newest?.text ?? '')?.[1] ?? '';
@@ -241,6 +249,7 @@ function build(scratch: ScratchDatabase, sql: ReturnType<typeof postgres>, serve
     post,
     signUp,
     signIn,
+    askReset,
     verifyToken: (address, count = 1) => tokenIn(address, count, VERIFY_LINK),
     resetToken: (address, count = 1) => tokenIn(address, count, RESET_LINK),
     async newGuest(address) {
@@ -253,7 +262,7 @@ function build(scratch: ScratchDatabase, sql: ReturnType<typeof postgres>, serve
       seq += 1;
       const email = freshEmail(`player-${server.runtime}-${seq}`);
       const handle = freshHandle();
-      expect((await signUp(signUpBody(email, { handle }), { 'x-forwarded-for': address })).status).toBe(200);
+      expect((await signUp(signUpBody(email, { handle }))).status).toBe(200);
       const response = await signIn(email, PASSWORD, address);
       expect(response.status).toBe(200);
       const body = (await response.json()) as { user: { id: string } };

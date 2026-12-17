@@ -22,6 +22,8 @@ export const ERRORS = {
   INVALID_EMAIL: { status: 400, message: 'Use another email address.' },
   /** An email change to the address the account already has. */
   EMAIL_UNCHANGED: { status: 400, message: 'That is the address your account already has.' },
+  /** A wrong current password where one is asked for again (an email change). The library's own code on a password change. */
+  INVALID_PASSWORD: { status: 400, message: 'That is not your current password.' },
   /** A new verification link asked for by an account whose address is confirmed. */
   EMAIL_ALREADY_VERIFIED: { status: 400, message: 'Your email address is already confirmed.' },
   /** What a guest is told where an account is needed: the guest upgrades instead (research.md D1). */

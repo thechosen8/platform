@@ -14,9 +14,17 @@ const address = (label: string) => `${label}-${(seq += 1)}-${Date.now()}@example
 
 describe.skipIf(skipDatabaseTests)('sign-up with email and password (T035, T036)', () => {
   let fixture: AuthFixture;
+  /** What the server's limit of one notice an hour per address would answer; asked with the address. */
+  let allowNotice: (email: string) => Promise<boolean> = async () => true;
+  const noticeAsked: string[] = [];
 
   beforeAll(async () => {
-    fixture = await createAuthFixture();
+    fixture = await createAuthFixture({
+      allowSignUpNotice: async (email) => {
+        noticeAsked.push(email);
+        return allowNotice(email);
+      },
+    });
   }, 60_000);
 
   afterAll(async () => {
@@ -78,7 +86,7 @@ describe.skipIf(skipDatabaseTests)('sign-up with email and password (T035, T036)
     expect(signIn.status).toBe(200);
   });
 
-  it('answers a known address exactly as a new one, and writes and mails nothing for it', async () => {
+  it('answers a known address exactly as a new one, writes nothing for it, and mails its owner a notice without a link that does anything', async () => {
     const taken = address('Taken');
     expect((await signUp(signUpBody(taken))).status).toBe(200);
     await fixture.mailTo(taken.toLowerCase());
@@ -100,7 +108,13 @@ describe.skipIf(skipDatabaseTests)('sign-up with email and password (T035, T036)
     const after = await counts();
     // Only the fresh address added rows: one user, one password, one profile, its link (two rows).
     expect(after).toEqual({ users: before.users + 1, accounts: before.accounts + 1, profiles: before.profiles + 1, sessions: before.sessions, links: before.links + 2 });
-    expect(fixture.mailer.sent.slice(mailsBefore).map((message) => message.to)).toEqual([expect.stringMatching(/^fresh-/)]);
+    const sent = fixture.mailer.sent.slice(mailsBefore);
+    expect(sent.map((message) => message.to).sort()).toEqual([expect.stringMatching(/^fresh-/), taken.toLowerCase()].sort());
+    const notice = sent.find((message) => message.to === taken.toLowerCase());
+    expect(notice?.subject).toMatch(/already have/i);
+    expect(notice?.text.match(/https?:\/\/\S+/g)).toEqual(['http://127.0.0.1:3000/signin', 'http://127.0.0.1:3000/reset']);
+    // The limit is asked with the address as stored, whatever its spelling in the request.
+    expect(noticeAsked.at(-1)).toBe(taken.toLowerCase());
     // The owner's password is still the owner's.
     expect((await db().select().from(account).where(eq(account.userId, owner?.id ?? '')))[0]?.password).toBe(credential?.password);
     expect((await fixture.post(new Browser(), '/sign-in/email', { email: taken, password: 'another-password-2' })).status).toBe(401);
@@ -198,6 +212,80 @@ describe.skipIf(skipDatabaseTests)('sign-up with email and password (T035, T036)
     expect(((await held.json()) as { code: string }).code).toBe('HANDLE_TAKEN');
     await db().execute(`update handle_holds set held_until = now() - interval '1 second' where handle_lower = '${handle}'`);
     expect((await signUp(signUpBody(address('held'), { handle }))).status).toBe(200);
+  });
+
+  it('mails the owner of a known address nothing when the limit says no or cannot count, and answers the same', async () => {
+    const taken = address('quiet');
+    expect((await signUp(signUpBody(taken))).status).toBe(200);
+    await fixture.mailTo(taken);
+    const mailsBefore = fixture.mailer.sent.length;
+    const logsBefore = fixture.logs.length;
+    try {
+      allowNotice = async () => false;
+      const refused = await signUp(signUpBody(taken));
+      allowNotice = async () => {
+        throw new Error(`made-up failure for ${taken}`);
+      };
+      const failed = await signUp(signUpBody(taken));
+      for (const response of [refused, failed]) {
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ status: true });
+      }
+    } finally {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      allowNotice = async () => true;
+    }
+    expect(fixture.mailer.sent.length).toBe(mailsBefore);
+    // The failure is logged by its name only.
+    const logged = fixture.logs.slice(logsBefore).join('\n');
+    expect(logged).toContain('sign_up_notice_not_sent');
+    expect(logged).not.toContain(taken);
+    expect(logged).not.toContain('made-up failure');
+  });
+
+  it('asks for no notice for a new address, nor for a sign-up that is refused', async () => {
+    const taken = address('asked');
+    expect((await signUp(signUpBody(taken))).status).toBe(200);
+    const asked = noticeAsked.length;
+    expect((await signUp(signUpBody(address('other')))).status).toBe(200);
+    expect((await signUp(signUpBody(taken, { handle: 'ab' }))).status).toBe(422);
+    expect((await signUp(signUpBody(taken, { ageConfirmed: false }))).status).toBe(422);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(noticeAsked.length).toBe(asked);
+  });
+
+  it('answers two sign-ups for one new address at the same moment alike: one account, one mail, no notice', async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const email = address('twice');
+      const before = await counts();
+      const mailsBefore = fixture.mailer.sent.length;
+      const asked = noticeAsked.length;
+      const answers = await Promise.all([signUp(signUpBody(email)), signUp(signUpBody(email)), signUp(signUpBody(email.toUpperCase()))]);
+      const seen = await Promise.all(answers.map(async (response) => ({ status: response.status, body: await response.text(), headers: [...response.headers.keys()].sort() })));
+      expect(seen[0]).toMatchObject({ status: 200, body: JSON.stringify({ status: true }) });
+      expect(seen[1]).toEqual(seen[0]);
+      expect(seen[2]).toEqual(seen[0]);
+      await fixture.mailTo(email, mailsBefore);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(await counts()).toEqual({ users: before.users + 1, accounts: before.accounts + 1, profiles: before.profiles + 1, sessions: before.sessions, links: before.links + 2 });
+      // One verification mail. A sign-up that found the account already there (it came a moment
+      // later) may have asked for the notice; one that lost the race at the index did not.
+      const sent = fixture.mailer.sent.slice(mailsBefore);
+      expect(sent.filter((message) => /confirm/i.test(message.subject))).toHaveLength(1);
+      expect(noticeAsked.length - asked).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it.each([
+    ['a form', 'application/x-www-form-urlencoded'],
+    ['plain text', 'text/plain'],
+    ['no type', ''],
+  ])('reads a body sent as %s not at all: 400 BAD_REQUEST, nothing written', async (_name, contentType) => {
+    const before = await counts();
+    const response = await fixture.post(new Browser(), '/sign-up/email', signUpBody(address('typed')), { 'content-type': contentType });
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { code: string }).code).toBe('BAD_REQUEST');
+    expect(await counts()).toEqual(before);
   });
 
   it('refuses the library\'s sign-up when it is reached without the wrapper, and creates nothing', async () => {

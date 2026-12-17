@@ -26,7 +26,15 @@ const NOTICES: Readonly<Record<string, string>> = {
 const EMAIL_TEXTS: Readonly<Record<string, string>> = {
   INVALID_EMAIL: 'Enter an email address you can read mail at.',
   EMAIL_UNCHANGED: 'That is your address already.',
-  RATE_LIMITED: 'A mail was sent a moment ago. Wait a minute before asking for another.',
+  INVALID_PASSWORD: 'That is not your password.',
+  RATE_LIMITED: 'Too many attempts, or a mail was sent a moment ago. Wait a minute, then try again.',
+};
+
+/** The field of the email form a refusal is about. */
+const EMAIL_FIELDS: Readonly<Record<string, string>> = {
+  INVALID_EMAIL: 'newEmail',
+  EMAIL_UNCHANGED: 'newEmail',
+  INVALID_PASSWORD: 'emailPassword',
 };
 
 const PASSWORD_TEXTS: Readonly<Record<string, readonly ['current' | 'new' | 'form', string]>> = {
@@ -75,17 +83,19 @@ async function simple(event: RequestEvent, path: string, done: string, form: 're
 
 export const actions: Actions = {
   email: async (event) => {
-    const newEmail = field(await event.request.formData(), 'newEmail').trim();
-    const answer = await post(event, '/api/auth/change-email', { newEmail });
+    const form = await event.request.formData();
+    const newEmail = field(form, 'newEmail').trim();
+    // The server asks for the password again before it changes where the account's mail goes.
+    // It is never sent back to the page.
+    const answer = await post(event, '/api/auth/change-email', { newEmail, currentPassword: field(form, 'emailPassword') });
     if (answer.status === 200) redirect(303, '/settings/account?done=email');
     signedOut(answer);
-    const own = EMAIL_TEXTS[answer.code];
-    const onField = answer.code === 'INVALID_EMAIL' || answer.code === 'EMAIL_UNCHANGED';
+    const onField = Object.hasOwn(EMAIL_FIELDS, answer.code) ? (EMAIL_FIELDS[answer.code] ?? '') : '';
     return fail(answer.status === 429 ? 429 : 400, {
       form: 'email' as const,
       newEmail,
-      errors: (onField ? { newEmail: own ?? '' } : {}) as Record<string, string>,
-      problem: onField ? '' : refusalText(answer.code, EMAIL_TEXTS),
+      errors: (onField !== '' ? { [onField]: EMAIL_TEXTS[answer.code] ?? '' } : {}) as Record<string, string>,
+      problem: onField !== '' ? '' : refusalText(answer.code, EMAIL_TEXTS),
     });
   },
 

@@ -14,6 +14,14 @@ export const actions: Actions = {
     const answer = await post(event, '/api/auth/request-password-reset', { email });
     // The server answers the same whether the address has an account; so does this page.
     if (answer.status === 200) redirect(303, '/reset?done=sent');
-    return fail(400, { email, problem: refusalText(answer.code, { INVALID_EMAIL: 'Enter your email address.', BAD_REQUEST: 'Enter your email address.' }) });
+    return fail(answer.status === 429 ? 429 : 400, {
+      email,
+      problem: refusalText(answer.code, {
+        INVALID_EMAIL: 'Enter your email address.',
+        BAD_REQUEST: 'Enter your email address.',
+        // Five requests an hour from one network.
+        RATE_LIMITED: 'Too many requests from this network. Try again later.',
+      }),
+    });
   },
 };

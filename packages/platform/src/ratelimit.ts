@@ -16,14 +16,29 @@ export interface RateLimit {
   readonly windowMs: number;
 }
 
-export type LimitName = 'guestCreation' | 'signIn' | 'signInAccount' | 'signInAccountFromAddress' | 'verificationResend' | 'upgrade';
+export type LimitName =
+  | 'guestCreation'
+  | 'signUp'
+  | 'signUpNotice'
+  | 'signIn'
+  | 'signInAccount'
+  | 'signInAccountFromAddress'
+  | 'resetRequest'
+  | 'resetRequestAccount'
+  | 'verificationResend'
+  | 'upgrade';
 
 const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
 
 /** The spec's numbers. A deployment may change a number, never switch a limit off. */
 export const DEFAULT_LIMITS: Readonly<Record<LimitName, RateLimit>> = {
   /** Guests per network address (FR-003). */
-  guestCreation: { name: 'guest-creation', limit: 3, windowMs: 60 * MINUTE_MS },
+  guestCreation: { name: 'guest-creation', limit: 3, windowMs: HOUR_MS },
+  /** Accounts asked for with email and password, per client address (review of PR #38, finding 4). */
+  signUp: { name: 'sign-up', limit: 5, windowMs: HOUR_MS },
+  /** Notices to the owner of an address someone tried to sign up with again, per address (finding 7). */
+  signUpNotice: { name: 'sign-up-notice', limit: 1, windowMs: HOUR_MS },
   // Failed sign-in attempts (FR-011) are counted in three buckets, and an attempt is refused when
   // one of them is full. These three lines are the only place the numbers stand, so the owner's
   // answer on locking an account for everyone (research.md D8) changes values here and no code:
@@ -36,6 +51,10 @@ export const DEFAULT_LIMITS: Readonly<Record<LimitName, RateLimit>> = {
   signInAccount: { name: 'sign-in-account', limit: 5, windowMs: MINUTE_MS },
   /** Failed attempts on one account from one client address. */
   signInAccountFromAddress: { name: 'sign-in-account-address', limit: 5, windowMs: MINUTE_MS },
+  /** Password reset requests from one client address, whatever the account (finding 4). */
+  resetRequest: { name: 'reset-request', limit: 5, windowMs: HOUR_MS },
+  /** Reset mails per account asked for; past it the answer stays the same and nothing is mailed (finding 4). */
+  resetRequestAccount: { name: 'reset-request-account', limit: 3, windowMs: HOUR_MS },
   /** Verification mails per account (FR-008). */
   verificationResend: { name: 'verification-resend', limit: 1, windowMs: MINUTE_MS },
   /** Upgrade attempts, per guest and per address, like sign-in (research.md D8). */

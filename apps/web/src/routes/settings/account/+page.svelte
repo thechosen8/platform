@@ -45,7 +45,7 @@
       {#if problemOf('email') !== ''}
         <p class="problem" role="alert" data-testid="email-problem">{problemOf('email')}</p>
       {/if}
-      <form method="POST" action="?/email" use:enhance>
+      <form method="POST" action="?/email" use:enhance={withoutPasswords}>
         <Field
           name="newEmail"
           label="New email address"
@@ -55,6 +55,16 @@
           required
           value={form?.newEmail ?? ''}
           error={errors['newEmail'] ?? ''}
+        />
+        <Field
+          name="emailPassword"
+          label="Your password"
+          hint="We ask for it again before changing where your mail goes."
+          type="password"
+          autocomplete="current-password"
+          required
+          maxlength={PASSWORD_MAX_LENGTH}
+          error={errors['emailPassword'] ?? ''}
         />
         <button type="submit">Change address</button>
       </form>

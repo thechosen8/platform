@@ -5,6 +5,7 @@ import * as z from 'zod';
 import { isOneAddress } from '../mail/mailer.ts';
 import type { AccountMail } from './account-mail.ts';
 import { issueEmailLink } from './email-links.ts';
+import { EMAIL_CHANGE_FLOOR_MS, heldUntil } from './floor.ts';
 import { isPlaceholderEmail } from './placeholder.ts';
 import type { SessionIdentity } from './session.ts';
 
@@ -15,6 +16,8 @@ import type { SessionIdentity } from './session.ts';
 export interface EmailFlowDeps {
   readonly db: Database;
   readonly mail: AccountMail;
+  /** `EMAIL_CHANGE_FLOOR_MS` unless given; tests of other things may shorten it. */
+  readonly emailChangeFloorMs?: number | undefined;
 }
 
 /** The longest address a mail server takes (RFC 5321). */
@@ -55,9 +58,11 @@ export async function resendVerification(deps: EmailFlowDeps, session: SessionId
  * Starts a change of the account's address: a verification link to the new address and a notice
  * to the old one. The address changes only when the link is used (`useEmailLink`).
  *
- * When the new address belongs to another account the answer is the same and the notice to the
- * old address is sent all the same; only the link is not. The asker reads the old address, so
- * anything that differed there would tell them whether the new one has an account (FR-010).
+ * When the new address belongs to another account the status and the body are the same and the
+ * notice to the old address is sent all the same; only the link is not made. Making the link
+ * takes several writes, so an answer for a free address would come later than one for a taken
+ * address: every accepted request is therefore answered no earlier than `EMAIL_CHANGE_FLOOR_MS`
+ * after it got here, as a sign-up is (FR-010; review of PR #38, finding 5).
  */
 export async function requestEmailChange(deps: EmailFlowDeps, session: SessionIdentity, newEmail: unknown): Promise<OwnAddressOutcome> {
   if (session.isGuest) return { ok: false, reason: 'guest' };
@@ -65,11 +70,16 @@ export async function requestEmailChange(deps: EmailFlowDeps, session: SessionId
   if (address === null) return { ok: false, reason: 'invalid-address' };
   if (address === session.email) return { ok: false, reason: 'unchanged' };
 
-  const [holder] = await deps.db.select({ id: user.id }).from(user).where(eq(user.email, address));
-  if (holder === undefined) {
-    const token = await issueEmailLink(deps.db, { userId: session.userId, kind: 'change', email: session.email, newEmail: address });
-    deps.mail.verification({ userId: session.userId, to: address, token });
+  const arrived = Date.now();
+  try {
+    const [holder] = await deps.db.select({ id: user.id }).from(user).where(eq(user.email, address));
+    if (holder === undefined) {
+      const token = await issueEmailLink(deps.db, { userId: session.userId, kind: 'change', email: session.email, newEmail: address });
+      deps.mail.verification({ userId: session.userId, to: address, token });
+    }
+    deps.mail.emailChangeNotice({ userId: session.userId, to: session.email, newEmail: address });
+    return { ok: true };
+  } finally {
+    await heldUntil(arrived, deps.emailChangeFloorMs ?? EMAIL_CHANGE_FLOOR_MS);
   }
-  deps.mail.emailChangeNotice({ userId: session.userId, to: session.email, newEmail: address });
-  return { ok: true };
 }

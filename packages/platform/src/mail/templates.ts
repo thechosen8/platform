@@ -130,3 +130,19 @@ export function emailChangeNoticeMail(input: { readonly handle: string; readonly
     ),
   ]);
 }
+
+/**
+ * Sent to the owner of an address when someone tries to create an account with it again (review
+ * of PR #38, finding 7). It carries no link that does anything: it names the site's two pages to
+ * go to. The wording is a draft until the owner has read it.
+ */
+export function accountExistsMail(input: { readonly handle: string; readonly signInUrl: string; readonly resetUrl: string }): MailContent {
+  return compose(`You already have a ${PLATFORM_NAME} account`, input.handle, [
+    say(`Someone tried to create a ${PLATFORM_NAME} account with this email address. It already has one, so no new account was made and nothing about yours changed.`),
+    say(`If that was you, sign in instead:`),
+    { kind: 'link', url: link(input.signInUrl) },
+    say(`If you no longer know your password, set a new one here:`),
+    { kind: 'link', url: link(input.resetUrl) },
+    say(`If it was not you, you can ignore this message.`),
+  ]);
+}

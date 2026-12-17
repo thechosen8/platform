@@ -1,5 +1,6 @@
 import type { Database } from '@chosen8/db/client';
 import * as schema from '@chosen8/db/schema';
+import { and, eq } from 'drizzle-orm';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { anonymous } from 'better-auth/plugins/anonymous';
@@ -8,7 +9,8 @@ import type { Mailer } from '../mail/mailer.ts';
 import { RESET_LINK_HOURS } from '../mail/templates.ts';
 import { createAccountMail, type AccountMail } from './account-mail.ts';
 import { AUTH_BASE_PATH, CLIENT_ADDRESS_HEADER, COOKIE_PREFIX, SESSION_LIFETIME_SECONDS, SESSION_REFRESH_SECONDS } from './constants.ts';
-import { RESET_REQUEST_FLOOR_MS, RESET_REQUEST_PATH, withAnswerFloor } from './floor.ts';
+import { endEmailLinks, endResetLinks } from './email-links.ts';
+import { EMAIL_CHANGE_FLOOR_MS, RESET_REQUEST_FLOOR_MS, RESET_REQUEST_PATH, withAnswerFloor } from './floor.ts';
 import { createGuestHooks, guestSignInInOneTransaction } from './guest.ts';
 import { createUserInfoGate, refuseBeforeRoute } from './guards.ts';
 import { createLibraryLogger, type LogLine } from './log.ts';
@@ -17,13 +19,13 @@ import { noteCreatedUser, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, signUpInOneT
 export { ALREADY_SIGNED_IN, GUEST_USE_UPGRADE, ID_TOKEN_NOT_SUPPORTED, INVALID_EMAIL, UPGRADE_CONFLICT } from './guards.ts';
 export { createGuestProfile, GUEST_HANDLE_ATTEMPTS, GUEST_SIGN_IN_PATH, GuestHandleUnavailableError, guestSignInInOneTransaction, isGuestSignIn } from './guest.ts';
 export { AUTH_BASE_PATH, CLIENT_ADDRESS_HEADER, COOKIE_PREFIX, SESSION_LIFETIME_SECONDS, SESSION_REFRESH_SECONDS } from './constants.ts';
-export { createAccountMail, RESET_PAGE_PATH, VERIFY_PAGE_PATH } from './account-mail.ts';
+export { createAccountMail, RESET_PAGE_PATH, SIGN_IN_PAGE_PATH, VERIFY_PAGE_PATH } from './account-mail.ts';
 export type { AccountMail, AccountMailOptions } from './account-mail.ts';
 export { requestEmailChange, resendVerification, storableAddress } from './email-flows.ts';
 export type { EmailFlowDeps, OwnAddressOutcome, OwnAddressRefusal } from './email-flows.ts';
-export { EMAIL_LINK_HOURS, isEmailLinkToken, issueEmailLink, useEmailLink } from './email-links.ts';
+export { EMAIL_LINK_HOURS, endEmailLinks, endResetLinks, isEmailLinkToken, issueEmailLink, useEmailLink } from './email-links.ts';
 export type { EmailLink, EmailLinkKind, EmailLinkOutcome } from './email-links.ts';
-export { RESET_REQUEST_FLOOR_MS, RESET_REQUEST_PATH, withAnswerFloor } from './floor.ts';
+export { EMAIL_CHANGE_FLOOR_MS, heldUntil, RESET_REQUEST_FLOOR_MS, RESET_REQUEST_PATH, withAnswerFloor } from './floor.ts';
 export { checkHandleClaim, isHandleCollision } from './handle-claim.ts';
 export { HANDLE_CHANGE_INTERVAL_MS, listOwnSessions, readOwnAccount, readOwnIdentity, signInLimitSubject } from './identity.ts';
 export type { OwnAccount, OwnIdentity, OwnSession } from './identity.ts';
@@ -64,6 +66,9 @@ export const CLOSED_LIBRARY_PATHS = [
   '/revoke-session',
 ] as const;
 
+/** Where the library's redirect route for reset links starts, below its base path: closed (see `wrapLibraryHandler`). */
+export const RESET_REDIRECT_PREFIX = '/reset-password/';
+
 /** A reset link works this long (spec FR-009); the mail says the same. */
 export const RESET_LINK_SECONDS = RESET_LINK_HOURS * 60 * 60;
 
@@ -100,6 +105,12 @@ export interface AuthConfig {
   readonly mailer: Mailer;
   /** The terms and privacy versions a sign-up must accept, and the minimum age it must confirm. */
   readonly signUp: SignUpRules;
+  /**
+   * Asked before the owner of an address is mailed that someone tried to sign up with it again:
+   * the server's limit of one such notice an hour per address (`signUpNotice`). No notice goes
+   * out when it answers false or fails.
+   */
+  readonly allowSignUpNotice: (email: string) => Promise<boolean>;
   /** Other floors for the answers that must not be timed, for tests of other things; the real ones unless given. */
   readonly answerFloorMs?: number | undefined;
 }
@@ -141,7 +152,15 @@ export function buildAuthOptions(config: AuthConfig, mail: AccountMail = createA
       resetPasswordTokenExpiresIn: RESET_LINK_SECONDS,
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, token }: { user: { id: string; email: string }; token: string }) => {
+        // Only the newest link works: the ones asked for earlier end here (FR-009).
+        await endResetLinks(config.db, user.id, 'newest');
         mail.passwordReset({ userId: user.id, to: user.email, token });
+      },
+      // Whoever set a new password by mail has the account back: a change of address still
+      // pending, started perhaps by someone else, ends with it (review of PR #38, finding 2).
+      onPasswordReset: async ({ user }: { user: { id: string } }) => {
+        await endEmailLinks(config.db, user.id);
+        await endResetLinks(config.db, user.id);
       },
     },
     // No `emailVerification` here: verification links are the platform's own (./email-links.ts).
@@ -235,7 +254,15 @@ export function buildAuthOptions(config: AuthConfig, mail: AccountMail = createA
  * that must not be timed are held to a floor. A configuration built without `createAuth` (a
  * test's) wraps its handler with this, or guest sign-in and sign-up are refused.
  */
-export function wrapLibraryHandler(handler: (request: Request) => Promise<Response>, config: AuthConfig, mail: AccountMail): (request: Request) => Promise<Response> {
+export function wrapLibraryHandler(libraryHandler: (request: Request) => Promise<Response>, config: AuthConfig, mail: AccountMail): (request: Request) => Promise<Response> {
+  // The library's `GET /reset-password/:token` redirects to an address of the caller's choosing
+  // with the token in it. The mailed link opens the web app's own page instead, so this route is
+  // closed like the ones in `CLOSED_LIBRARY_PATHS`, which can name exact paths only.
+  const resetRedirect = `${AUTH_BASE_PATH}${RESET_REDIRECT_PREFIX}`;
+  const handler = async (request: Request): Promise<Response> => {
+    if (request.method.toUpperCase() !== 'POST' && new URL(request.url).pathname.startsWith(resetRedirect)) return new Response(null, { status: 404 });
+    return libraryHandler(request);
+  };
   // A guest sign-in is one transaction: the user, its profile and its session (./guest.ts).
   const withGuests = guestSignInInOneTransaction(handler, config.db, AUTH_BASE_PATH);
   // A sign-up is one transaction: the user, its password and its profile (./signup.ts).
@@ -245,6 +272,22 @@ export function wrapLibraryHandler(handler: (request: Request) => Promise<Respon
     rules: config.signUp,
     floorMs: config.answerFloorMs,
     onCreated: ({ userId, email, verificationToken }) => mail.verification({ userId, to: email, token: verificationToken }),
+    // The owner of the address is told, at most once an hour, that someone tried (finding 7).
+    // Started and not waited for, like every mail, so the answer is the same and as quick.
+    onKnownAddress: ({ email }) => {
+      void (async () => {
+        const [owner] = await config.db.select({ id: schema.user.id, deletedAt: schema.user.deletedAt }).from(schema.user).where(eq(schema.user.email, email));
+        if (owner === undefined || owner.deletedAt !== null) return;
+        if (!(await config.allowSignUpNotice(email))) return;
+        mail.accountExists({ userId: owner.id, to: email });
+      })().catch((error: unknown) => {
+        try {
+          config.log(JSON.stringify({ level: 'warn', msg: 'sign_up_notice_not_sent', error: error instanceof Error ? error.name : 'unknown' }));
+        } catch {
+          // A log that cannot be written is not a reason to end the process.
+        }
+      });
+    },
   });
   return withAnswerFloor(withSignUp, AUTH_BASE_PATH, [RESET_REQUEST_PATH], config.answerFloorMs ?? RESET_REQUEST_FLOOR_MS);
 }
@@ -256,6 +299,29 @@ export function createAuth(config: AuthConfig) {
   return Object.assign(auth, {
     /** The account mails, for the platform's own routes (verification resend, email change). */
     mail,
+    /** The floors of the answers that must not be timed, for the routes that hold one themselves. */
+    floors: {
+      resetRequest: config.answerFloorMs ?? RESET_REQUEST_FLOOR_MS,
+      emailChange: config.answerFloorMs ?? EMAIL_CHANGE_FLOOR_MS,
+    },
+    /**
+     * Whether `password` is the account's own, for the platform's routes that ask for it again
+     * (an email change). The same check the library makes on a password change; an account
+     * without a password costs the same hashing work and is answered false.
+     */
+    async isOwnPassword(userId: string, password: unknown): Promise<boolean> {
+      if (typeof password !== 'string' || password.length === 0 || password.length > PASSWORD_MAX_LENGTH) return false;
+      const context = await auth.$context;
+      const [credential] = await config.db
+        .select({ password: schema.account.password })
+        .from(schema.account)
+        .where(and(eq(schema.account.userId, userId), eq(schema.account.providerId, 'credential')));
+      if (credential?.password === undefined || credential.password === null || credential.password === '') {
+        await context.password.hash(password);
+        return false;
+      }
+      return context.password.verify({ hash: credential.password, password });
+    },
   });
 }
 

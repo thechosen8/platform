@@ -45,6 +45,13 @@ async function start(): Promise<void> {
   });
   log(JSON.stringify({ level: 'info', msg: 'mailer_selected', kind: mail.kind }));
 
+  // The limiter's own connection. A command sent while Redis is away fails at once instead of
+  // waiting in a queue: a take that ran late would spend a token for a request already refused.
+  // The client keeps reconnecting by itself; the health check reports the outage.
+  const limiterRedis = new Redis(env.REDIS_URL, { enableOfflineQueue: false, maxRetriesPerRequest: 0, connectTimeout: 2000 });
+  limiterRedis.on('error', () => {});
+  const rateLimiter = createServerRateLimiter(limiterRedis, env.AUTH_SECRET);
+
   const signUp = { termsVersion: env.TERMS_VERSION, privacyVersion: env.PRIVACY_VERSION, minAccountAge: env.MIN_ACCOUNT_AGE };
   const auth = createAuth({
     db: database.db,
@@ -63,13 +70,10 @@ async function start(): Promise<void> {
     // Verification, reset and email-change mails (spec FR-031).
     mailer: mail.mailer,
     signUp,
+    // One notice an hour to the owner of an address someone tried to sign up with again. When
+    // the limiter cannot count, none is sent.
+    allowSignUpNotice: async (email) => (await rateLimiter.take('signUpNotice', `email:${email}`)).allowed,
   });
-  // The limiter's own connection. A command sent while Redis is away fails at once instead of
-  // waiting in a queue: a take that ran late would spend a token for a request already refused.
-  // The client keeps reconnecting by itself; the health check reports the outage.
-  const limiterRedis = new Redis(env.REDIS_URL, { enableOfflineQueue: false, maxRetriesPerRequest: 0, connectTimeout: 2000 });
-  limiterRedis.on('error', () => {});
-  const rateLimiter = createServerRateLimiter(limiterRedis, env.AUTH_SECRET);
 
   const app = createApp({
     runtime: adapter.name,

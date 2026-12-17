@@ -22,6 +22,8 @@ const BY_CODE: Readonly<Record<string, readonly [FieldName, string]>> = {
 
 const OWN: Readonly<Record<string, string>> = {
   GUEST_USE_UPGRADE: 'You are playing as a guest. Turning a guest into an account is not available yet.',
+  // Five accounts an hour from one network.
+  RATE_LIMITED: 'Too many accounts were asked for from this network. Try again later.',
 };
 
 async function minAge(event: Parameters<PageServerLoad>[0]): Promise<number> {

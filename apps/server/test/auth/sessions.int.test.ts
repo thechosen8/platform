@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { PASSWORD, selectedRuntimes, SESSION_COOKIE, skipAccountsTests, startAccountsServer, type AccountsServer, type SignedIn } from '../helpers/accounts-server.ts';
+import { freshAddress, PASSWORD, selectedRuntimes, SESSION_COOKIE, skipAccountsTests, startAccountsServer, type AccountsServer, type SignedIn } from '../helpers/accounts-server.ts';
 
 // T033: signing out, ending the other sessions, and the list of an account's own sessions,
 // through the real server (spec FR-015). Every value is made up.
@@ -158,7 +158,116 @@ for (const runtime of selectedRuntimes()) {
       }
     });
 
-    it('a changed password ends the other sessions when asked to, and a wrong current password changes nothing', async () => {
+    it('a changed password ends the other sessions whatever the client asks for (finding 8)', async () => {
+      for (const asked of [{ revokeOtherSessions: false }, {}, { revokeOtherSessions: 'no' }]) {
+        const account = await app.newAccount();
+        const second = await secondSession(account);
+        const newPassword = 'another made-up passphrase';
+        app.secrets.push(newPassword);
+        const changed = await app.post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword, ...asked }, account.cookie);
+        expect(changed.status).toBe(200);
+        const fresh = app.sessionOf(changed);
+        expect((await me({ cookie: fresh.cookie })).status).toBe(200);
+        expect((await me({ cookie: second.cookie })).status).toBe(401);
+        expect((await me({ authorization: `Bearer ${second.bearer}` })).status).toBe(401);
+        expect((await me({ cookie: account.cookie })).status).toBe(401);
+        expect(await rows(account.userId)).toBe(1);
+      }
+    });
+
+    it.each([
+      ['a form that is also a JSON object', 'application/x-www-form-urlencoded', (newPassword: string) => JSON.stringify({ currentPassword: 'x', newPassword: 'y', z: `&currentPassword=${encodeURIComponent(PASSWORD)}&newPassword=${encodeURIComponent(newPassword)}&revokeOtherSessions=false&y=` })],
+      ['a form', 'application/x-www-form-urlencoded', (newPassword: string) => `currentPassword=${encodeURIComponent(PASSWORD)}&newPassword=${encodeURIComponent(newPassword)}`],
+      ['JSON sent as plain text', 'text/plain', (newPassword: string) => JSON.stringify({ currentPassword: PASSWORD, newPassword })],
+      ['a new password that is no text', 'application/json', () => JSON.stringify({ currentPassword: PASSWORD, newPassword: ['made-up'] })],
+    ])('a password change sent as %s is refused before the library: 400 BAD_REQUEST, nothing changed', async (_name, contentType, bodyOf) => {
+      const account = await app.newAccount();
+      const second = await secondSession(account);
+      const newPassword = 'another made-up passphrase';
+      app.secrets.push(newPassword);
+      const response = await fetch(`${app.server.url}/api/auth/change-password`, {
+        method: 'POST',
+        headers: { origin: app.webOrigin, cookie: account.cookie, 'content-type': contentType },
+        body: bodyOf(newPassword),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ code: 'BAD_REQUEST' });
+      expect((await me({ cookie: second.cookie })).status).toBe(200);
+      expect((await app.signIn(account.email, newPassword)).status).toBe(401);
+      expect((await app.signIn(account.email, PASSWORD)).status).toBe(200);
+    });
+
+    it.each([
+      ['another origin', { origin: 'https://elsewhere.example.test' }],
+      ['an origin that only starts like the site\'s', { origin: 'SITE.elsewhere.example.test' }],
+      ['the origin "null"', { origin: 'null' }],
+      ['no origin', { origin: '' }],
+    ])('a password change and signing the other devices out are refused from %s by the server\'s own check (finding 12)', async (_name, headers) => {
+      const account = await app.newAccount();
+      const second = await secondSession(account);
+      const newPassword = 'another made-up passphrase';
+      app.secrets.push(newPassword);
+      const origin = headers.origin.startsWith('SITE') ? `${app.webOrigin}${headers.origin.slice(4)}` : headers.origin;
+      const send = (path: string, body: unknown) =>
+        fetch(`${app.server.url}${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', cookie: account.cookie, ...(origin === '' ? {} : { origin }) },
+          body: JSON.stringify(body),
+        });
+      for (const [path, body] of [
+        ['/api/auth/change-password', { currentPassword: PASSWORD, newPassword }],
+        ['/api/auth/revoke-other-sessions', {}],
+        ['/api/auth/revoke-sessions', {}],
+        ['/api/auth/sign-out', {}],
+      ] as const) {
+        const response = await send(path, body);
+        expect(response.status, path).toBe(403);
+        // The code is the server's (`originGuard`), which answers before the library is asked.
+        const answer = (await response.json()) as Record<string, unknown>;
+        expect(Object.keys(answer).sort(), path).toEqual(['code', 'message']);
+        expect(answer['code'], path).toBe('ORIGIN_NOT_ALLOWED');
+        expect(response.headers.getSetCookie(), path).toEqual([]);
+      }
+      expect((await me({ cookie: account.cookie })).status).toBe(200);
+      expect((await me({ cookie: second.cookie })).status).toBe(200);
+      expect(await rows(account.userId)).toBe(2);
+      expect((await app.signIn(account.email, newPassword)).status).toBe(401);
+    });
+
+    it('no answer below /api/auth/ may be kept by a cache, whoever made it (finding 6)', async () => {
+      const account = await app.newAccount();
+      const newPassword = 'another made-up passphrase';
+      app.secrets.push(newPassword);
+      const address = { 'x-forwarded-for': freshAddress() };
+      const answers: Array<[string, number, Response]> = [
+        ['sign-in', 200, await app.signIn(account.email)],
+        ['sign-in, wrong password', 401, await app.signIn(account.email, 'not the made-up password')],
+        ['sign-in, no address', 400, await app.signIn(account.email, PASSWORD, null)],
+        ['sign-up, refused', 400, await app.signUp({})],
+        ['reset request', 200, await app.askReset(account.email)],
+        ['reset, made-up token', 400, await app.post('/api/auth/reset-password', { token: 'madeUpTokenThatNobodyWasSent0', newPassword })],
+        ['verify, made-up token', 400, await app.post('/api/auth/verify-email', { token: 'made-up' })],
+        ['change-password, wrong', 400, await app.post('/api/auth/change-password', { currentPassword: 'not the made-up password', newPassword }, account.cookie)],
+        ['change-password', 200, await app.post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword }, account.cookie)],
+        ['change-password, signed out', 401, await app.post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword })],
+        ['revoke-other-sessions, signed out', 401, await app.post('/api/auth/revoke-other-sessions', {})],
+        ['get-session', 200, await app.request('/api/auth/get-session', { headers: { cookie: account.cookie } })],
+        ['a closed route', 404, await app.request('/api/auth/list-sessions', { headers: { cookie: account.cookie } })],
+        ['an unknown route', 404, await app.post('/api/auth/made-up', {})],
+        ['the origin check', 403, await app.post('/api/auth/sign-out', {}, undefined, { origin: 'https://elsewhere.example.test' })],
+        ['guest sign-in', 200, await app.guestSignIn()],
+        ['requirements', 200, await app.request('/api/auth/sign-up/requirements', { headers: address })],
+      ];
+      const fresh = await app.newAccount();
+      answers.push(['revoke-other-sessions', 200, await app.post('/api/auth/revoke-other-sessions', {}, fresh.cookie)]);
+      answers.push(['sign-out', 200, await app.post('/api/auth/sign-out', {}, fresh.cookie)]);
+      for (const [name, status, response] of answers) {
+        expect(response.status, name).toBe(status);
+        expect(response.headers.get('cache-control'), name).toBe('no-store');
+      }
+    });
+
+    it('a wrong current password changes nothing, and another origin is refused', async () => {
       const account = await app.newAccount();
       const second = await secondSession(account);
       const newPassword = 'another made-up passphrase';

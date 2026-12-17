@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Database } from '@chosen8/db/client';
 import { user, verification } from '@chosen8/db/schema';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, notLike, sql } from 'drizzle-orm';
 import { VERIFY_LINK_HOURS } from '../mail/templates.ts';
 
 // The links mailed to confirm an address (spec FR-008): on sign-up, on a resend, and to the new
@@ -87,6 +87,45 @@ export async function issueEmailLink(db: Database, link: EmailLink): Promise<str
   return token;
 }
 
+type Writer = Pick<Database, 'select' | 'delete'>;
+
+/**
+ * Ends every email link of the account: the pending verification, and above all a pending change
+ * of address. Called when the account's owner takes it back from whoever else may have been in
+ * it: a password reset, a password change, and signing the other devices out (review of PR #38,
+ * finding 2). Otherwise a change of address started from a stolen session would still go through
+ * afterwards, as soon as its link is opened.
+ */
+export async function endEmailLinks(db: Writer, userId: string): Promise<void> {
+  const newest = await db.delete(verification).where(eq(verification.identifier, `${NEWEST_PREFIX}${userId}`)).returning({ hash: verification.value });
+  for (const row of newest) await db.delete(verification).where(eq(verification.identifier, `${LINK_PREFIX}${row.hash}`));
+}
+
+/**
+ * Ends the account's password reset links, all of them or all but the newest.
+ *
+ * The reset links are the library's: a `verification` row whose value is the user id and whose
+ * identifier is a hash of the token (`better-auth` `dist/api/routes/password.mjs`, with
+ * `verification.storeIdentifier: 'hashed'`). Nothing else the platform has switched on writes a
+ * row with a bare user id as its value, and the platform's own rows are told apart by their
+ * prefix, so the account's reset links are found by that value.
+ *
+ * - All of them when the account's address changes: a link mailed to the old address must not
+ *   set the password of an account that address no longer belongs to (finding 3).
+ * - All but the newest after a new one was made, so only the newest link works (spec FR-009).
+ *   Two requests at the very same moment may each leave the other's; one link works then, too.
+ */
+export async function endResetLinks(db: Writer, userId: string, keep: 'none' | 'newest' = 'none'): Promise<void> {
+  const ofAccount = and(eq(verification.value, userId), notLike(verification.identifier, 'c8-email-link%'));
+  if (keep === 'none') {
+    await db.delete(verification).where(ofAccount);
+    return;
+  }
+  const rows = await db.select({ id: verification.id, createdAt: verification.createdAt }).from(verification).where(ofAccount);
+  const older = rows.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? -1 : 1)).slice(1);
+  for (const row of older) await db.delete(verification).where(eq(verification.id, row.id));
+}
+
 export type EmailLinkOutcome =
   | { readonly ok: true; readonly kind: EmailLinkKind; readonly userId: string }
   /** Unknown, used, replaced by a newer one, expired, or no longer about the account's address. One answer for all of them. */
@@ -140,6 +179,8 @@ export async function useEmailLink(db: Database, token: unknown, sessionUserId: 
       if (isUniqueViolation(error)) return { ok: false };
       throw error;
     }
+    // A reset link mailed to the old address ends with the old address.
+    await endResetLinks(tx, link.userId);
     return { ok: true, kind: 'change', userId: link.userId };
   });
 }

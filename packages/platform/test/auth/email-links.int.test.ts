@@ -1,7 +1,19 @@
 import { session, user, verification } from '@chosen8/db/schema';
 import { eq, like, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EMAIL_LINK_HOURS, isEmailLinkToken, issueEmailLink, requestEmailChange, resendVerification, resolveSession, useEmailLink, type SessionIdentity } from '../../src/auth/index.ts';
+import {
+  EMAIL_CHANGE_FLOOR_MS,
+  EMAIL_LINK_HOURS,
+  endEmailLinks,
+  endResetLinks,
+  isEmailLinkToken,
+  issueEmailLink,
+  requestEmailChange,
+  resendVerification,
+  resolveSession,
+  useEmailLink,
+  type SessionIdentity,
+} from '../../src/auth/index.ts';
 import { Browser, createAuthFixture, FIXTURE_PASSWORD, signUpBody, skipDatabaseTests, type AuthFixture } from './helpers.ts';
 
 // T035 (spec FR-008, FR-009 and the edge cases about verification and email change): the
@@ -26,7 +38,7 @@ describe.skipIf(skipDatabaseTests)('verification, email change and reset links (
 
   const db = () => fixture.database.db;
   const row = async (id: string) => (await db().select().from(user).where(eq(user.id, id)))[0];
-  const deps = () => ({ db: db(), mail: fixture.auth.mail });
+  const deps = () => ({ db: db(), mail: fixture.auth.mail, emailChangeFloorMs: 0 });
 
   /** A new account, signed in, with the token of the verification link its sign-up mailed. */
   async function newAccount(label = 'owner') {
@@ -236,6 +248,151 @@ describe.skipIf(skipDatabaseTests)('verification, email change and reset links (
       await requestEmailChange(deps(), await identityOf(owner.browser), wanted);
       await fixture.mailTo(wanted, from);
       expect(await useEmailLink(db(), owner.token, null)).toEqual({ ok: false });
+    });
+  });
+
+  describe('an email change is answered no sooner for a taken address than for a free one (review of PR #38, finding 5)', () => {
+    it('holds every accepted request back to the floor, and a refused one not at all', async () => {
+      expect(EMAIL_CHANGE_FLOOR_MS).toBeGreaterThanOrEqual(300);
+      const owner = await newAccount();
+      const other = await newAccount('other');
+      const identity = await identityOf(owner.browser);
+      const floored = { db: db(), mail: fixture.auth.mail, emailChangeFloorMs: 300 };
+      const timed = async (wanted: string, expected: unknown) => {
+        const started = Date.now();
+        expect(await requestEmailChange(floored, identity, wanted)).toEqual(expected);
+        return Date.now() - started;
+      };
+      for (const took of [await timed(other.email, { ok: true }), await timed(address('free'), { ok: true })]) {
+        expect(took).toBeGreaterThanOrEqual(295);
+        expect(took).toBeLessThan(600);
+      }
+      expect(await timed('not-an-address', { ok: false, reason: 'invalid-address' })).toBeLessThan(250);
+    });
+  });
+
+  describe('ending an account\'s links (review of PR #38, findings 2 and 3)', () => {
+    const emailLinkRows = async (id: string) =>
+      (await db().select().from(verification).where(like(verification.identifier, 'c8-email-link%'))).filter((entry) => entry.identifier.endsWith(id) || entry.value.includes(id));
+    const resetRows = async (id: string) => (await db().select().from(verification).where(eq(verification.value, id))).length;
+    const requestReset = (email: string) => fixture.post(new Browser(), '/request-password-reset', { email });
+    const resetWith = (token: string, newPassword = 'a-new-password-3') => fixture.post(new Browser(), '/reset-password', { token, newPassword });
+
+    /** An account with a change of address pending: the token mailed to the new address. */
+    async function withPendingChange() {
+      const owner = await newAccount();
+      const wanted = address('wanted');
+      const from = fixture.mailer.sent.length;
+      expect(await requestEmailChange(deps(), await identityOf(owner.browser), wanted)).toEqual({ ok: true });
+      const token = LINK.exec(await fixture.mailTo(wanted, from))?.[1] ?? '';
+      expect(await emailLinkRows(owner.id)).toHaveLength(2);
+      return { owner, wanted, token };
+    }
+
+    it('endEmailLinks ends the account\'s pending link and nobody else\'s', async () => {
+      const { owner, token } = await withPendingChange();
+      const bystander = await newAccount('bystander');
+      await endEmailLinks(db(), owner.id);
+      expect(await emailLinkRows(owner.id)).toHaveLength(0);
+      expect(await useEmailLink(db(), token, null)).toEqual({ ok: false });
+      expect((await row(owner.id))?.email).toBe(owner.email);
+      expect(await useEmailLink(db(), bystander.token, null)).toEqual({ ok: true, kind: 'verify', userId: bystander.id });
+      // With nothing to end it does nothing.
+      await endEmailLinks(db(), owner.id);
+    });
+
+    it('a password reset ends a pending change of address', async () => {
+      const { owner, token } = await withPendingChange();
+      const from = fixture.mailer.sent.length;
+      await requestReset(owner.email);
+      const reset = RESET.exec(await fixture.mailTo(owner.email, from))?.[1] ?? '';
+      // Asking for the reset ends nothing yet: anybody can ask.
+      expect(await emailLinkRows(owner.id)).toHaveLength(2);
+      expect((await resetWith(reset)).status).toBe(200);
+      expect(await emailLinkRows(owner.id)).toHaveLength(0);
+      expect(await useEmailLink(db(), token, null)).toEqual({ ok: false });
+      expect((await row(owner.id))?.email).toBe(owner.email);
+    });
+
+    it('a newer reset request ends the older link: only the newest works', async () => {
+      const owner = await newAccount();
+      const bystander = await newAccount('bystander');
+      let from = fixture.mailer.sent.length;
+      await requestReset(bystander.email);
+      const others = RESET.exec(await fixture.mailTo(bystander.email, from))?.[1] ?? '';
+      const tokens: string[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        from = fixture.mailer.sent.length;
+        await requestReset(owner.email);
+        tokens.push(RESET.exec(await fixture.mailTo(owner.email, from))?.[1] ?? '');
+        expect(await resetRows(owner.id)).toBe(1);
+      }
+      expect(new Set(tokens).size).toBe(3);
+      for (const older of tokens.slice(0, 2)) {
+        const refused = await resetWith(older);
+        expect(refused.status).toBe(400);
+        expect(((await refused.json()) as { code: string }).code).toBe('INVALID_TOKEN');
+      }
+      expect((await fixture.post(new Browser(), '/sign-in/email', { email: owner.email, password: FIXTURE_PASSWORD })).status).toBe(200);
+      expect((await resetWith(tokens[2] ?? '')).status).toBe(200);
+      // Another account's link is its own.
+      expect((await resetWith(others, 'yet-another-password-4')).status).toBe(200);
+    });
+
+    it('a reset link mailed to the old address ends when the address changes', async () => {
+      const { owner, wanted, token } = await withPendingChange();
+      const bystander = await newAccount('bystander');
+      const from = fixture.mailer.sent.length;
+      await requestReset(owner.email);
+      const reset = RESET.exec(await fixture.mailTo(owner.email, from))?.[1] ?? '';
+      await requestReset(bystander.email);
+      const others = RESET.exec(await fixture.mailTo(bystander.email, from))?.[1] ?? '';
+      expect(await resetRows(owner.id)).toBe(1);
+
+      expect(await useEmailLink(db(), token, null)).toEqual({ ok: true, kind: 'change', userId: owner.id });
+      expect(await resetRows(owner.id)).toBe(0);
+      const late = await resetWith(reset);
+      expect(late.status).toBe(400);
+      expect(((await late.json()) as { code: string }).code).toBe('INVALID_TOKEN');
+      expect((await fixture.post(new Browser(), '/sign-in/email', { email: wanted, password: FIXTURE_PASSWORD })).status).toBe(200);
+      expect((await resetWith(others)).status).toBe(200);
+    });
+
+    it('a verification of the address the account has leaves its reset link alone', async () => {
+      const owner = await newAccount();
+      const from = fixture.mailer.sent.length;
+      await requestReset(owner.email);
+      const reset = RESET.exec(await fixture.mailTo(owner.email, from))?.[1] ?? '';
+      expect(await useEmailLink(db(), owner.token, null)).toEqual({ ok: true, kind: 'verify', userId: owner.id });
+      expect((await resetWith(reset)).status).toBe(200);
+    });
+
+    it('endResetLinks leaves the platform\'s own links and other accounts\' reset links', async () => {
+      const { owner, token } = await withPendingChange();
+      const bystander = await newAccount('bystander');
+      const from = fixture.mailer.sent.length;
+      await requestReset(owner.email);
+      await requestReset(bystander.email);
+      const others = RESET.exec(await fixture.mailTo(bystander.email, from))?.[1] ?? '';
+      await endResetLinks(db(), owner.id);
+      expect(await resetRows(owner.id)).toBe(0);
+      expect(await emailLinkRows(owner.id)).toHaveLength(2);
+      expect((await resetWith(others)).status).toBe(200);
+      expect(await useEmailLink(db(), token, null)).toEqual({ ok: true, kind: 'change', userId: owner.id });
+    });
+
+    it('the library\'s redirect for a reset link is closed: a token is never put into an address', async () => {
+      const owner = await newAccount();
+      const from = fixture.mailer.sent.length;
+      await requestReset(owner.email);
+      const reset = RESET.exec(await fixture.mailTo(owner.email, from))?.[1] ?? '';
+      for (const path of [`/reset-password/${reset}?callbackURL=${encodeURIComponent('http://127.0.0.1:3000/reset')}`, `/reset-password/${reset}`, '/reset-password/made-up?callbackURL=%2Freset']) {
+        const response = await fixture.get(new Browser(), path);
+        expect(response.status, path).toBe(404);
+        expect(response.headers.get('location'), path).toBeNull();
+      }
+      // The link itself still works where it belongs.
+      expect((await resetWith(reset)).status).toBe(200);
     });
   });
 

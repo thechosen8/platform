@@ -10,6 +10,15 @@ export const RESET_REQUEST_PATH = '/request-password-reset';
 /** No answer to a reset request leaves earlier than this after the request arrived. */
 export const RESET_REQUEST_FLOOR_MS = 400;
 
+/** No answer to a request for an email change leaves earlier than this after the request got to `requestEmailChange`. */
+export const EMAIL_CHANGE_FLOOR_MS = 400;
+
+/** Waits until `floorMs` have passed since `arrived` (a `Date.now()`). */
+export async function heldUntil(arrived: number, floorMs: number): Promise<void> {
+  const wait = floorMs - (Date.now() - arrived);
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+}
+
 /** Wraps the library's request handler: an answer to a `POST` on one of `paths` is held back until `floorMs` have passed. */
 export function withAnswerFloor(
   handler: (request: Request) => Promise<Response>,
@@ -24,8 +33,7 @@ export function withAnswerFloor(
     try {
       return await handler(request);
     } finally {
-      const wait = floorMs - (Date.now() - arrived);
-      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      await heldUntil(arrived, floorMs);
     }
   };
 }

@@ -38,6 +38,16 @@ describe('createRateLimiter', () => {
     expect(DEFAULT_LIMITS.signInAccountFromAddress).toEqual({ name: 'sign-in-account-address', limit: 5, windowMs: 60_000 });
   });
 
+  it('has the limits the review of PR #38 ruled: sign-ups, reset requests and the notice to a known address, by the hour', () => {
+    expect(DEFAULT_LIMITS.signUp).toEqual({ name: 'sign-up', limit: 5, windowMs: 3_600_000 });
+    expect(DEFAULT_LIMITS.resetRequest).toEqual({ name: 'reset-request', limit: 5, windowMs: 3_600_000 });
+    expect(DEFAULT_LIMITS.resetRequestAccount).toEqual({ name: 'reset-request-account', limit: 3, windowMs: 3_600_000 });
+    expect(DEFAULT_LIMITS.signUpNotice).toEqual({ name: 'sign-up-notice', limit: 1, windowMs: 3_600_000 });
+    // No two limits share a bucket name.
+    const names = Object.values(DEFAULT_LIMITS).map((limit) => limit.name);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
   it('counts only failed attempts when the tokens of a successful one are given back (T037)', async () => {
     const limiter = createRateLimiter({ keySecret: KEY, store: createMemoryBucketStore(), now: () => T0 });
     const buckets = [['signInAccount', 'user:a'], ['signIn', '203.0.113.7']] as const;

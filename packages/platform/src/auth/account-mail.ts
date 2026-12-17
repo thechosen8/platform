@@ -2,11 +2,11 @@ import type { Database } from '@chosen8/db/client';
 import { profiles } from '@chosen8/db/schema';
 import { eq } from 'drizzle-orm';
 import type { Mailer } from '../mail/mailer.ts';
-import { emailChangeNoticeMail, passwordResetMail, verifyEmailMail, type MailContent } from '../mail/templates.ts';
+import { accountExistsMail, emailChangeNoticeMail, passwordResetMail, verifyEmailMail, type MailContent } from '../mail/templates.ts';
 import type { LogLine } from './log.ts';
 import { isPlaceholderEmail } from './placeholder.ts';
 
-// The three mails of an account (spec FR-008, FR-009, FR-031) and the addresses of the pages their
+// The mails of an account (spec FR-008, FR-009, FR-031) and the addresses of the pages their
 // links open.
 //
 // A mail is started and not waited for. The answer to the request that caused it therefore takes
@@ -19,6 +19,8 @@ import { isPlaceholderEmail } from './placeholder.ts';
 export const VERIFY_PAGE_PATH = '/verify';
 /** The page a reset link opens. */
 export const RESET_PAGE_PATH = '/reset';
+/** The page to sign in at. */
+export const SIGN_IN_PAGE_PATH = '/signin';
 
 /** What a mail's greeting says when the identity has no handle yet. */
 const NO_HANDLE = 'player';
@@ -38,6 +40,8 @@ export interface AccountMail {
   passwordReset(input: { userId: string; to: string; token: string }): void;
   /** Tells the old address that a change to `newEmail` was asked for. */
   emailChangeNotice(input: { userId: string; to: string; newEmail: string }): void;
+  /** Tells the owner of an address that someone tried to create an account with it again. */
+  accountExists(input: { userId: string; to: string }): void;
 }
 
 export function createAccountMail(options: AccountMailOptions): AccountMail {
@@ -71,5 +75,7 @@ export function createAccountMail(options: AccountMailOptions): AccountMail {
     passwordReset: ({ userId, to, token }) =>
       start('password-reset', to, userId, (handle) => passwordResetMail({ handle, resetUrl: `${origin}${RESET_PAGE_PATH}/${encodeURIComponent(token)}` })),
     emailChangeNotice: ({ userId, to, newEmail }) => start('email-change-notice', to, userId, (handle) => emailChangeNoticeMail({ handle, newEmail })),
+    accountExists: ({ userId, to }) =>
+      start('account-exists', to, userId, (handle) => accountExistsMail({ handle, signInUrl: `${origin}${SIGN_IN_PAGE_PATH}`, resetUrl: `${origin}${RESET_PAGE_PATH}` })),
   };
 }

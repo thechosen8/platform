@@ -141,7 +141,7 @@ for (const runtime of selectedRuntimes()) {
 
       const guest = await app.newGuest();
       const afterGuest = await created();
-      await expectRefused(await app.post('/api/auth/sign-up/email', signUpBody(freshEmail('guest')), guest.cookie), 403, 'GUEST_USE_UPGRADE');
+      await expectRefused(await app.signUp(signUpBody(freshEmail('guest')), { cookie: guest.cookie }), 403, 'GUEST_USE_UPGRADE');
       expect(await created()).toEqual(afterGuest);
     });
 

@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Database } from '@chosen8/db/client';
-import { profiles } from '@chosen8/db/schema';
-import { sql } from 'drizzle-orm';
+import { profiles, user } from '@chosen8/db/schema';
+import { eq, sql } from 'drizzle-orm';
 import * as z from 'zod';
 import { storableAddress } from './email-flows.ts';
 import { issueEmailLink } from './email-links.ts';
+import { heldUntil } from './floor.ts';
 import { checkHandleClaim, isHandleCollision } from './handle-claim.ts';
 
 // Creating an account with email and password (tasks T035, T036; spec FR-006, FR-007, FR-010,
@@ -26,7 +27,11 @@ import { checkHandleClaim, isHandleCollision } from './handle-claim.ts';
 //    account cannot be timed. The library hashes the password on both paths. Nobody is signed
 //    in by signing up; the person signs in with the password they chose.
 // 4. The verification mail is started after the transaction has committed, and not waited for.
-//    The owner of an address that already has an account is sent nothing (research.md, wave 4).
+//    For an address that already has an account `onKnownAddress` is called instead, and not
+//    waited for either: it may mail the owner a notice (review of PR #38, finding 7).
+// 5. Two sign-ups for one new address at the same moment: one creates the account, and the
+//    library refuses the other when the unique index does. That other one gets the same answer
+//    as any sign-up for an address that has an account (finding 10).
 //
 // The library's route refuses a request that did not come through this wrapper (`guards.ts`), so
 // no other way into the library can create an account without a profile.
@@ -117,7 +122,10 @@ export function isEmailSignUp(request: Request, basePath: string): boolean {
 /** An error answer of the library, or a taken handle, carried out of the transaction so that it rolls back. */
 class RolledBack {
   readonly response: Response;
-  constructor(response: Response) {
+  /** True when the library's own answer is carried, false for a refusal this file made. */
+  readonly fromLibrary: boolean;
+  constructor(response: Response, fromLibrary: boolean) {
+    this.fromLibrary = fromLibrary;
     const headers = new Headers(response.headers);
     for (const name of ['set-cookie', 'set-auth-token']) headers.delete(name);
     this.response = new Response(response.body, { status: response.status, statusText: response.statusText, headers });
@@ -130,6 +138,11 @@ export interface SignUpOptions {
   readonly rules: SignUpRules;
   /** Called after the transaction committed, for a new account only: starts the verification mail. */
   readonly onCreated: (account: { userId: string; email: string; verificationToken: string }) => void;
+  /**
+   * Called for a well-formed sign-up whose address already had an account when the request came.
+   * It is not waited for, and nothing it does may change the answer.
+   */
+  readonly onKnownAddress?: ((account: { email: string }) => void) | undefined;
   /** `SIGN_UP_FLOOR_MS` unless given; tests of other things may shorten it. */
   readonly floorMs?: number | undefined;
 }
@@ -149,6 +162,10 @@ export function signUpInOneTransaction(handler: (request: Request) => Promise<Re
     if (!isEmailSignUp(request, options.basePath)) return handler(request);
     const arrived = Date.now();
 
+    // Only a body that says it is JSON is read as JSON (the library reads by the type; ./index.ts).
+    if ((request.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+      return refusal('BAD_REQUEST', 'The request was not understood.');
+    }
     let raw: unknown;
     try {
       raw = await request.clone().json();
@@ -183,16 +200,19 @@ export function signUpInOneTransaction(handler: (request: Request) => Promise<Re
     });
 
     const scope: SignUpScope = { createdUserId: null };
-    const outcome: { created: { userId: string; email: string; verificationToken: string } | null } = { created: null };
+    const outcome: { created: { userId: string; email: string; verificationToken: string } | null; known: boolean } = { created: null, known: false };
     let answer: Response;
     try {
       answer = await db.transaction(() =>
         signUp.run(scope, async () => {
           const response = await handler(forLibrary);
-          if (response.status >= 400) throw new RolledBack(response);
+          if (response.status >= 400) throw new RolledBack(response, true);
           const userId = scope.createdUserId;
           // No new user: the address has an account already. Nothing is written and nothing is said.
-          if (userId === null) return accepted();
+          if (userId === null) {
+            outcome.known = true;
+            return accepted();
+          }
           try {
             await db.transaction(async (tx) => {
               await tx.insert(profiles).values({
@@ -209,7 +229,7 @@ export function signUpInOneTransaction(handler: (request: Request) => Promise<Re
             });
           } catch (error) {
             // Someone took the handle between the check and the write: the unique index decides.
-            if (isHandleCollision(error)) throw new RolledBack(refusal('HANDLE_TAKEN', HANDLE_TAKEN_MESSAGE));
+            if (isHandleCollision(error)) throw new RolledBack(refusal('HANDLE_TAKEN', HANDLE_TAKEN_MESSAGE), false);
             throw error;
           }
           const verificationToken = await issueEmailLink(db, { userId, kind: 'verify', email });
@@ -220,14 +240,24 @@ export function signUpInOneTransaction(handler: (request: Request) => Promise<Re
     } catch (error) {
       if (!(error instanceof RolledBack)) throw error;
       outcome.created = null;
+      outcome.known = false;
       answer = error.response;
+      // The library refused, and everything is rolled back. When the address has an account by
+      // now, another sign-up for it won the race a moment ago: this one is answered like every
+      // sign-up for a known address. No notice is mailed for it; the owner has just signed up.
+      if (error.fromLibrary && (await hasAccount(db, email))) answer = accepted();
     }
 
     if (outcome.created !== null) options.onCreated(outcome.created);
-    const wait = floorMs - (Date.now() - arrived);
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (outcome.known) options.onKnownAddress?.({ email });
+    await heldUntil(arrived, floorMs);
     return answer;
   };
+}
+
+async function hasAccount(db: Database, email: string): Promise<boolean> {
+  const [found] = await db.select({ id: user.id }).from(user).where(eq(user.email, email));
+  return found !== undefined;
 }
 
 /** The one answer to a sign-up that was accepted, for a new and for a known address alike. */

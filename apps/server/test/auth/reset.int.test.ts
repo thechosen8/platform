@@ -23,7 +23,7 @@ for (const runtime of selectedRuntimes()) {
       await app?.stop();
     }, 30_000);
 
-    const ask = (email: string) => app.post('/api/auth/request-password-reset', { email });
+    const ask = (email: string) => app.askReset(email);
     const reset = (token: string, newPassword: string = NEW_PASSWORD) => app.post('/api/auth/reset-password', { token, newPassword });
     const me = (cookie: string) => app.request('/api/me', { headers: { cookie } });
 
@@ -133,6 +133,72 @@ for (const runtime of selectedRuntimes()) {
       expect(crossAsk.status).toBe(403);
       await expectInvalid(await reset('madeUpTokenThatNobodyWasSent0'));
       expect((await app.signIn(account.email, PASSWORD)).status).toBe(200);
+    });
+
+    it('a newer request ends the older link: only the newest works (FR-009)', async () => {
+      const account = await app.newAccount();
+      expect((await ask(account.email)).status).toBe(200);
+      const older = await app.resetToken(account.email, 2);
+      expect((await ask(account.email)).status).toBe(200);
+      const newer = await app.resetToken(account.email, 3);
+      expect(newer).not.toBe(older);
+      await expectInvalid(await reset(older));
+      expect((await app.signIn(account.email, PASSWORD)).status).toBe(200);
+      expect((await reset(newer)).status).toBe(200);
+      expect((await app.signIn(account.email, NEW_PASSWORD)).status).toBe(200);
+    });
+
+    it('a link mailed to the old address ends when the account\'s address changes', async () => {
+      const account = await app.newAccount();
+      expect((await ask(account.email)).status).toBe(200);
+      const token = await app.resetToken(account.email, 2);
+      const newEmail = freshEmail('moved');
+      expect((await app.post('/api/auth/change-email', { newEmail, currentPassword: PASSWORD }, account.cookie)).status).toBe(200);
+      const link = await app.verifyToken(newEmail);
+      // Asking for the change ends nothing; carrying it out does.
+      expect(await app.sql`select count(*)::int as n from verification where value = ${account.userId}`).toEqual([{ n: 1 }]);
+      expect((await app.post('/api/auth/verify-email', { token: link }, account.cookie)).status).toBe(200);
+      expect(await app.sql`select count(*)::int as n from verification where value = ${account.userId}`).toEqual([{ n: 0 }]);
+      await expectInvalid(await reset(token));
+      expect((await app.signIn(newEmail, PASSWORD)).status).toBe(200);
+      expect((await app.signIn(newEmail, NEW_PASSWORD)).status).toBe(401);
+    });
+
+    it('ends a change of address that was pending: whoever resets the password has the account back', async () => {
+      const account = await app.newAccount();
+      const wanted = freshEmail('stolen');
+      expect((await app.post('/api/auth/change-email', { newEmail: wanted, currentPassword: PASSWORD }, account.cookie)).status).toBe(200);
+      const link = await app.verifyToken(wanted);
+      expect((await ask(account.email)).status).toBe(200);
+      const token = await app.resetToken(account.email, 3);
+      expect((await reset(token)).status).toBe(200);
+      const used = await app.post('/api/auth/verify-email', { token: link });
+      expect(used.status).toBe(400);
+      expect(await used.json()).toMatchObject({ code: 'INVALID_TOKEN' });
+      expect(await app.sql`select email from "user" where id = ${account.userId}`).toEqual([{ email: account.email }]);
+      expect((await app.signIn(wanted, NEW_PASSWORD)).status).toBe(401);
+    });
+
+    it('takes the token from the body only, and the library\'s redirect that would put it into an address is closed', async () => {
+      const account = await app.newAccount();
+      expect((await ask(account.email)).status).toBe(200);
+      const token = await app.resetToken(account.email, 2);
+      const inQuery = await app.post(`/api/auth/reset-password?token=${token}`, { newPassword: NEW_PASSWORD });
+      expect(inQuery.status).toBe(400);
+      for (const path of [`/api/auth/reset-password/${token}?callbackURL=${encodeURIComponent(`${app.webOrigin}/reset`)}`, `/api/auth/reset-password/${token}`]) {
+        const redirect = await app.request(path, { headers: { origin: app.webOrigin } });
+        expect(redirect.status, 'the redirect route').toBe(404);
+        expect(redirect.headers.get('location')).toBeNull();
+        expect(await redirect.json()).toMatchObject({ code: 'NOT_FOUND' });
+      }
+      const asForm = await fetch(`${app.server.url}/api/auth/reset-password`, {
+        method: 'POST',
+        headers: { origin: app.webOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+        body: `token=${token}&newPassword=${encodeURIComponent(NEW_PASSWORD)}`,
+      });
+      expect(asForm.status).toBe(400);
+      expect((await app.signIn(account.email, PASSWORD)).status).toBe(200);
+      expect((await reset(token)).status).toBe(200);
     });
 
     it('wrote no address, password or link to its output', () => {

@@ -85,7 +85,7 @@ describe('an error nobody handled (findings 2, 19)', () => {
   it('answers INTERNAL and logs the name of the error, never its message or what it carries', async () => {
     const lines: string[] = [];
     // A route of the library that no limit stands in front of, so the request reaches the handler.
-    const response = await appThatFails(lines).request('/api/auth/request-password-reset', {
+    const response = await appThatFails(lines).request('/api/auth/sign-out', {
       method: 'POST',
       headers: { origin: 'https://chosen8.example', 'content-type': 'application/json' },
       body: JSON.stringify({ email: 'reader@chosen8.example', password: 'fixture-password-1' }),

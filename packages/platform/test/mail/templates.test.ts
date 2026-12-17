@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  accountExistsMail,
   emailChangeNoticeMail,
   passwordResetMail,
   verifyEmailMail,
@@ -8,6 +9,8 @@ import {
 
 const VERIFY_URL = 'https://play.chosen8.example/verify/fixture-token-abc';
 const RESET_URL = 'https://play.chosen8.example/reset/fixture-token-def';
+const SIGN_IN_PAGE = 'https://play.chosen8.example/signin';
+const RESET_PAGE = 'https://play.chosen8.example/reset';
 
 const MARKUP_HANDLE = '<img src=x onerror=alert(1)>';
 const MARKUP_ADDRESS = '"<script>alert(1)</script>"@chosen8.example';
@@ -22,6 +25,7 @@ function all(): Array<[string, MailContent]> {
     ['verify', verifyEmailMail({ handle: 'lumen_fox', verifyUrl: VERIFY_URL })],
     ['reset', passwordResetMail({ handle: 'lumen_fox', resetUrl: RESET_URL })],
     ['email change', emailChangeNoticeMail({ handle: 'lumen_fox', newEmail: 'new-address@chosen8.example' })],
+    ['account exists', accountExistsMail({ handle: 'lumen_fox', signInUrl: SIGN_IN_PAGE, resetUrl: RESET_PAGE })],
   ];
 }
 
@@ -105,11 +109,38 @@ describe('email-change notice to the old address (spec edge case, FR-008)', () =
   });
 });
 
+describe('notice to the owner of an address someone tried to sign up with again (review of PR #38, finding 7)', () => {
+  const mail = accountExistsMail({ handle: 'lumen_fox', signInUrl: SIGN_IN_PAGE, resetUrl: RESET_PAGE });
+
+  it('says that an account exists, that nothing changed, and what the owner can do', () => {
+    expect(mail.subject).toMatch(/already have/i);
+    expect(mail.text).toMatch(/no new account was made/i);
+    expect(mail.text).toMatch(/sign in/i);
+    expect(mail.text).toMatch(/new one/i);
+    expect(mail.text).toMatch(/ignore/i);
+  });
+
+  it('names the sign-in page and the reset page and nothing else: no link that does anything by being opened', () => {
+    const inText = mail.text.match(/https?:\/\/\S+/g) ?? [];
+    expect(inText).toEqual([SIGN_IN_PAGE, RESET_PAGE]);
+    const inHtml = [...mail.html.matchAll(/href="([^"]*)"/g)].map((match) => match[1]);
+    expect(inHtml).toEqual([SIGN_IN_PAGE, RESET_PAGE]);
+    for (const url of [...inText, ...inHtml]) expect(url).not.toMatch(/[?#]/);
+    expect(`${mail.text}${mail.html}`).not.toMatch(/token|\/verify\//i);
+  });
+
+  it('refuses an address that is no whole web address', () => {
+    expect(() => accountExistsMail({ handle: 'x', signInUrl: 'javascript:alert(1)', resetUrl: RESET_PAGE })).toThrow(RangeError);
+    expect(() => accountExistsMail({ handle: 'x', signInUrl: SIGN_IN_PAGE, resetUrl: '/reset' })).toThrow(RangeError);
+  });
+});
+
 describe('mail templates escape whatever a player supplied', () => {
   it.each([
     ['verify', verifyEmailMail({ handle: MARKUP_HANDLE, verifyUrl: VERIFY_URL })],
     ['reset', passwordResetMail({ handle: MARKUP_HANDLE, resetUrl: RESET_URL })],
     ['email change', emailChangeNoticeMail({ handle: MARKUP_HANDLE, newEmail: 'new-address@chosen8.example' })],
+    ['account exists', accountExistsMail({ handle: MARKUP_HANDLE, signInUrl: SIGN_IN_PAGE, resetUrl: RESET_PAGE })],
   ])('%s: a handle containing markup arrives as text, not as an element', (_name, mail) => {
     expect(mail.html).not.toContain('<img');
     expect(mail.html).not.toMatch(/<[^>]*onerror/i);

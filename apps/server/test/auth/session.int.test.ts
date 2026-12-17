@@ -101,7 +101,8 @@ for (const runtime of selectedRuntimes()) {
     async function newAccount(forwardedFor = '203.0.113.7'): Promise<SignedIn & { email: string }> {
       seq += 1;
       const email = `player-${runtime}-${seq}@chosen8.example`;
-      const signUp = await request('/api/auth/sign-up/email', { method: 'POST', headers: { origin: webOrigin, 'x-forwarded-for': forwardedFor }, body: signUpBody(email) });
+      // Sign-ups are limited to 5 an hour per client address, so each comes from an address of its own.
+      const signUp = await request('/api/auth/sign-up/email', { method: 'POST', headers: { origin: webOrigin, 'x-forwarded-for': freshAddress() }, body: signUpBody(email) });
       expect(signUp.status).toBe(200);
       // Signing up signs nobody in (FR-010); the session is the sign-in's.
       const response = await request('/api/auth/sign-in/email', { method: 'POST', headers: { origin: webOrigin, 'x-forwarded-for': forwardedFor }, body: { email, password: PASSWORD } });
@@ -272,7 +273,7 @@ for (const runtime of selectedRuntimes()) {
         const before = await countUsers();
         const response = await request('/api/auth/sign-up/email', {
           method: 'POST',
-          headers: { origin: webOrigin },
+          headers: { origin: webOrigin, 'x-forwarded-for': freshAddress() },
           body: signUpBody('deleted-abc@placeholder.invalid'),
         });
         expect(response.status).toBe(400);
@@ -555,7 +556,7 @@ for (const runtime of selectedRuntimes()) {
 
       const signUp = await fetch(`${server.url}/api/auth/sign-up/email`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', origin: webOrigin },
+        headers: { 'content-type': 'application/json', origin: webOrigin, 'x-forwarded-for': '203.0.113.9' },
         body: JSON.stringify(signUpBody(email)),
       });
       expect(signUp.status).toBe(500);

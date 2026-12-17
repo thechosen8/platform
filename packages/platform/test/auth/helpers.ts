@@ -41,8 +41,8 @@ export function signUpBody(email: string, overrides: Record<string, unknown> = {
 }
 
 /** The settings of `AuthConfig` a test does not care about: a mailer that keeps its mails, and no waiting. */
-export function accountSettings(mailer: RecordingMailer = createRecordingMailer()): Pick<AuthConfig, 'mailer' | 'signUp' | 'answerFloorMs'> {
-  return { mailer, signUp: FIXTURE_SIGN_UP, answerFloorMs: 0 };
+export function accountSettings(mailer: RecordingMailer = createRecordingMailer()): Pick<AuthConfig, 'mailer' | 'signUp' | 'answerFloorMs' | 'allowSignUpNotice'> {
+  return { mailer, signUp: FIXTURE_SIGN_UP, answerFloorMs: 0, allowSignUpNotice: async () => true };
 }
 
 /** The cookies of one browser. */

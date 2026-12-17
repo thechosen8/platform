@@ -1,9 +1,13 @@
 import type { Database } from '@chosen8/db/client';
 import {
   AUTH_BASE_PATH,
+  endEmailLinks,
+  heldUntil,
   isGuestSignIn,
   requestEmailChange,
   resendVerification,
+  RESET_REQUEST_PATH,
+  SIGN_UP_PATH,
   signInLimitSubject,
   storableAddress,
   useEmailLink,
@@ -30,6 +34,12 @@ export interface AuthRoutesOptions {
 /** The library's routes this file puts a limit in front of, below the base path. */
 const SIGN_IN_PATH = '/sign-in/email';
 const CHANGE_PASSWORD_PATH = '/change-password';
+const RESET_PASSWORD_PATH = '/reset-password';
+/** After these the account's pending email links end: its owner has just put everyone else out. */
+const REVOKE_PATHS: ReadonlySet<string> = new Set(['/revoke-other-sessions', '/revoke-sessions']);
+
+/** What the library answers a reset request with, whether the address has an account or not. */
+const RESET_REQUEST_ANSWER = { status: true, message: 'If this email exists in our system, check your email for the reset link' } as const;
 
 /** The path of a request below the library's base path, without trailing slashes, as the library itself reads it. */
 function libraryPath(request: Request): string {
@@ -37,14 +47,35 @@ function libraryPath(request: Request): string {
   return path.startsWith(`${AUTH_BASE_PATH}/`) ? path.slice(AUTH_BASE_PATH.length) : '';
 }
 
-/** The JSON object a request carries, or null: a body that is anything else is not looked at further. */
+/**
+ * The JSON object a request carries, or null. Only a body that says it is JSON is read as JSON:
+ * the library reads a body by its `Content-Type`, as a form when that says so, and one text can
+ * be a JSON object and a form with other fields at once. Read here without looking at the type,
+ * such a body was counted against one account and checked against another (review of PR #38,
+ * finding 1).
+ */
 async function jsonObject(request: Request): Promise<Record<string, unknown> | null> {
+  const type = (request.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase();
+  if (type !== 'application/json') return null;
   try {
     const parsed: unknown = await request.clone().json();
     return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * The request the library is given once this file has read a body: the same request with a JSON
+ * body written from the fields that were read, and without the query. So the library sees what
+ * was counted and checked here, and nothing else a client sent beside it.
+ */
+function rebuilt(request: Request, body: Record<string, unknown>): Request {
+  const url = new URL(request.url);
+  const headers = new Headers(request.headers);
+  headers.set('content-type', 'application/json');
+  headers.delete('content-length');
+  return new Request(`${url.origin}${url.pathname}`, { method: 'POST', headers, body: JSON.stringify(body) });
 }
 
 const OWN_ADDRESS_REFUSALS: Readonly<Record<OwnAddressRefusal, ErrorCode>> = {
@@ -76,9 +107,24 @@ const OWN_ADDRESS_REFUSALS: Readonly<Record<OwnAddressRefusal, ErrorCode>> = {
  *   failed ones stay counted. The account is named by its user id, or by the address in lower
  *   case when no account has it, found with one lookup either way: the limit behaves the same
  *   for an address with an account and one without.
- * - **A password change**: wrong current passwords count in the account's sign-in bucket.
+ * - **A password change** and **an email change**: wrong current passwords count in the
+ *   account's sign-in bucket.
  * - **A verification mail** (a resend, or an email change, which sends one too): 1 a minute per
  *   account.
+ * - **A sign-up**: 5 an hour per client address. The token is spent before the library hashes
+ *   anything, and given back when the sign-up was refused (a field wrong, a handle taken), which
+ *   costs no hashing and sends no mail.
+ * - **A reset request**: 5 an hour per client address, and 3 an hour per account asked for. Past
+ *   the account's limit the answer is the library's own, after the same wait, and nothing is
+ *   mailed: a full bucket says nothing about whether the address has an account.
+ *
+ * Where this file reads a body before the library does (sign-in, a password change, a reset
+ * request, setting the new password), the body must be `application/json` and the library gets a
+ * request written again from the fields read here (`rebuilt`). A sign-up is written again the
+ * same way by `signUpInOneTransaction`.
+ *
+ * A password change always ends the account's other sessions, whatever the client sends. It, a
+ * password reset and signing the other devices out end the account's pending email links.
  *
  * A request without a single client address is refused where a limit counts by address: it is
  * neither counted in one bucket shared by all such requests nor let through uncounted. When the
@@ -90,7 +136,8 @@ const OWN_ADDRESS_REFUSALS: Readonly<Record<OwnAddressRefusal, ErrorCode>> = {
  */
 export function authRoutes(options: AuthRoutesOptions) {
   const { auth, db, rateLimiter, signUp, log } = options;
-  const flows = { db, mail: auth.mail };
+  // Read when a request needs them, not when the routes are built.
+  const flows = () => ({ db, mail: auth.mail, emailChangeFloorMs: auth.floors.emailChange });
 
   /**
    * Takes from the limiter, or answers for it: `UNAVAILABLE` when it cannot count, `RATE_LIMITED`
@@ -136,7 +183,7 @@ export function authRoutes(options: AuthRoutesOptions) {
       if (session.emailVerified) return errorResponse(c, 'EMAIL_ALREADY_VERIFIED');
       const take = await oneMailAMinute(c, session.userId);
       if (take instanceof Response) return take;
-      const outcome = await resendVerification(flows, session);
+      const outcome = await resendVerification(flows(), session);
       if (!outcome.ok) return errorResponse(c, OWN_ADDRESS_REFUSALS[outcome.reason]);
       return c.json({ status: true as const }, 200);
     })
@@ -145,14 +192,21 @@ export function authRoutes(options: AuthRoutesOptions) {
       const session = c.get('session');
       if (session === null) return errorResponse(c, 'UNAUTHENTICATED');
       if (session.isGuest) return errorResponse(c, 'GUEST_USE_UPGRADE');
-      const newEmail = (await jsonObject(c.req.raw))?.['newEmail'];
-      const address = storableAddress(newEmail);
+      const body = await jsonObject(c.req.raw);
+      const address = storableAddress(body?.['newEmail']);
       if (address === null) return errorResponse(c, 'INVALID_EMAIL');
       if (address === session.email) return errorResponse(c, 'EMAIL_UNCHANGED');
+      // A session alone does not change where the account's mail goes: the password is asked for
+      // again, and wrong ones count in the account's bucket as on a password change (finding 8).
+      const attempt = await limited(c, 'signInAccount', () => rateLimiter.takeRefundable([['signInAccount', `user:${session.userId}`]]));
+      if (attempt instanceof Response) return attempt;
+      if (!(await auth.isOwnPassword(session.userId, body?.['currentPassword']))) return errorResponse(c, 'INVALID_PASSWORD');
+      await attempt.giveBack();
       const take = await oneMailAMinute(c, session.userId);
       if (take instanceof Response) return take;
-      // The same answer whether the new address is free or belongs to another account (FR-010).
-      const outcome = await requestEmailChange(flows, session, address);
+      // The same answer, after the same wait, whether the new address is free or belongs to
+      // another account (FR-010).
+      const outcome = await requestEmailChange(flows(), session, address);
       if (!outcome.ok) return errorResponse(c, OWN_ADDRESS_REFUSALS[outcome.reason]);
       return c.json({ status: true as const }, 200);
     })
@@ -168,14 +222,27 @@ export function authRoutes(options: AuthRoutesOptions) {
         if (take instanceof Response) return take;
       }
 
+      if (path === SIGN_UP_PATH) {
+        const address = c.get('clientAddress');
+        if (address === null) return errorResponse(c, 'CLIENT_ADDRESS_MISSING');
+        const attempt = await limited(c, 'signUp', () => rateLimiter.takeRefundable([['signUp', address]]), 'Too many accounts were asked for from this network. Try again later.');
+        if (attempt instanceof Response) return attempt;
+        const response = await auth.handler(request);
+        // A refused sign-up hashed nothing and mailed nothing; only the accepted ones stay counted.
+        if (response.status !== 200) await attempt.giveBack();
+        return withErrorBody(response);
+      }
+
       if (path === SIGN_IN_PATH) {
         const address = c.get('clientAddress');
         if (address === null) return errorResponse(c, 'CLIENT_ADDRESS_MISSING');
-        // Only a JSON body with an address and a password goes on. The library would also take a
-        // form body, whose address this limit could not read, and so could not count.
+        // Only a JSON body with an address and a password goes on, and the library is given
+        // exactly the address and the password that were counted here.
         const body = await jsonObject(request);
-        const account = typeof body?.['password'] === 'string' ? await signInLimitSubject(db, body['email']) : null;
-        if (account === null) return errorResponse(c, 'BAD_REQUEST');
+        const email = body?.['email'];
+        const password = body?.['password'];
+        const account = typeof password === 'string' ? await signInLimitSubject(db, email) : null;
+        if (account === null || typeof email !== 'string' || typeof password !== 'string') return errorResponse(c, 'BAD_REQUEST');
         const attempt = await limited(c, 'signIn', () =>
           rateLimiter.takeRefundable([
             ['signIn', address],
@@ -184,17 +251,66 @@ export function authRoutes(options: AuthRoutesOptions) {
           ]),
         );
         if (attempt instanceof Response) return attempt;
-        const response = await auth.handler(request);
+        const response = await auth.handler(rebuilt(request, { email, password }));
         if (response.status === 200) await attempt.giveBack();
         return withErrorBody(response);
       }
 
+      if (path === RESET_REQUEST_PATH) {
+        const address = c.get('clientAddress');
+        if (address === null) return errorResponse(c, 'CLIENT_ADDRESS_MISSING');
+        const email = (await jsonObject(request))?.['email'];
+        const account = await signInLimitSubject(db, email);
+        if (account === null || typeof email !== 'string') return errorResponse(c, 'BAD_REQUEST');
+        const fromAddress = await limited(c, 'resetRequest', () => rateLimiter.take('resetRequest', address), 'Too many reset requests from this network. Try again later.');
+        if (fromAddress instanceof Response) return fromAddress;
+        const started = Date.now();
+        let forAccount: TakeResult;
+        try {
+          forAccount = await rateLimiter.take('resetRequestAccount', account);
+        } catch (error) {
+          if (!(error instanceof RateLimitUnavailableError)) throw error;
+          log(JSON.stringify({ level: 'warn', msg: 'rate_limit_unavailable', limit: 'resetRequestAccount' }));
+          return errorResponse(c, 'UNAVAILABLE');
+        }
+        if (!forAccount.allowed) {
+          // Enough mails for this account in the hour. The answer is the library's, after the
+          // library's wait, and the library is not asked: nothing is written and nothing mailed.
+          await heldUntil(started, auth.floors.resetRequest);
+          return c.json(RESET_REQUEST_ANSWER, 200);
+        }
+        return withErrorBody(await auth.handler(rebuilt(request, { email })));
+      }
+
+      if (path === RESET_PASSWORD_PATH) {
+        // The token comes in the body only; the library would take it from the query as well,
+        // where it would stand in an address.
+        const body = await jsonObject(request);
+        if (body === null) return errorResponse(c, 'BAD_REQUEST');
+        return withErrorBody(await auth.handler(rebuilt(request, { token: body['token'], newPassword: body['newPassword'] })));
+      }
+
       const session = c.get('session');
       if (path === CHANGE_PASSWORD_PATH && session !== null) {
+        const body = await jsonObject(request);
+        const currentPassword = body?.['currentPassword'];
+        const newPassword = body?.['newPassword'];
+        if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') return errorResponse(c, 'BAD_REQUEST');
         const attempt = await limited(c, 'signInAccount', () => rateLimiter.takeRefundable([['signInAccount', `user:${session.userId}`]]));
         if (attempt instanceof Response) return attempt;
+        // Whoever knew the old password is out: the other sessions end with every change, whatever
+        // the client asked for (finding 8), and so do the account's pending email links (finding 2).
+        const response = await auth.handler(rebuilt(request, { currentPassword, newPassword, revokeOtherSessions: true }));
+        if (response.status === 200) {
+          await attempt.giveBack();
+          await endEmailLinks(db, session.userId);
+        }
+        return withErrorBody(response);
+      }
+
+      if (REVOKE_PATHS.has(path) && session !== null) {
         const response = await auth.handler(request);
-        if (response.status === 200) await attempt.giveBack();
+        if (response.status === 200) await endEmailLinks(db, session.userId);
         return withErrorBody(response);
       }
 

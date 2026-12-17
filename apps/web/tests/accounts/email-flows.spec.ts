@@ -327,10 +327,21 @@ for (const javaScriptEnabled of [false, true]) {
       const ownerPage = await owner.newPage();
       await ownerPage.goto('/settings/account');
       await ownerPage.getByLabel('New email address', { exact: true }).fill('deleted-abc@placeholder.invalid');
+      await ownerPage.getByLabel('Your password', { exact: true }).fill(PASSWORD);
       await ownerPage.getByRole('button', { name: 'Change address' }).click();
       await expect(ownerPage.getByLabel('New email address', { exact: true })).toHaveAccessibleDescription(/Enter an email address/);
+      await expect(ownerPage.getByLabel('Your password', { exact: true })).toHaveValue('');
+      // The password is asked for again; a wrong one is said at its own field, and nothing is mailed.
       const newEmail = freshEmail('moved');
       await ownerPage.getByLabel('New email address', { exact: true }).fill(newEmail);
+      await ownerPage.getByLabel('Your password', { exact: true }).fill('not the password');
+      await ownerPage.getByRole('button', { name: 'Change address' }).click();
+      await expect(ownerPage.getByLabel('Your password', { exact: true })).toHaveAccessibleDescription(/not your password/);
+      await expect(ownerPage.getByLabel('Your password', { exact: true })).toHaveValue('');
+      await expect(ownerPage.getByLabel('New email address', { exact: true })).toHaveValue(newEmail);
+      await expect(ownerPage.getByLabel('Current password', { exact: true })).not.toHaveAccessibleDescription(/not your/);
+      expect(await mailsTo(request, newEmail, 0)).toEqual([]);
+      await ownerPage.getByLabel('Your password', { exact: true }).fill(PASSWORD);
       await ownerPage.getByRole('button', { name: 'Change address' }).click();
       await expect(ownerPage.getByTestId('notice')).toContainText('on its way');
       await expect(ownerPage.getByTestId('own-email')).toHaveText(account.email);
@@ -439,7 +450,7 @@ test.describe('what the account pages give away', () => {
       const answer = await client.post(`${WEB}/settings/account?/${action}`, {
         maxRedirects: 0,
         headers: { ...PAGE, origin: WEB, cookie: account.cookie },
-        form: { newEmail: freshEmail('taken-over'), currentPassword: PASSWORD, newPassword: NEW_PASSWORD },
+        form: { newEmail: freshEmail('taken-over'), emailPassword: PASSWORD, currentPassword: PASSWORD, newPassword: NEW_PASSWORD },
       });
       expect(answer.status(), action).toBe(303);
       expect(answer.headers()['location'], action).toBe('/signin?done=account');
@@ -466,7 +477,7 @@ test.describe('requests no page of ours would send', () => {
     ];
     // A form body, which the framework's own check covers too, and the bodies it lets through:
     // a route that reads no body (sign out) would act on those without the app's own check.
-    const fields = { email: account.email, password: PASSWORD, handle: freshHandle(), age: 'yes', accept: 'yes', newEmail: freshEmail('stolen'), currentPassword: PASSWORD, newPassword: NEW_PASSWORD };
+    const fields = { email: account.email, password: PASSWORD, handle: freshHandle(), age: 'yes', accept: 'yes', newEmail: freshEmail('stolen'), emailPassword: PASSWORD, currentPassword: PASSWORD, newPassword: NEW_PASSWORD };
     const bodies: Array<[string, { form: Record<string, string> } | { data: string; headers: Record<string, string> } | Record<string, never>]> = [
       ['a form', { form: fields }],
       ['JSON', { data: JSON.stringify(fields), headers: { 'content-type': 'application/json' } }],

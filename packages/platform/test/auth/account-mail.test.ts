@@ -47,6 +47,11 @@ describe('account mail', () => {
     expect(direct[0]?.text).toContain('https://play.chosen8.example/reset/tok-2');
     expect(direct[1]?.text).toContain(newAddressInNotice('b@example.test'));
     expect(direct[1]?.text).not.toContain('http');
+    // The notice to the owner of an address someone tried to sign up with again: two pages, no token.
+    now.accountExists({ userId: 'u1', to: 'a@example.test' });
+    await settle();
+    expect(direct[2]?.to).toBe('a@example.test');
+    expect(direct[2]?.text.match(/https?:\/\/\S+/g)).toEqual(['https://play.chosen8.example/signin', 'https://play.chosen8.example/reset']);
   });
 
   it('shows the new address in full in the notice to the old one (the one function that decides it)', () => {
@@ -58,6 +63,7 @@ describe('account mail', () => {
     const mail = createAccountMail({ db: stubDb('x'), mailer: { send: async (message) => void sent.push(message) }, baseUrl: 'https://play.chosen8.example', log: () => {} });
     mail.verification({ userId: 'u1', to, token: 't' });
     mail.passwordReset({ userId: 'u1', to, token: 't' });
+    mail.accountExists({ userId: 'u1', to });
     mail.emailChangeNotice({ userId: 'u1', to, newEmail: 'b@example.test' });
     await settle();
     expect(sent).toEqual([]);
