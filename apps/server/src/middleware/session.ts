@@ -1,6 +1,13 @@
 import { isIP } from 'node:net';
 import type { Database } from '@chosen8/db/client';
-import { CLIENT_ADDRESS_HEADER, resolveSession, SESSION_REFRESH_SECONDS, type Auth, type SessionIdentity } from '@chosen8/platform/auth';
+import {
+  CLIENT_ADDRESS_HEADER,
+  resolveSession,
+  SESSION_REFRESH_SECONDS,
+  type Auth,
+  type LastSeenTracker,
+  type SessionIdentity,
+} from '@chosen8/platform/auth';
 import { cors } from 'hono/cors';
 import { createMiddleware } from 'hono/factory';
 import { errorResponse } from '../errors.ts';
@@ -108,6 +115,9 @@ export interface SessionMiddlewareOptions {
   readonly db: Database;
   /** Paths under this prefix are the library's own routes; see below. */
   readonly libraryPathPrefix: string;
+  /** Keeps `profiles.last_seen_at`, at most one write an hour per session (tasks T025). */
+  readonly lastSeen: LastSeenTracker;
+  readonly log: (line: string) => void;
 }
 
 /**
@@ -119,6 +129,10 @@ export interface SessionMiddlewareOptions {
  * cannot renew it. A session in use is refreshed once a day and its new cookie and token are
  * added to the answer. On the library's routes the refresh is left to the library, so an answer
  * that signs out is not followed by a fresh cookie.
+ *
+ * A request with a session also counts as the identity being seen: `profiles.last_seen_at` is
+ * brought up to date, at most once an hour per session (tasks T025). A failure there is logged by
+ * its name and does not fail the request.
  */
 export function sessionMiddleware(options: SessionMiddlewareOptions) {
   return createMiddleware<AppEnv>(async (c, next) => {
@@ -128,6 +142,13 @@ export function sessionMiddleware(options: SessionMiddlewareOptions) {
       refreshAfterMs: libraryRoute ? Number.POSITIVE_INFINITY : SESSION_REFRESH_SECONDS * 1000,
     });
     c.set('session', resolved.identity);
+    if (resolved.identity !== null) {
+      try {
+        await options.lastSeen.touch(resolved.identity.sessionId, resolved.identity.userId);
+      } catch (error) {
+        options.log(JSON.stringify({ level: 'warn', msg: 'last_seen_failed', error: error instanceof Error ? error.name : 'unknown' }));
+      }
+    }
     await next();
     if (resolved.responseHeaders !== null) {
       for (const cookie of resolved.responseHeaders.getSetCookie()) c.res.headers.append('set-cookie', cookie);

@@ -2,7 +2,7 @@ import { createDatabase, type DatabaseHandle } from '@chosen8/db/client';
 import { runMigrations } from '@chosen8/db/migrate';
 import { createScratchDatabase, type ScratchDatabase } from '@chosen8/db/testing';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
-import { AUTH_BASE_PATH, buildAuthOptions, createAuth, type Auth, type AuthConfig } from '../../src/auth/index.ts';
+import { AUTH_BASE_PATH, buildAuthOptions, createAuth, guestSignInInOneTransaction, type Auth, type AuthConfig } from '../../src/auth/index.ts';
 
 export const baseDatabaseUrl = process.env['DATABASE_URL'];
 export const requireDatabase = process.env['REQUIRE_DB_TESTS'] === '1';
@@ -70,6 +70,8 @@ export async function createAuthFixture(
     ...overrides,
   };
   const auth = alter === undefined ? createAuth(config) : (betterAuth(alter(buildAuthOptions(config))) as unknown as Auth);
+  // `createAuth` does this itself; an altered configuration gets the same wrapper.
+  if (alter !== undefined) auth.handler = guestSignInInOneTransaction(auth.handler, database.db, AUTH_BASE_PATH);
   const root = `${baseUrl}${AUTH_BASE_PATH}`;
   let seq = 0;
 

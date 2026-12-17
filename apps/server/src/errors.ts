@@ -9,21 +9,27 @@ export interface ErrorBody {
 /** The errors this layer answers with. Routes add their own codes beside these. */
 export const ERRORS = {
   BAD_REQUEST: { status: 400, message: 'The request was not understood.' },
+  /** The proxy named no client address, so a limit by address cannot be kept (tasks T024). */
+  CLIENT_ADDRESS_MISSING: { status: 400, message: 'This request cannot be accepted. Try again later.' },
   UNAUTHENTICATED: { status: 401, message: 'Sign in to continue.' },
   FORBIDDEN: { status: 403, message: 'Not allowed.' },
   ORIGIN_NOT_ALLOWED: { status: 403, message: 'This request did not come from an allowed origin.' },
   NOT_FOUND: { status: 404, message: 'Not found.' },
   CONFLICT: { status: 409, message: 'That is not possible right now.' },
+  /** The library's own code for a guest sign-in from a request that has a session. */
+  ALREADY_SIGNED_IN: { status: 409, message: 'This browser already has a session.' },
   UNPROCESSABLE: { status: 422, message: 'The request could not be processed.' },
   RATE_LIMITED: { status: 429, message: 'Too many attempts. Try again later.' },
   INTERNAL: { status: 500, message: 'Something went wrong. Try again.' },
+  /** A limit could not be counted (the store is down), so the request is refused (research.md D8). */
+  UNAVAILABLE: { status: 503, message: 'This is not available right now. Try again in a moment.' },
 } as const;
 
 export type ErrorCode = keyof typeof ERRORS;
 
-/** Answers with `{ code, message }` and the status that belongs to the code. */
-export function errorResponse<Code extends ErrorCode>(c: Context, code: Code) {
-  const body: ErrorBody = { code, message: ERRORS[code].message };
+/** Answers with `{ code, message }` and the status that belongs to the code. `message` replaces the code's usual text. */
+export function errorResponse<Code extends ErrorCode>(c: Context, code: Code, message?: string) {
+  const body: ErrorBody = { code, message: message ?? ERRORS[code].message };
   return c.json(body, ERRORS[code].status as (typeof ERRORS)[Code]['status']);
 }
 
