@@ -29,7 +29,7 @@ jobs:
   compose-smoke:
     name: Compose smoke test (bun & node)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -42,6 +42,21 @@ jobs:
           docker build -t chosen8-worker:0.1.0 -f apps/worker/Dockerfile .
           docker build -t chosen8-migrate:0.1.0 -f packages/db/Dockerfile .
           docker build -t chosen8-backup:0.1.0 -f deploy/backup/Dockerfile .
+
+      - name: A throwaway key and a local target for the off-server copy of the backups
+        run: |
+          # The backup step copies each backup "off the server" into a folder of the backup
+          # container, encrypted to a key made here and used nowhere else. The key is not printed.
+          docker run --rm --entrypoint age-keygen chosen8-backup:0.1.0 > "$RUNNER_TEMP/backup-test-key.txt" 2> /dev/null
+          RECIPIENT=$(docker run --rm -i --entrypoint age-keygen chosen8-backup:0.1.0 -y - < "$RUNNER_TEMP/backup-test-key.txt")
+          rm -f "$RUNNER_TEMP/backup-test-key.txt"
+          test -n "$RECIPIENT"
+          echo "::add-mask::$RECIPIENT"
+          {
+            echo "BACKUP_ENCRYPTION_RECIPIENT=$RECIPIENT"
+            echo 'BACKUP_OFFSITE_CMD=mkdir -p /tmp/offsite && cp "$1" /tmp/offsite/'
+            echo "BACKUP_OFFSITE_TARGET=ci-offsite"
+          } >> "$GITHUB_ENV"
 
       - name: Bring up stack on Bun and verify health through Caddy on the internal network
         working-directory: deploy
@@ -83,7 +98,7 @@ jobs:
           echo "Second migrate run: $MIG_SECOND"
           echo "$MIG_SECOND" | grep -q '"migrations_up_to_date"'
 
-      - name: Backup, restore into scratch DB, refuse non-empty restore, and run drill (T044)
+      - name: Backup, restore, drill and the backup state on health, with the failure paths (T044)
         working-directory: deploy
         env:
           DOMAIN: ":80"
@@ -92,27 +107,103 @@ jobs:
           POSTGRES_PASSWORD: "ci_smoke_password_fixture"
           DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
           REDIS_URL: "redis://redis:6379"
+          AUTH_SECRET: "ci_smoke_auth_secret_fixture_0123456789"
+          ALLOWED_ORIGINS: "http://127.0.0.1"
+          SMTP_HOST: "mail.invalid"
+          MAIL_FROM: "no-reply@chosen8.example.com"
         run: |
           DC="docker compose -f compose.yaml -f compose.ci-override.yaml"
+          # The server caches its health answer for 5 seconds.
+          backup_health() { sleep 6; $DC exec -T caddy wget -qO- http://127.0.0.1/api/health | jq -c '.backup'; }
+          newest_manifest() { $DC exec -T backup sh -c 'ls /backups/2*Z.json | sort | tail -n 1'; }
+          lock_table() { $DC exec -T -d postgres psql -U postgres -d chosen8 -q -c "BEGIN; LOCK TABLE public.\"smoke rows\" IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep($1);"; sleep 2; }
+
+          # A real table to count, with a name that needs quoting.
+          $DC exec -T postgres psql -U postgres -d chosen8 -q -c 'CREATE TABLE public."smoke rows" (id int); INSERT INTO public."smoke rows" SELECT generate_series(1, 500);'
+
+          echo "::group::A wrong password ends with an error record, not a hang (review of PR #29, blocker 1)"
+          RC=0
+          timeout 60 $DC exec -T -e POSTGRES_PASSWORD=wrong_password_fixture backup /backup/backup.sh 2> wrong-password.err || RC=$?
+          cat wrong-password.err
+          test "$RC" -eq 1
+          grep -q '"msg":"backup_failed","error":"database_auth_failed"' wrong-password.err
+          $DC exec -T backup cat /backups/backup-error.json | jq -e '.error == "database_auth_failed" and (.at | type) == "string"'
+          $DC exec -T backup sh -c 'test -z "$(ls -A /backups | grep -v "^backup-error.json$")"'
+          backup_health | jq -e '.state == "failing" and .lastBackupAt == null'
+          echo "::endgroup::"
+
+          echo "::group::A backup with its off-server copy, listed, restored and drilled"
           BACKUP_OUT=$($DC exec -T backup /backup/backup.sh)
           echo "Backup output: $BACKUP_OUT"
-          TAKEN_AT=$(echo "$BACKUP_OUT" | jq -r '.takenAt')
-          $DC exec -T backup /backup/list.sh | grep -q "OK"
+          TAKEN_AT=$(echo "$BACKUP_OUT" | jq -r 'select(.msg == "backup_completed") | .takenAt')
+          STEM=$(echo "$TAKEN_AT" | tr -d ':')
+          $DC exec -T backup cat "/backups/$STEM.json" | jq -e '.rowCounts["smoke rows"] == 500 and .offsite.target == "ci-offsite" and (.offsite.copiedAt | type) == "string"'
+          # The dump and then the manifest reached the target under their own names, encrypted.
+          $DC exec -T backup test -s "/tmp/offsite/$STEM.dump.age"
+          $DC exec -T backup test -s "/tmp/offsite/$STEM.json.age"
+          $DC exec -T backup sh -c 'head -c 21 "$1" | grep -q "^age-encryption.org/v1"' sh "/tmp/offsite/$STEM.dump.age"
+          # A good backup removes the record of the failed one.
+          $DC exec -T backup test ! -e /backups/backup-error.json
+          $DC exec -T backup /backup/list.sh | tee list.out
+          grep "^$TAKEN_AT " list.out | grep -q ' OK '
           $DC exec -T postgres createdb -U postgres restore_check
-          $DC exec -T backup /backup/restore.sh "$TAKEN_AT" restore_check
-          if $DC exec -T backup /backup/restore.sh "$TAKEN_AT" restore_check; then
-            echo "ERROR: restore into non-empty DB without --force should have failed"
-            exit 1
-          fi
+          $DC exec -T backup /backup/restore.sh "$TAKEN_AT" restore_check | jq -e '.msg == "restore_completed" and .tables >= 2'
+          RC=0
+          $DC exec -T backup /backup/restore.sh "$TAKEN_AT" restore_check 2> refusal.err || RC=$?
+          cat refusal.err
+          test "$RC" -eq 1
+          grep -q '"msg":"restore_failed","error":"target_not_empty"' refusal.err
           $DC exec -T postgres dropdb -U postgres restore_check
           DRILL_OUT=$($DC exec -T backup /backup/drill.sh)
           echo "Drill output: $DRILL_OUT"
-          echo "$DRILL_OUT" | grep -q '"drill_passed"'
+          echo "$DRILL_OUT" | jq -e --arg takenAt "$TAKEN_AT" 'select(.msg == "drill_passed") | .backup == $takenAt'
           $DC exec -T backup cat /backups/drill-latest.json | jq -e '.ok == true and .checks.checksum == true and .checks.schemaVersion == true and .checks.rowCounts == true'
-          sleep 6
+          test "$($DC exec -T postgres psql -U postgres -At -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'restore\_drill\_%'")" = "0"
           HEALTH_AFTER=$($DC exec -T caddy wget -qO- http://127.0.0.1/api/health)
           echo "Health with backup status: $HEALTH_AFTER"
-          echo "$HEALTH_AFTER" | jq -e '.status == "ok" and .backup.lastDrillOk == true'
+          echo "$HEALTH_AFTER" | jq -e '.status == "ok"'
+          backup_health | jq -e --arg takenAt "$TAKEN_AT" '.state == "ok" and .lastBackupAt == $takenAt and .lastDrillOk == true'
+          echo "::endgroup::"
+
+          echo "::group::A count that has to wait for a lock is waited for, never written as 0 (blocker 2)"
+          lock_table 8
+          LOCKED_OUT=$($DC exec -T backup /backup/backup.sh)
+          echo "Backup output: $LOCKED_OUT"
+          $DC exec -T backup cat "$(newest_manifest)" | jq -e '.rowCounts["smoke rows"] == 500'
+          # And when the wait outlasts the time limit, the backup fails: no manifest, an error record.
+          BEFORE=$(newest_manifest)
+          lock_table 15
+          RC=0
+          timeout 60 $DC exec -T -e BACKUP_TIMEOUT_SECONDS=3 backup /backup/backup.sh 2> time-limit.err || RC=$?
+          cat time-limit.err
+          test "$RC" -eq 1
+          grep -q '"msg":"backup_failed","error":"time_limit_exceeded"' time-limit.err
+          test "$(newest_manifest)" = "$BEFORE"
+          $DC exec -T backup cat /backups/backup-error.json | jq -e '.error == "time_limit_exceeded"'
+          backup_health | jq -e '.state == "failing"'
+          sleep 10
+          echo "::endgroup::"
+
+          echo "::group::A failed off-server copy keeps the local backup and reports failing (blocker 3)"
+          RC=0
+          timeout 60 $DC exec -T -e BACKUP_OFFSITE_CMD='exit 1' backup /backup/backup.sh > offsite-fail.out 2> offsite-fail.err || RC=$?
+          cat offsite-fail.out offsite-fail.err
+          test "$RC" -eq 1
+          grep -q '"msg":"backup_failed","error":"offsite_copy_failed"' offsite-fail.err
+          KEPT=$(newest_manifest)
+          test "$KEPT" != "$BEFORE"
+          $DC exec -T backup cat "$KEPT" | jq -e '.offsite.copiedAt == null and .offsite.error == "offsite_copy_failed" and .rowCounts["smoke rows"] == 500'
+          KEPT_AT=$($DC exec -T backup cat "$KEPT" | jq -r '.takenAt')
+          $DC exec -T backup /backup/list.sh | tee list.out
+          grep "^$KEPT_AT " list.out | grep ' OK ' | grep -q ' failed$'
+          $DC exec -T backup cat /backups/backup-error.json | jq -e '.error == "offsite_copy_failed"'
+          backup_health | jq -e --arg takenAt "$KEPT_AT" '.state == "failing" and .lastBackupAt == $takenAt'
+          echo "::endgroup::"
+
+          # Nothing is left half-written, and the table made for this step goes.
+          $DC exec -T backup sh -c 'test -z "$(ls -A /backups | grep "^\.")"'
+          $DC exec -T postgres psql -U postgres -d chosen8 -q -c 'DROP TABLE public."smoke rows";'
+          rm -f wrong-password.err refusal.err time-limit.err offsite-fail.out offsite-fail.err list.out
 
       - name: Switch server runtime to Node and verify health through Caddy on the internal network
         working-directory: deploy
