@@ -343,7 +343,7 @@ Options are `{ variant: 'sealed' | 'sequential'; teams: boolean }`. Each seat ho
 | Events | The reveal, `to: 'all'` | "Seat 3 has bid", `to: 'all'`; the card itself, `to: [3]`; the reveal, `to: 'all'` |
 | `maxSteps` | 13 | 13 × seats |
 
-`view` shows a seat its own hand and, in the sequential variant, its own face-down bid; of the others it shows hand sizes and whether they have bid. `defaultAction` is the lowest card in hand, read from the view. `outcome` ranks by score, or by summed team score with teammates sharing a place. `hiddenVariant` swaps two prize cards that the next step will not turn over (`throughNextStep: true`), or changes another seat's face-down bid to another card that seat could hold (`throughNextStep` only while the round's reveal is more than one step away).
+`view` shows a seat its own hand and, in the sequential variant, its own face-down bid; of the others it shows hand sizes and whether they have bid. `defaultAction` is the lowest card in hand, read from the view. `outcome` ranks by score, or by summed team score with teammates sharing a place. `facts` gives each seat its score, the prizes it won and the rounds in which its bid was matched, so that the reference game exercises that path too (added 2026-12-17 in the review of PR #27). `hiddenVariant` swaps two prize cards that the next step will not turn over (`throughNextStep: true`), or changes another seat's face-down bid to another card that seat could hold (`throughNextStep` only while the round's reveal is more than one step away).
 
 ### A shedding card game with out-of-turn calls
 

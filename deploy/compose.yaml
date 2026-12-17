@@ -46,6 +46,20 @@ services:
     networks:
       - internal
 
+  migrate:
+    image: chosen8-migrate:${APP_VERSION:-0.1.0}
+    build:
+      context: ..
+      dockerfile: packages/db/Dockerfile
+    restart: "no"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal
+
   server:
     image: chosen8-server:${APP_VERSION:-0.1.0}-${SERVER_RUNTIME:?SERVER_RUNTIME is required}
     build:
@@ -81,6 +95,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - internal
 
@@ -99,6 +115,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - internal
 
