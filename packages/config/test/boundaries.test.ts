@@ -34,6 +34,9 @@ interface DepCruiseReport {
   };
 }
 
+/** Room for the JSON report of the whole repository, which grows with it. */
+const DEPCRUISE_MAX_BUFFER = 64 * 1024 * 1024;
+
 function runDepCruise(cwd: string, targets: readonly string[]): {
   status: number | null;
   report: DepCruiseReport;
@@ -54,8 +57,12 @@ function runDepCruise(cwd: string, targets: readonly string[]): {
       cwd,
       encoding: 'utf8',
       timeout: SPAWN_TIMEOUT_MS,
+      // The JSON report of the whole repository passes Node's default 1 MiB, and a cut-off
+      // report fails to parse (seen on Windows while reviewing PR #43).
+      maxBuffer: DEPCRUISE_MAX_BUFFER,
     },
   );
+  if (proc.error) throw proc.error;
   if (!proc.stdout.trim()) {
     throw new Error(`depcruise produced no stdout (status=${proc.status}):\n${proc.stderr}`);
   }
