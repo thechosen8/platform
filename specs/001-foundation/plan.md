@@ -45,6 +45,8 @@ Turn the current npm workspace (Lanternreach rules core, bots, simulator, demo) 
 
 Post-design re-check (after Phase 1): unchanged; all Pass / Not applicable. No deviations.
 
+Re-check after implementation (T055, 2026-12-17, after wave 6 merged in PR #29): unchanged; all Pass / Not applicable. V holds with one open owner decision: where off-server copies go (FR-027); until it is made, `backup.state` reports `failing` once a backup exists, so the gap is visible rather than hidden. VII: the server image still carries packages it never loads (T058, open). No deviations.
+
 ## Project Structure
 
 ### Documentation (this feature)

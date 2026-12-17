@@ -150,6 +150,22 @@ The owner invites a group of testers who play rated and casual Lanternreach matc
 
 1. **Given** the beta period, **When** it ends, **Then** the agreed number of matches with at least 3 humans have been completed and every reported problem has a recorded decision.
 
+### User Story 9 - Sound and an opening theme (Priority: P3)
+
+A player hears the game: short sound cues for what they do while planning, for what happens in a Tide's playback and at a Bell, and an original opening theme on the opening screen. The sounds are made in the browser and carry no information that the screen does not also show. (Mihailo's decision of 2026-12-17 on [#17](https://github.com/thechosen8/platform/issues/17): part of this feature, built after wave A3.)
+
+**Why this priority**: It makes the game feel finished, but no rule and no milestone's check depends on it.
+
+**Independent Test**: In the demo, after a first click the theme plays on the opening screen and cues play while planning and during a playback; turning sound off stops every sound at once and stays off after a reload; with sound off, every cue's event is still shown on screen.
+
+**Acceptance Scenarios**:
+
+1. **Given** a player opens the game, **When** nothing has been clicked or tapped yet, **Then** no sound plays; **When** they first click or tap, **Then** sound starts, and a mute control is always visible.
+2. **Given** a player turned sound off, **When** they reload the page or start another match, **Then** sound stays off.
+3. **Given** a Tide's playback, **When** a battle, a capture, a loss, a Scatter or a Bell's Toll happens, **Then** a cue plays in time with it, and the same cue follows the playback's speed, pause and hold.
+4. **Given** the device asks for reduced motion, **When** a playback runs, **Then** cues play without fast repeated loops.
+5. **Given** a headless browser or a browser that refuses audio, **When** a match is played, **Then** the game works and logs no error.
+
 ### Edge Cases
 
 - Two guilds' orders produce a tie at the top on a third guild's shard: the result follows RULES.md and the battle explanation says why the shard did not change hands.
@@ -238,6 +254,15 @@ The owner invites a group of testers who play rated and casual Lanternreach matc
 **Scope**
 
 - **FR-039**: Fog of war, pacts between players, variant maps and team play MUST NOT be part of this feature; the base game is the only mode.
+
+*Sound (User Story 9; Mihailo's decisions of 2026-12-17 on [#17](https://github.com/thechosen8/platform/issues/17))*
+
+- **FR-040**: Every sound MUST be synthesised in the browser (Web Audio) from code in this repository: no sound files, no samples, no audio library.
+- **FR-041**: Sound MUST be on by default and MUST start only after the player's first click or tap; a mute control MUST be visible on the opening screen and during a match, and the player's choice MUST be remembered on that device.
+- **FR-042**: No information MAY be given by sound alone: every cue accompanies something the screen shows.
+- **FR-043**: Cues MUST follow the playback's speed, pause and hold, and MUST avoid fast repeated loops when the device asks for reduced motion.
+- **FR-044**: The opening theme and every cue MUST be original (FR-035): melody, harmony and titles stay clearly away from well-known film and game scores, checked by ear and recorded in games/conquest/ORIGINALITY.md.
+- **FR-045**: A browser that refuses or lacks audio MUST play the game normally with no error in the console.
 
 ### Key Entities
 
