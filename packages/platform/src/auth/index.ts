@@ -31,6 +31,8 @@ export { HANDLE_CHANGE_INTERVAL_MS, listOwnSessions, readOwnAccount, readOwnIden
 export type { OwnAccount, OwnIdentity, OwnSession } from './identity.ts';
 export { isEmailSignUp, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, SIGN_UP_FLOOR_MS, SIGN_UP_PATH, signUpInOneTransaction } from './signup.ts';
 export type { SignUpOptions, SignUpRefusal, SignUpRules } from './signup.ts';
+export { upgradeGuest } from './upgrade.ts';
+export type { UpgradeDeps, UpgradeOutcome, UpgradeRefusal } from './upgrade.ts';
 export { createLastSeenTracker, LAST_SEEN_INTERVAL_MS, LAST_SEEN_MAX_SESSIONS } from './last-seen.ts';
 export type { LastSeenOptions, LastSeenTracker } from './last-seen.ts';
 export { isPlaceholderEmail, PLACEHOLDER_EMAIL_DOMAIN, placeholderEmail, realEmailOrNull } from './placeholder.ts';
@@ -323,6 +325,14 @@ export function createAuth(config: AuthConfig) {
         return false;
       }
       return context.password.verify({ hash: credential.password, password });
+    },
+    /**
+     * Makes the credential account of the identity whose session `headers` carry (a cookie or a
+     * signed bearer token), with the library's server-side `setPassword`: for the guest upgrade
+     * (./upgrade.ts), inside its transaction. The library refuses an identity that has one.
+     */
+    async setOwnPassword(headers: Headers, newPassword: string): Promise<void> {
+      await auth.api.setPassword({ body: { newPassword }, headers });
     },
   });
 }

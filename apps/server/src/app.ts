@@ -7,6 +7,7 @@ import type { HealthChecker } from './health.ts';
 import { crossOriginAccess, noStore, originGuard, sessionMiddleware, type AppEnv } from './middleware/session.ts';
 import { authRoutes } from './routes/auth.ts';
 import { meRoutes } from './routes/me.ts';
+import { publicRoutes } from './routes/profiles.ts';
 import type { RuntimeName } from './runtime/adapter.ts';
 
 export interface AccountsOptions {
@@ -84,7 +85,8 @@ export function createApp(options: AppOptions) {
     .use('/api/*', originGuard(allowedOrigins))
     .use('/api/*', sessionMiddleware({ auth, db, libraryPathPrefix: `${AUTH_BASE_PATH}/`, lastSeen, log }))
     .route(AUTH_BASE_PATH, authRoutes({ auth, db, rateLimiter, signUp, log }))
-    .route('/api/me', meRoutes(db));
+    .route('/api/me', meRoutes({ db, auth, rateLimiter, signUp, log }))
+    .route('/api', publicRoutes({ db, rateLimiter, log }));
 }
 
 /** The server's routes as a type, for `packages/api-client`. */

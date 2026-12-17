@@ -649,15 +649,17 @@ test.describe('terms and privacy', () => {
     await context.close();
   });
 
-  test('a guest is told that an account from a guest comes later, and gets no form that would be refused', async ({ browser }) => {
+  test('a guest gets the save-progress form instead of a plain sign-up, and no account settings that would be refused', async ({ browser }) => {
     const context = await newContext(browser, false);
     const page = await context.newPage();
     await page.goto('/');
     await page.getByRole('button', { name: 'Play as a guest' }).click();
     await expect(page.getByTestId('guest-marker')).toBeVisible();
+    // The upgrade form (T044); its flow is tests/accounts/upgrade.spec.ts.
     await page.goto('/signup');
     await expect(page.getByTestId('guest-notice')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Create account' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Save my progress' })).toBeVisible();
     await page.goto('/settings/account');
     await expect(page.getByTestId('guest-notice')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Change password' })).toHaveCount(0);

@@ -22,7 +22,9 @@ export const load: PageServerLoad = async (event) => {
   const identity = await identify(event);
   if (identity !== null && !identity.isGuest) redirect(303, '/');
   const key = event.url.searchParams.get('done') ?? '';
-  return { notice: Object.hasOwn(NOTICES, key) ? (NOTICES[key] ?? null) : null };
+  // A guest who signs in to an account it already has leaves the guest behind (research.md D1);
+  // the page says so, and points to the upgrade instead.
+  return { notice: Object.hasOwn(NOTICES, key) ? (NOTICES[key] ?? null) : null, isGuest: identity?.isGuest === true };
 };
 
 export const actions: Actions = {

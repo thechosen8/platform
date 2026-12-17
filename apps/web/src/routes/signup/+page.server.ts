@@ -18,12 +18,19 @@ const BY_CODE: Readonly<Record<string, readonly [FieldName, string]>> = {
   HANDLE_TAKEN: ['handle', 'That handle is taken. Choose another one.'],
   AGE_NOT_CONFIRMED: ['age', 'Confirm your age to create an account.'],
   TERMS_NOT_ACCEPTED: ['accept', 'Accept the terms and the privacy policy to create an account.'],
+  // Saving a guest's progress (T044): the address has an account, and the guest is not merged into it (FR-019).
+  UPGRADE_CONFLICT: ['email', 'That address belongs to an existing account. Use another address, or sign in to that account (this guest\'s progress stays behind).'],
 };
 
 const OWN: Readonly<Record<string, string>> = {
-  GUEST_USE_UPGRADE: 'You are playing as a guest. Turning a guest into an account is not available yet.',
+  GUEST_USE_UPGRADE: 'You are playing as a guest. Save your progress with the form below.',
   // Five accounts an hour from one network.
   RATE_LIMITED: 'Too many accounts were asked for from this network. Try again later.',
+};
+
+/** For a guest saving progress: five attempts a minute (research.md D8). */
+const UPGRADE_OWN: Readonly<Record<string, string>> = {
+  RATE_LIMITED: 'Too many attempts. Wait a minute, then try again.',
 };
 
 async function minAge(event: Parameters<PageServerLoad>[0]): Promise<number> {
@@ -39,7 +46,13 @@ export const load: PageServerLoad = async (event) => {
 };
 
 export const actions: Actions = {
+  // One form for a visitor and for a guest. A visitor's makes a new account; a guest's saves the
+  // guest's progress by turning the guest itself into the account (`POST /api/me/upgrade`,
+  // research.md D1), never by a plain sign-up, which the server refuses in a guest session.
   default: async (event) => {
+    const identity = await identify(event);
+    if (identity !== null && !identity.isGuest) redirect(303, '/');
+    const upgrading = identity?.isGuest === true;
     const form = await event.request.formData();
     const email = field(form, 'email').trim();
     const handle = field(form, 'handle').trim();
@@ -48,7 +61,7 @@ export const actions: Actions = {
     // What goes back to the page when the sign-up is refused: never the password.
     const values = { email, handle, accept: accepted, age };
 
-    const answer = await post(event, '/api/auth/sign-up/email', {
+    const answer = await post(event, upgrading ? '/api/me/upgrade' : '/api/auth/sign-up/email', {
       email,
       password: field(form, 'password'),
       handle,
@@ -57,10 +70,12 @@ export const actions: Actions = {
       privacyVersion: accepted ? PRIVACY_VERSION : '',
       ageConfirmed: age,
     });
-    if (answer.status === 200) redirect(303, '/signup/done');
+    if (answer.status === 200) redirect(303, upgrading ? '/welcome?done=upgrade' : '/signup/done');
+    // The guest was upgraded elsewhere in the meantime, or the session ended.
+    if (answer.code === 'NOT_A_GUEST') redirect(303, '/');
 
     const about = BY_CODE[answer.code];
     const errors: Partial<Record<FieldName, string>> = about === undefined ? {} : { [about[0]]: about[1] };
-    return fail(answer.status === 429 ? 429 : 400, { values, errors, problem: about === undefined ? refusalText(answer.code, OWN) : '' });
+    return fail(answer.status === 429 ? 429 : 400, { values, errors, problem: about === undefined ? refusalText(answer.code, upgrading ? UPGRADE_OWN : OWN) : '' });
   },
 };

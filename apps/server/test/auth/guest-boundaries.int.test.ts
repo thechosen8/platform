@@ -4,9 +4,9 @@ import { freshAddress, OTHER_CLIENT_ORIGIN, PASSWORD, selectedRuntimes, signUpBo
 // T021: what a guest must not see or do, and what one session must not get about another
 // identity from `GET /api/me` (spec FR-004). Every value here is made up.
 //
-// `GET /api/profiles/:handle` and `PATCH /api/me/profile` are built by later tasks (T048, T049).
-// Until then the two groups about them pass through the answer of an unknown route; they are
-// here so that those routes cannot arrive without the refusal.
+// `GET /api/profiles/:handle` and `PATCH /api/me/profile` came with wave 5 (T048, T049), which
+// answers a guest 404 and 403 `GUEST_USE_UPGRADE`; apps/server/test/profiles/ has the rest of
+// their tests.
 
 interface Me {
   userId: string;

@@ -4,6 +4,10 @@
   let { data }: { data: PageData } = $props();
 </script>
 
+<svelte:head>
+  <title>CHOSEN8</title>
+</svelte:head>
+
 <main>
   <h1>CHOSEN8</h1>
   <p>Eight-seat browser game platform.</p>

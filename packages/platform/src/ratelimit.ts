@@ -26,7 +26,8 @@ export type LimitName =
   | 'resetRequest'
   | 'resetRequestAccount'
   | 'verificationResend'
-  | 'upgrade';
+  | 'upgrade'
+  | 'handleAvailability';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -57,8 +58,14 @@ export const DEFAULT_LIMITS: Readonly<Record<LimitName, RateLimit>> = {
   resetRequestAccount: { name: 'reset-request-account', limit: 3, windowMs: HOUR_MS },
   /** Verification mails per account (FR-008). */
   verificationResend: { name: 'verification-resend', limit: 1, windowMs: MINUTE_MS },
-  /** Upgrade attempts, per guest and per address, like sign-in (research.md D8). */
+  /**
+   * Upgrade attempts, per guest and per client address, like sign-in (research.md D8). Every
+   * attempt that reaches the address counts and only one that succeeds is given back, because a
+   * refused upgrade says that the address has an account (FR-019).
+   */
   upgrade: { name: 'upgrade', limit: 5, windowMs: MINUTE_MS },
+  /** Questions to `GET /api/handles/:handle/available`, per client address (T048). */
+  handleAvailability: { name: 'handle-availability', limit: 30, windowMs: MINUTE_MS },
 };
 
 export interface TakeResult {
