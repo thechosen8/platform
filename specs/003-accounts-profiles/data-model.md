@@ -9,7 +9,7 @@ PostgreSQL tables, defined in `packages/db/src/schema/` and created by migration
 | Column | Type | Rules |
 |---|---|---|
 | `id` | text, PK | Stable identity; every other feature references it. Never changes, including on guest upgrade (SC-001). |
-| `email` | text, not null, unique | The library requires it. A user without an address (a guest, a provider account without email, a deleted user) holds a unique placeholder at `placeholder.invalid`, which counts as "no email" everywhere: never mailed, never shown, exported as null (research D5). |
+| `email` | text, not null, unique, lower case | The library requires it and always writes and looks it up in lower case; a check in the database keeps the platform's own writes to the same rule (review of PR #31). A user without an address (a guest, a provider account without email, a deleted user) holds a unique placeholder at `placeholder.invalid`, which counts as "no email" everywhere: never mailed, never shown, exported as null (research D5). |
 | `email_verified` | boolean | |
 | `name` | text, not null | The library requires it. Not shown publicly; an empty string for guests and after deletion. |
 | `is_anonymous` | boolean | Set by the anonymous plugin for guests; cleared by the platform on upgrade. |
@@ -83,4 +83,4 @@ Upgrade changes the guest's own rows (research D1): it keeps `user.id` and the `
 
 A guest who signs in to an existing account instead is not upgraded: the session moves to that account, the guest's rows stay as they are and the guest becomes a tombstone after 90 days unused.
 
-A tombstone keeps the `user` row with `deleted_at` set, a placeholder email (`deleted-<user id>@placeholder.invalid`) and an empty name. Only the platform's deletion makes one; the library's own delete routes are switched off, because they would remove the row (research D1, D3).
+A tombstone keeps the `user` row with `deleted_at` set, a placeholder email (`deleted-<user id in lower case>@placeholder.invalid`) and an empty name. Only the platform's deletion makes one; the library's own delete routes are switched off, because they would remove the row (research D1, D3).

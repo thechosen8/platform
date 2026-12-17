@@ -7,9 +7,13 @@
   "exports": {
     ".": "./src/index.ts",
     "./schema": "./src/schema/index.ts",
+<<<<<<< HEAD
     "./migrate": "./src/migrate.ts",
     "./client": "./src/client.ts",
     "./testing": "./src/testing/index.ts"
+=======
+    "./migrate": "./src/migrate.ts"
+>>>>>>> origin/main
   },
   "scripts": {
     "db:generate": "drizzle-kit generate --config ./drizzle.config.ts",
