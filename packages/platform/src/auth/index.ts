@@ -276,8 +276,10 @@ export function wrapLibraryHandler(libraryHandler: (request: Request) => Promise
     // Started and not waited for, like every mail, so the answer is the same and as quick.
     onKnownAddress: ({ email }) => {
       void (async () => {
-        const [owner] = await config.db.select({ id: schema.user.id, deletedAt: schema.user.deletedAt }).from(schema.user).where(eq(schema.user.email, email));
-        if (owner === undefined || owner.deletedAt !== null) return;
+        // A deleted identity cannot be found here: its address is rewritten to a placeholder
+        // (data-model.md), which a sign-up refuses and no mail is ever sent to.
+        const [owner] = await config.db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.email, email));
+        if (owner === undefined) return;
         if (!(await config.allowSignUpNotice(email))) return;
         mail.accountExists({ userId: owner.id, to: email });
       })().catch((error: unknown) => {

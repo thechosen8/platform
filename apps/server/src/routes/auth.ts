@@ -157,6 +157,27 @@ export function authRoutes(options: AuthRoutesOptions) {
     return errorResponse(c, 'RATE_LIMITED', message);
   }
 
+  /**
+   * Ends the account's pending email links after the library has done what the owner asked (a
+   * password change, signing devices out). The library's answer is already made and carries the
+   * new session cookie, so a failure here must not replace it with an error: it is logged by
+   * name, tried once more, and never thrown (review of PR #38, round 2, finding 3).
+   */
+  async function endLinksAfter(userId: string): Promise<void> {
+    for (const attempt of [1, 2]) {
+      try {
+        await endEmailLinks(db, userId);
+        return;
+      } catch (error) {
+        try {
+          log(JSON.stringify({ level: 'error', msg: 'email_links_not_ended', attempt, error: error instanceof Error ? error.name : 'unknown' }));
+        } catch {
+          // A log that cannot be written is not a reason to drop the answer either.
+        }
+      }
+    }
+  }
+
   /** One verification mail a minute per account (spec FR-008). */
   const oneMailAMinute = (c: Context<AppEnv>, userId: string) =>
     limited(c, 'verificationResend', () => rateLimiter.take('verificationResend', `user:${userId}`), 'A mail was sent a moment ago. Wait a minute before asking for another.');
@@ -303,14 +324,14 @@ export function authRoutes(options: AuthRoutesOptions) {
         const response = await auth.handler(rebuilt(request, { currentPassword, newPassword, revokeOtherSessions: true }));
         if (response.status === 200) {
           await attempt.giveBack();
-          await endEmailLinks(db, session.userId);
+          await endLinksAfter(session.userId);
         }
         return withErrorBody(response);
       }
 
       if (REVOKE_PATHS.has(path) && session !== null) {
         const response = await auth.handler(request);
-        if (response.status === 200) await endEmailLinks(db, session.userId);
+        if (response.status === 200) await endLinksAfter(session.userId);
         return withErrorBody(response);
       }
 

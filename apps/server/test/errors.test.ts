@@ -60,6 +60,85 @@ describe('withErrorBody: the library\'s error answers get the shared body (revie
   });
 });
 
+describe('the clean-up after a password change cannot cost the answer (review of PR #38, round 2, finding 3)', () => {
+  const at = new Date('2026-12-17T00:00:00.000Z');
+  const NEW_COOKIE = 'chosen8.session_token=fixture-new.made-up; Path=/; HttpOnly';
+
+  /** An app whose library answers every request 200 with a new cookie, and whose database fails the first `failures` deletes. */
+  function appWhoseCleanUpFails(failures: number, lines: string[], log: (line: string) => void = (line) => void lines.push(line)) {
+    const counted = { deletes: 0, givenBack: 0 };
+    const auth = {
+      handler: async () => Response.json({ token: null }, { status: 200, headers: { 'set-cookie': NEW_COOKIE } }),
+      api: {
+        getSession: async () => ({
+          headers: new Headers(),
+          response: {
+            session: { id: 'fixture-session', createdAt: at, updatedAt: new Date() },
+            user: { id: 'fixture-user', email: 'reader@chosen8.example', emailVerified: true, createdAt: at, isAnonymous: false },
+          },
+        }),
+      },
+    } as unknown as Auth;
+    const db = new Proxy(
+      {},
+      {
+        get: (_target, name) => () => {
+          if (name !== 'delete') throw new RangeError('not this test\'s');
+          counted.deletes += 1;
+          if (counted.deletes <= failures) throw new RangeError('delete from "verification" -- reader@chosen8.example');
+          return { where: () => ({ returning: async () => [] }) };
+        },
+      },
+    ) as unknown as Database;
+    const rateLimiter = {
+      takeRefundable: async () => ({ allowed: true, remaining: 4, retryAfterMs: 0, giveBack: async () => void (counted.givenBack += 1) }),
+    } as unknown as RateLimiter;
+    const app = createApp({ runtime: 'node', accounts: { auth, db, allowedOrigins: ['https://chosen8.example'], rateLimiter, signUp: { termsVersion: 'draft-1', privacyVersion: 'draft-1', minAccountAge: 16 } }, log });
+    const post = (path: string, body: unknown) =>
+      app.request(path, { method: 'POST', headers: { origin: 'https://chosen8.example', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { post, counted };
+  }
+  const notEnded = (lines: string[]) => lines.filter((line) => line.includes('email_links_not_ended'));
+  const CHANGE = { currentPassword: 'fixture-password-1', newPassword: 'fixture-password-2' };
+
+  it.each([
+    ['/api/auth/change-password', CHANGE],
+    ['/api/auth/revoke-other-sessions', {}],
+    ['/api/auth/revoke-sessions', {}],
+  ] as const)('%s keeps the library\'s answer and its new cookie when the clean-up fails, logs it by name and tries once more', async (path, body) => {
+    const lines: string[] = [];
+    const { post, counted } = appWhoseCleanUpFails(1, lines);
+    const response = await post(path, body);
+    expect(response.status).toBe(200);
+    expect(response.headers.getSetCookie()).toEqual([NEW_COOKIE]);
+    expect(await response.json()).toEqual({ token: null });
+    // The first try failed and was logged; the second went through.
+    expect(notEnded(lines)).toEqual([JSON.stringify({ level: 'error', msg: 'email_links_not_ended', attempt: 1, error: 'RangeError' })]);
+    expect(counted.deletes).toBe(2);
+    expect(lines.join('\n')).not.toContain('reader@chosen8.example');
+  });
+
+  it('gives up after the second failure, with the answer and the cookie still the library\'s, and the limit token given back', async () => {
+    const lines: string[] = [];
+    const { post, counted } = appWhoseCleanUpFails(Number.POSITIVE_INFINITY, lines);
+    const response = await post('/api/auth/change-password', CHANGE);
+    expect(response.status).toBe(200);
+    expect(response.headers.getSetCookie()).toEqual([NEW_COOKIE]);
+    expect(notEnded(lines).map((line) => (JSON.parse(line) as { attempt: number }).attempt)).toEqual([1, 2]);
+    expect(counted.deletes).toBe(2);
+    expect(counted.givenBack).toBe(1);
+  });
+
+  it('keeps the answer even when the failure cannot be logged', async () => {
+    const { post } = appWhoseCleanUpFails(Number.POSITIVE_INFINITY, [], () => {
+      throw new Error('the log is closed in a test');
+    });
+    const response = await post('/api/auth/change-password', CHANGE);
+    expect(response.status).toBe(200);
+    expect(response.headers.getSetCookie()).toEqual([NEW_COOKIE]);
+  });
+});
+
 /** These requests never reach a limit. */
 const NO_LIMITER = {} as RateLimiter;
 const SIGN_UP = { termsVersion: 'draft-1', privacyVersion: 'draft-1', minAccountAge: 16 };

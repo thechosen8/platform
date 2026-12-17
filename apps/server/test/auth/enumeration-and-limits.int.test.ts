@@ -1,3 +1,4 @@
+import { connect, createServer, type Socket } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   freshAddress,
@@ -45,6 +46,43 @@ async function takeAsLong(one: () => Promise<number>, other: () => Promise<numbe
     if ((gaps.at(-1) ?? Infinity) < 100) return;
   }
   expect(Math.min(...gaps), 'the gap between the two kinds of request, in ms').toBeLessThan(100);
+}
+
+/**
+ * A relay to the Redis at `target` on a loopback port of its own. Closing it ends every connection
+ * through it and takes no new one: for the server that uses it, Redis has gone away.
+ */
+async function relayTo(target: string): Promise<{ url: string; close(): Promise<void> }> {
+  const { hostname, port } = new URL(target);
+  const sockets = new Set<Socket>();
+  const server = createServer((client) => {
+    const upstream = connect(Number(port || 6379), hostname);
+    for (const socket of [client, upstream]) {
+      sockets.add(socket);
+      socket.on('error', () => {});
+      socket.on('close', () => sockets.delete(socket));
+    }
+    client.pipe(upstream);
+    upstream.pipe(client);
+    client.on('close', () => upstream.destroy());
+    upstream.on('close', () => client.destroy());
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  if (typeof address !== 'object' || address === null) throw new Error('no port for the relay');
+  let closed = false;
+  return {
+    url: `redis://127.0.0.1:${address.port}`,
+    close: async () => {
+      if (closed) return;
+      closed = true;
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
 }
 
 /** What of an answer a client can see, apart from its date. */
@@ -606,6 +644,65 @@ for (const runtime of selectedRuntimes()) {
       const output = app.output();
       for (const secret of app.secrets) expect(output).not.toContain(secret);
       for (const part of ['@example.test', '@EXAMPLE.TEST', '198.18.', '198.19.']) expect(output).not.toContain(part);
+    });
+  });
+
+  describe.skipIf(skipAccountsTests)(`an account's own routes when Redis goes away on ${runtime} (review of PR #38, round 2, finding 2)`, () => {
+    let app: AccountsServer;
+    let redis: { url: string; close(): Promise<void> };
+
+    beforeAll(async () => {
+      // The server reaches Redis through a relay in this process, which the test can close.
+      redis = await relayTo(process.env['REDIS_URL'] ?? '');
+      app = await startAccountsServer(runtime, { REDIS_URL: redis.url });
+    }, 60_000);
+
+    afterAll(async () => {
+      await app?.stop();
+      await redis?.close();
+    }, 30_000);
+
+    it('refuses an email change, a password change and a resend it cannot count: 503, and nothing changes', async () => {
+      // Made while Redis answers.
+      const account = await app.newAccount();
+      const newPassword = 'another made-up passphrase';
+      app.secrets.push(newPassword);
+      const wanted = freshEmail('wanted');
+      const state = async () => ({
+        user: await app.sql`select email, email_verified from "user" where id = ${account.userId}`,
+        password: await app.sql`select password from account where user_id = ${account.userId}`,
+        links: await app.sql`select identifier, value from verification order by identifier`,
+        sessions: await app.sql`select id from session where user_id = ${account.userId} order by id`,
+      });
+      const before = await state();
+      expect(before.links.length).toBe(2);
+
+      await redis.close();
+      const routes: Array<[string, unknown]> = [
+        ['/api/auth/change-email', { newEmail: wanted, currentPassword: PASSWORD }],
+        ['/api/auth/change-email', { newEmail: wanted, currentPassword: WRONG }],
+        ['/api/auth/change-password', { currentPassword: PASSWORD, newPassword }],
+        ['/api/auth/change-password', { currentPassword: WRONG, newPassword }],
+        ['/api/auth/send-verification-email', {}],
+      ];
+      for (const [path, body] of routes) {
+        const started = Date.now();
+        const response = await app.post(path, body, account.cookie);
+        expect(Date.now() - started, path).toBeLessThan(4000);
+        expect(response.status, path).toBe(503);
+        const answer = (await response.json()) as Record<string, unknown>;
+        expect(Object.keys(answer).sort(), path).toEqual(['code', 'message']);
+        expect(answer['code'], path).toBe('UNAVAILABLE');
+        expect(response.headers.getSetCookie(), path).toEqual([]);
+      }
+      // The same address, the same password hash, the same link, the same session, which still works.
+      expect(await state()).toEqual(before);
+      expect((await app.request('/api/me', { headers: { cookie: account.cookie } })).status).toBe(200);
+      if (!skipMailTests) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(await mailsTo(wanted)).toEqual([]);
+        expect(await mailsTo(account.email)).toHaveLength(1);
+      }
     });
   });
 

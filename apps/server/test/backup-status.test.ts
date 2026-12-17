@@ -347,7 +347,7 @@ describe('readBackupStatus() (T045, data-model.md BackupStatus)', () => {
     const app = createApp({
       runtime: 'node',
       healthChecker: checker,
-      accounts: { auth, db: {} as Database, allowedOrigins: ['https://chosen8.example'], rateLimiter: {} as RateLimiter },
+      accounts: { auth, db: {} as Database, allowedOrigins: ['https://chosen8.example'], rateLimiter: {} as RateLimiter, signUp: { termsVersion: 'draft-1', privacyVersion: 'draft-1', minAccountAge: 16 } },
     });
     const res = await app.request('/api/health');
     expect(res.status).toBe(200);

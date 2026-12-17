@@ -181,6 +181,25 @@ for (const runtime of selectedRuntimes()) {
       expect(await stored(account.userId)).toEqual({ email: account.email, email_verified: false });
     });
 
+    it('an account without a password cannot change its address, whatever is sent as the password (round 2, finding 1)', async () => {
+      // As an account made with a sign-in provider is: no credential row, or one without a password.
+      for (const strip of ['no credential row', 'a credential row without a password'] as const) {
+        const account = await app.newAccount();
+        await waitForMails(account.email);
+        if (strip === 'no credential row') await app.sql`delete from account where user_id = ${account.userId}`;
+        else await app.sql`update account set password = null where user_id = ${account.userId}`;
+        expect((await app.request('/api/me', { headers: { cookie: account.cookie } })).status).toBe(200);
+        const newEmail = freshEmail('wanted');
+        for (const password of [PASSWORD, 'not the made-up password', '', null]) {
+          await expectRefused(await change(newEmail, account.cookie, undefined, password), 400, 'INVALID_PASSWORD');
+        }
+        expect(await mailsTo(newEmail), strip).toEqual([]);
+        expect(await mailsTo(account.email), strip).toHaveLength(1);
+        expect(await pendingLinks(account.userId), strip).toBe(1);
+        expect(await stored(account.userId), strip).toEqual({ email: account.email, email_verified: false });
+      }
+    });
+
     it('counts only the wrong passwords: a right one between them is given back', async () => {
       const account = await app.newAccount();
       const wrong = () => change(freshEmail('wanted'), account.cookie, undefined, 'not the made-up password');
