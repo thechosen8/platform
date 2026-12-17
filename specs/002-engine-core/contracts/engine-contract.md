@@ -343,7 +343,7 @@ Options are `{ variant: 'sealed' | 'sequential'; teams: boolean }`. Each seat ho
 | Events | The reveal, `to: 'all'` | "Seat 3 has bid", `to: 'all'`; the card itself, `to: [3]`; the reveal, `to: 'all'` |
 | `maxSteps` | 13 | 13 × seats |
 
-`view` shows a seat its own hand and, in the sequential variant, its own face-down bid; of the others it shows hand sizes and whether they have bid. `defaultAction` is the lowest card in hand, read from the view. `outcome` ranks by score, or by summed team score with teammates sharing a place. `hiddenVariant` swaps two prize cards that the next step will not turn over (`throughNextStep: true`), or changes another seat's face-down bid to another card that seat could hold (`throughNextStep` only while the round's reveal is more than one step away).
+`view` shows a seat its own hand and, in the sequential variant, its own face-down bid; of the others it shows hand sizes and whether they have bid. `defaultAction` is the lowest card in hand, read from the view. `outcome` ranks by score, or by summed team score with teammates sharing a place. `facts` gives each seat its score, the prizes it won and the rounds in which its bid was matched, so that the reference game exercises that path too (added 2026-12-17 in the review of PR #27). `hiddenVariant` swaps two prize cards that the next step will not turn over (`throughNextStep: true`), or changes another seat's face-down bid to another card that seat could hold (`throughNextStep` only while the round's reveal is more than one step away).
 
 ### A shedding card game with out-of-turn calls
 
@@ -391,6 +391,8 @@ Corrections to v0 beyond the notes:
 
 Changed on the day of publication (2026-12-17, lead), before anything was built against version 1: a player who runs out of time is played by the stand-in in that same decision, and `defaultAction` is only the fallback for a failing bot (sections 4 and 7). The specs disagreed on this (002 and 004: default action; 008 FR-007: stand-in), so it is owner question 6 on issue #7.
 Clarified when the first engine code was reviewed (2026-12-17, lead, additive): `deriveSeed` refuses domain 0, and arguments outside the definitions throw (section 5); `checkOutcome` has four refusal codes (section 8); `finalPlacements` is listed among the engine functions (section 2).
+
+Settled when the match host was reviewed (2026-12-17, lead, additive): `checkConfig` never throws and refuses with one of ten codes, checked in this order: `CONFIG_SHAPE`, `CONFIG_VERSION`, `CONFIG_GAME`, `CONFIG_SEATS`, `CONFIG_TEAMS`, `CONFIG_BOTS`, `CONFIG_OPTIONS`, `CONFIG_CLOCK`, `CONFIG_SEED`, `CONFIG_SETTINGS`. It accepts any clock whose values are in range (a preset is what a lobby offers, not a limit of the engine) and any key of the entry's `bots` as `standInBot` (a shell normally copies the entry's). A leave record now also says whether the player had acted (`Leave.acted`, host contract section 2); `finalPlacements` still needs only `seat` and `step`.
 
 ## 13. Left for later, additively
 
