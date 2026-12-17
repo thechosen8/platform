@@ -1,100 +1,159 @@
 # Contract: Match Realtime Protocol and Room HTTP Interface
 
-**Feature**: 004-live-play | **Date**: 2026-12-17
+**Feature**: 004-live-play | **Protocol version**: 1 | **Date**: 2026-12-17
 
-Based on the architecture draft's realtime protocol (section 3), restricted to the match socket, with the lobby and chat hook added. Schemas live in `packages/protocol/src/match.ts` (Zod); error codes in `packages/protocol/src/errors.ts`. The home socket (`/ws/home`: presence, notifications, queue) is not part of this feature.
+**Status: version 1, written by the lead on 2026-12-17 when 004 was tasked.** It replaces the draft that predated the match host of 002. The match payloads are now exactly what the host builds (`HostMessage` and `SyncInfo` in [002's host contract](../../002-engine-core/contracts/match-state-machine.md), section 2). Build against this file; a change to it is asked for on the feature's issue first and lands in its own PR (AGENTS.md, Ask first).
+
+Schemas live in `packages/protocol/src/match.ts` and `http.ts` (Zod); error codes in `packages/protocol/src/errors.ts`. The home socket (`/ws/home`: presence, notifications, queue) is not part of this feature.
 
 ## 1. HTTP
 
-| Method and path | Auth | Request | Response |
-|---|---|---|---|
-| `POST /api/rooms` | guest or account | `{ gameId, options, seatCount, clockPreset, spectatorsAllowed }` | `201 { matchId, code, url }`; `422` invalid options or seat count. |
-| `GET /api/rooms/:code` | guest or account | — | `200 { matchId, gameId, status, seatsFree }`; `404 ROOM_NOT_FOUND`; `429` beyond 10 lookups per minute. |
-| `GET /api/matches/:id/connect` | guest or account | — | `200 { url: "/ws/m/{node}/{matchId}" }` from the room directory. |
-| `GET /api/matches/:id/replay` | none | — | Only when `finished`: `{ config (with seed), steps: [...] }`; `403 MATCH_RUNNING` otherwise. |
+Every route takes the session as the cookie or as a bearer token (003), and every answer that depends on the session carries `Cache-Control: no-store`. Refusals use the error body of 003's HTTP contract: `{ error: { code, message } }`.
 
-Web routes: `/play/new` (create room), `/r/[code]` (resolve code, then go to the match page), `/m/[id]` (lobby, match and spectating).
+| Method and path | Who | Request | Response |
+|---|---|---|---|
+| `POST /api/rooms` | guest or account | `{ gameId, options, seatCount, clockPreset, spectatorsAllowed? }` | `201 { matchId, code, url }`. The caller is seated in seat 0 as host. `422 ROOM_INVALID` with the failing field when the game is not offered (section 9), the options fail the game's schema, the seat count is outside the game's range or the preset is not one of the game's. `401 SIGNED_OUT`. `429 RATE_LIMITED` beyond 10 rooms an hour per identity. |
+| `GET /api/rooms/:code` | guest or account | none | `200 { matchId, gameId, status, seatsFree, spectatorsAllowed }` for a room that is `waiting`, `countdown` or `running`. `404 ROOM_NOT_FOUND` for any other code, also one that is malformed. `429 RATE_LIMITED` with `Retry-After` beyond 10 lookups a minute per identity and per client address (FR-003). |
+| `POST /api/matches/:id/connect` | guest or account | none | `200 { url, ticket, expiresAt }`: the socket URL from the room directory and a single-use ticket for it (section 2). `404 MATCH_NOT_FOUND`. `403 SPECTATORS_OFF` for a caller without a seat when spectators are off. `409 MATCH_OVER` for a match that has ended: there is nothing to connect to, the page reads the replay. |
+| `GET /api/matches/:id/replay` | anyone who could watch | none | Only for a match that has ended: `200 { config, steps, leaves, end }` where `config` is the `MatchConfig` with the seed, `steps` and `leaves` are 002's records, and `end` is what `match.end` carried. `403 MATCH_RUNNING` before the end. With spectators off, only the match's players may read it (`403 SPECTATORS_OFF`). |
+
+Web routes: `/play/new` (create a room), `/r/[code]` (resolve a code, then go to the match page), `/m/[id]` (lobby, match and spectating).
 
 ## 2. Connection
 
-- URL `wss://<origin>/ws/m/{node}/{matchId}`. Upgrade requires a session, given either as the session cookie (003) or as a session token (003 FR-032; sent in the `Sec-WebSocket-Protocol` header or a short-lived connect ticket from `GET /api/matches/:id/connect`, decided at install time, never in a logged URL query), and an `Origin` header on the allow-list (`ALLOWED_ORIGINS`); otherwise the upgrade is refused with HTTP 401/403.
-- Frames are JSON text, at most 16 KB inbound; larger frames close the connection with code 1009.
-- permessage-deflate when both runtime and browser support it.
+- URL `wss://<origin>/ws/m/{node}/{matchId}`, exactly as `connect` returned it.
+- **Authentication is the ticket, and only the ticket.** The client offers two subprotocols: `chosen8.match.v1` and `ticket.<ticket>`. The server answers with `chosen8.match.v1`. A ticket is 32 random bytes in base64url, bound to one identity and one match, valid for 30 seconds and for one upgrade; it is stored hashed in Redis and deleted when used. The socket itself reads no cookie and no bearer token, so a browser and a native client connect the same way (FR-014a), and no long-lived secret is in a URL, a header that proxies log, or a frame.
+- **Origin.** An `Origin` header, when present, must be on the allow-list (`ALLOWED_ORIGINS`, shared with 003). A client that sends none (a native client) is accepted on its ticket alone, which it could only get with a bearer token.
+- Refusals before the upgrade: `401` for a missing, unknown, used or expired ticket or one for another match; `403` for an origin outside the list; `404` for a match this node does not hold (the client asks `connect` again).
+- Frames are JSON text. An inbound frame larger than 16 KB closes the connection with code 1009; a binary frame or text that is not JSON gets `err BAD_MESSAGE` without `re`, and the third such frame within a minute closes the connection with code 1008.
+- permessage-deflate when both the runtime and the client support it.
+- Close codes the server uses: 1000 (the match's connection is no longer needed), 1008 (policy: bad frames, session ended), 1009 (frame too large), 1012 (the server is restarting: reconnect), 1013 (a spectator that cannot keep up: reconnect later).
 
 ## 3. Envelope
 
 ```ts
-type C2S = { id: string; t: string; d: unknown };   // id: client-generated UUID, idempotency key
-type S2C = { t: string; seq?: number; re?: string; now: number; d: unknown };
+type C2S = { id: string; t: string; d: object };              // id: chosen by the client, 1 to 64 characters; the idempotency key
+type S2C = { t: string; re?: string; now: number; d: object };
 ```
 
-- Every C2S message gets exactly one `ack { re: id }` or `err { re: id, d: { code, message } }`.
-- `now` is the server's epoch milliseconds when the message was sent.
-- `seq` is the match step a message belongs to, where relevant.
+- Every C2S message gets exactly one `ack` or one `err`, with `re` set to its `id` (FR-009). A message whose envelope cannot be read has no `id` to answer and gets `err BAD_MESSAGE` without `re`.
+- `now` is the server's time in epoch milliseconds when the message was sent. Every time in a payload is epoch milliseconds on the same clock.
+- A repeated `id` gets the answer it got the first time and changes nothing (FR-010). For `act`, `resign` and `reclaim` the host remembers the answer (host contract, section 5); for lobby commands the room remembers the last 32 ids of each identity.
 
 ## 4. Client to server
 
 | `t` | `d` | Who | Notes |
 |---|---|---|---|
-| `join` | `{ as: 'player' \| 'spectator' }` | anyone | Answered by `ack` then `match.sync` (or `lobby.state` while waiting). Also the resync request. |
-| `lobby.seat` | `{ seat }` | non-seated player | Take a free seat. |
-| `lobby.leave` | `{}` | seated player | |
-| `lobby.bot` | `{ seat, botId \| null }` | host | Fill or clear a seat with a bot. |
-| `lobby.remove` | `{ userId }` | host | Remove a player (cannot rejoin). |
-| `lobby.settings` | `{ options?, clockPreset?, spectatorsAllowed? }` | host | |
-| `start` | `{}` | host | All seats must be occupied. |
-| `act` | `{ step, action }` | seated player in control | Resubmission with a new `id` replaces a revisable submission. |
+| `sync` | `{}` | anyone | Asks for the whole current picture again: answered by `ack`, then `lobby.state` or `match.sync`. The server also sends that picture by itself right after the upgrade, so a client sends `sync` only when it suspects a gap. |
+| `lobby.seat` | `{ seat }` | visitor | Take a free seat. |
+| `lobby.leave` | `{}` | seated player | Give the seat up. The host leaving passes hosting on (FR-006). |
+| `lobby.bot` | `{ seat, botId }` | host | `botId` is a key of the game's bots to fill the seat, or `null` to clear a bot seat. |
+| `lobby.remove` | `{ userId }` | host | Remove a seated player; that identity cannot take a seat in this room again. |
+| `lobby.settings` | `{ options?, clockPreset?, spectatorsAllowed? }` | host | Checked like `POST /api/rooms`. The seat count is fixed when the room is created. |
+| `start` | `{}` | host | Every seat must be occupied. |
+| `act` | `{ step, action }` | seated player | The host's `submit`. In a revisable decision a new `id` replaces the seat's submission. |
 | `resign` | `{}` | seated player | |
-| `reclaim` | `{}` | seated player on autopilot | |
-| `chat.send` | `{ channel: 'players' \| 'spectators', phrase?: string, text?: string }` | players → `players`; spectators → `spectators` | `text` accepted only if the owner allows free text (spec Story 7). |
-| `ping` | `{}` | anyone | Answered with `pong`. |
+| `reclaim` | `{}` | seated player on autopilot | Counts from the next decision. |
+| `chat.send` | `{ channel, phrase }` | players to `players`, spectators to `spectators` | `phrase` is the id of a quick phrase (section 8). |
+| `ping` | `{ t0 }` | anyone | `t0` is the client's own clock; answered by `pong`. |
 
 ## 5. Server to client
 
 | `t` | `d` | Sent when |
 |---|---|---|
-| `ack` / `err` | `{}` / `{ code, message }` | Reply to one command (`re` set). |
-| `lobby.state` | `{ hostUserId, seats: [{ seat, occupant: { userId, handle } \| { botId, label } \| null }], options, clockPreset, spectatorsAllowed, code }` | On join while waiting and on every lobby change. |
-| `match.sync` | `{ step, view, decision, deadlines, seats, mySubmission }` | After `join`; after a reset (FR-020). |
-| `match.step` | `{ step, events, view, decision, deadlines, timedOut }` | After each resolved step, per connection. |
-| `match.locked` | `{ seats: number[] }` | When a seat submits during a simultaneous decision (never the content). |
-| `match.seat` | `{ seat, controller, connected, left? }` | On any seat state change. |
-| `match.end` | `{ outcome, seed }` | At finish (ratings are added by 005 as `ratingDeltas`). |
-| `chat.msg` | `{ channel, from: { seat? , handle }, phrase? , text?, at }` | |
-| `pong` | `{}` | Reply to `ping`. |
+| `ack` | `{}` | The command named by `re` was accepted. |
+| `err` | `{ code, message, reason?, detail? }` | The command named by `re` was refused (section 6). |
+| `lobby.state` | `LobbyState` | Right after the upgrade while the room waits, after `sync`, and to everyone on every lobby change. |
+| `lobby.closed` | `{ reason: 'empty' \| 'idle' }` | The room closed without a match; the connection is then closed with 1000. |
+| `match.sync` | `MatchSync` | Right after the upgrade once the match has started, after `sync`, and after a reset (section 7). |
+| `match.step` | the host's `step` message: `{ step, events, view, decision, timedOut, startsAt? }` | At the start, when the first decision opens, and after each resolved step; one per connection, built for its viewer. |
+| `match.locked` | the host's `locked` message: `{ step, seats }` | A seat answered the open decision (never what it answered). |
+| `match.seat` | the host's `SeatInfo`: `{ seat, controller, connected, left }` | A seat's state changed. |
+| `match.end` | `{ end: 'complete' \| 'cap' \| 'all-left', step, outcome, seed }`, or `{ end: 'aborted', reason }` | The end has been stored. 005 adds `ratingDeltas` for rated matches. |
+| `chat.msg` | `{ channel, from: { seat, handle }, phrase, at }` | `seat` is `null` for a spectator. |
+| `pong` | `{ t0 }` | Reply to `ping`, echoing its `t0`; the envelope's `now` is the server's time. |
 
-Field meanings: the match payloads are the messages the 002 host builds (`send` effects and `hostSync`); the room adds nothing from the game state. `view` is the game's view for this connection's viewer (seat or `'spectator'`); `events` are only those addressed to this viewer; `timedOut` lists the seats whose players ran out of time in this step; `deadlines` is `{ [seat]: { at, bankMs } }` in server epoch ms; `seats` is `[{ seat, handle \| botLabel, controller, connected, submitted, left? }]`; `mySubmission` is this seat's pending action or null.
+```ts
+type Role = 'player' | 'visitor' | 'spectator';     // visitor: in a waiting room without a seat
+type You = { userId: string; handle: string; role: Role; seat: number | null; host: boolean; removed: boolean };
+type Occupant =
+  | { kind: 'human'; userId: string; handle: string }
+  | { kind: 'bot'; botId: string; label: string };
 
-Spectators receive `match.step` and `match.end` delayed by `spectatorDelaySteps` (FR-025) and never `mySubmission`.
+type LobbyState = {
+  you: You;
+  code: string; gameId: string; rulesVersion: number;
+  seatCount: number;
+  seats: { seat: number; occupant: Occupant | null; team: number | null }[];
+  options: object; clockPreset: string; spectatorsAllowed: boolean;
+  closesAt: number;                                  // when an idle room closes (FR-006)
+};
 
-**To settle when 004 is tasked** (the payloads above predate the host of 002 version 1): map `match.sync` onto the host's `SyncInfo` and `match.step` onto its `step` message. Still missing here are `phase`, `startsAt` (the countdown), `locked` (seats that have answered) and `end`; `deadlines` becomes the decision's `clocks` (`turnEndsAt` and `dueAt` per seat); `mySubmission` is `SyncInfo.mine`. The host also sends `locked` and `seat` messages of its own.
+type MatchSync = {
+  you: You;
+  gameId: string; rulesVersion: number;
+  players: { seat: number; occupant: Occupant; team: number | null }[];   // who sits where; fixed for the match
+  // the host's SyncInfo, unchanged:
+  phase: 'countdown' | 'running' | 'finished' | 'aborted';
+  step: number; view: unknown;
+  decision: DecisionInfo | null; startsAt: number | null;
+  seats: SeatInfo[]; locked: number[];
+  mine: unknown | null;                              // this seat's own unresolved submission; always null for a spectator
+  end: { how: 'complete' | 'cap' | 'all-left' | 'aborted'; reason: string } | null;
+};
+```
+
+- **The room adds nothing from the game state.** `view`, `events`, `decision`, `timedOut`, `locked`, `seats` and `mine` are the host's, built for this connection's viewer (a seat, or `'spectator'`). The room adds who the connection is (`you`), who sits where (`players`, from `match_seats`) and the identity of the game. `DecisionInfo` and `SeatInfo` are the host's types.
+- **Clocks** are in `decision.clocks`: per seat `turnEndsAt` (free time ends) and `dueAt` (turn time and bank end). `startsAt` is when the countdown ends.
+- **A bot seat's occupant** names the bot the lobby chose. A seat whose player left is still listed under that player in `players`; that a bot now plays it is `seats[].controller` and `seats[].left`.
+- **`userId`** is the platform's public identifier of an identity, the one profile links use (003). No email, no session data.
+- A player's two connections (two tabs, two devices) get the same messages; `match.locked` tells the other tab that this seat has answered, and `sync` gives it `mine`.
 
 ## 6. Error codes
 
 | Code | Meaning |
 |---|---|
 | `NOT_RUNNING` | The match is in its countdown or has ended. |
-| `STALE_STEP` | `act.step` is not the current step, for example because a window closed when another seat acted first. |
-| `NOT_YOUR_TURN` | Seat not in the current decision. |
-| `SEAT_NOT_CONTROLLED` | Seat is on autopilot/bot (also once its time has run out and the stand-in is answering the open decision), or the connection holds no seat. |
+| `STALE_STEP` | `act.step` is not the current step, for example because a window closed when another seat acted first (FR-011). |
+| `NOT_YOUR_TURN` | The seat is not in the current decision. |
+| `SEAT_NOT_CONTROLLED` | The seat is on autopilot or a bot's (also once its time has run out and the stand-in is answering the open decision), or the connection holds no seat. |
 | `ALREADY_SUBMITTED` | The seat has answered a decision that is not revisable. |
-| `INVALID_ACTION` | Failed the action schema, or the game's `validate` threw. |
-| `ILLEGAL:<game code>` | Rejected by the game's `validate`. |
-| `NOT_HOST`, `SEAT_TAKEN`, `ROOM_FULL`, `REMOVED`, `MATCH_STARTED`, `SEATS_EMPTY` | Lobby errors. |
-| `SPECTATORS_OFF` | Spectating not allowed. |
-| `RATE_LIMITED` | Chat or command rate exceeded. |
-| `BAD_MESSAGE` | Unknown `t` or malformed `d`. |
+| `INVALID_ACTION` | The action failed the game's action schema, or the game's `validate` threw. |
+| `ILLEGAL` | Refused by the game's `validate`: `reason` is the game's own code and `detail` what the game said about this seat's own action. |
+| `NOT_HOST`, `NOT_SEATED`, `SEAT_TAKEN`, `SEAT_INVALID`, `REMOVED`, `MATCH_STARTED`, `SEATS_EMPTY`, `ROOM_INVALID`, `BOT_UNKNOWN` | Lobby refusals. `MATCH_STARTED` answers every lobby command once the match has started; `NOT_RUNNING` answers a match command while the room waits. |
+| `SPECTATORS_OFF` | Spectating is not allowed here. |
+| `RATE_LIMITED` | Too many commands or chat messages; `detail.retryAfterMs` says when to try again. |
+| `BAD_MESSAGE` | Unknown `t`, or a `d` that fails the message's schema. |
+
+The first seven are the host's `ReplyCode`s, passed on unchanged. `message` is English text for a developer; a client shows its own text for the code.
 
 ## 7. Sequencing, liveness and backpressure
 
-- Commands are deduplicated by `id` per match: the 002 host remembers its reply for commands of the current step and the one before. After a restart that memory is empty, and the room rebuilds it by feeding the stored pending submissions again. After reconnecting the client resends unanswered commands with the same `id` (FR-018).
-- Ordering is by `step`. A client that sees a gap in `seq`, or reconnects, sends `join` and replaces its state with `match.sync`.
-- Clients send `ping` every 20 s; the server closes a connection after 2 missed pings (40 s). Reconnect delay: 0.5 s doubling to 10 s with ±50% jitter.
-- If a connection's unsent buffer exceeds 1 MB: a spectator connection is closed (code 1013); a player connection's queue is dropped and replaced by one `match.sync`.
-- Clock display: remaining = `deadline.at − (Date.now() + offset)`, offset estimated from `ping`/`pong` (research R7).
+- **Order is by `step`.** Every match message says which step it belongs to. A client that receives a `match.step` whose `step` is not the last one it saw plus one (or the same step again when a decision opens) sends `sync` and replaces what it holds with `match.sync` (FR-017, FR-020).
+- **Unanswered commands are resent** with the same `id` after a reconnect (FR-018). A client whose `act` was acknowledged and whose `match.sync` then shows `mine: null` for the same step sends it again with the same `id`: the server restarted in between.
+- **Liveness.** The client sends `ping` every 20 s. The server closes a connection that has sent nothing for 40 s. The client reconnects after 0.5 s, doubling to 10 s, each delay varied by ±50%, and asks `connect` for a new ticket each time (FR-019).
+- **Commands are limited** to 20 a second per connection (`RATE_LIMITED`); chat has its own limit (section 8).
+- **Backpressure.** When a connection's unsent data exceeds 1 MB: a spectator's connection is closed with 1013; a player's queue is dropped and replaced by one `match.sync` (FR-020). Other connections are not affected.
+- **Clock display.** The client keeps `offset = now + rtt / 2 − local time`, from the `pong` that answers each `ping` (`rtt` from its own `t0`), smoothed over the last 5 samples, and shows `dueAt − (local time + offset)` (FR-015, research R7).
+- **Spectator delay** (FR-025). With `spectatorDelaySteps` 0 a spectator gets the `'spectator'` messages as the host sends them. With a delay of `n`, the room holds each of them with the number of steps resolved when it was sent, and releases a message held at step `s` once `s + n` steps have resolved; messages held at step 0 (the start and the first decision) are released at once. A spectator who joins gets a `match.sync` built from what has been released, never from the live state. At the end everything held is released, then `match.end`.
 
-## 8. Language-neutral schemas (FR-014b)
+## 8. Chat hook
 
-- JSON Schema documents for every message in sections 4-5 and every HTTP payload in section 1 are generated from `packages/protocol` and published with each release (for example `/api/schema/match.json`, `/api/schema/http.json`), carrying a protocol version.
-- Rules for message design: plain JSON only; optional fields are omitted, never `undefined`; times are integer epoch milliseconds; every union has an explicit `t` discriminator; no reliance on JavaScript number edge cases.
-- Auth on upgrade accepts the cookie or a session token (FR-014a); the allowed `Origin` values come from configuration (FR-014).
+- Two channels per match: `players` (seated players only) and `spectators` (spectators only). A player never receives a spectator message (FR-027).
+- Content at this milestone is a quick phrase by id from a fixed list in `packages/protocol/src/phrases.ts` (for example `gl`, `wp`, `moment`, `thanks`, `oops`); the client shows its own text for the id. Free text is not in protocol version 1: whether private rooms get it before 006 and 007 is an open owner question on the feature's issue, and it would be an additive `text` field.
+- Limits per sender: 1 message per 1.5 s and 5 per 10 s; beyond that `err RATE_LIMITED` (FR-028). Messages are not stored.
+
+## 9. Which games a room can be made for
+
+A room can be made for the newest rules version of an entry that the registry offers to players (`offeredGames()`; 002 engine contract, `GameEntry.audience`). The server setting `ROOM_TOOL_GAMES=1` also admits entries registered for tools, which is how the reference game is played in development, in the tests and in the acceptance check; it is off unless set. A match that has started keeps running whatever the setting says later.
+
+## 10. Language-neutral schemas (FR-014b)
+
+- JSON Schema documents for every message in sections 4 and 5 and every HTTP payload in section 1 are generated from `packages/protocol` and served at `/api/schema/match.json` and `/api/schema/http.json`, each carrying `protocol: 1`.
+- The generated documents are committed. A check fails when they differ from what the definitions generate, and when they changed without a note in this file's change list.
+- Rules for message design: plain JSON only; an optional field is left out, never `null` or `undefined`, unless the table above says `null`; times are whole epoch milliseconds; every union has an explicit discriminator (`t`, `kind`, `end`); whole numbers stay within what JSON numbers hold exactly.
+- `view`, `events`, `action`, `options`, `outcome` and `detail` are the game's and are typed `unknown` here; schemas for views and events are left for later (002 engine contract, section 13).
+
+## 11. Changes
+
+- **Version 1 (2026-12-17).** Against the draft: the match payloads are the host's messages unchanged (`decision.clocks` for the deadlines, `mine` for the pending submission, `locked`, `startsAt`, `phase`, `end`); the envelope's `seq` is gone, because every match message names its step; `join` became `sync` and the first picture is sent without being asked for; authentication is a single-use ticket from `POST /api/matches/:id/connect` for every client; `ILLEGAL` carries the game's code in `reason`; `you` and `players` say who the connection is and who sits where; `lobby.closed`; `ROOM_TOOL_GAMES`; chat is quick phrases only.
