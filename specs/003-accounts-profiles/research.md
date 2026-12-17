@@ -464,3 +464,49 @@ The library has one lifetime for all sessions ("Also found", above). It is set t
 - **The form for a new address asks for the password** in a field of its own ("Your password", `emailPassword`), with its error tied to it; it is emptied after a refusal like every password field.
 - **Tests** (`apps/web/tests/accounts/email-flows.spec.ts`): the whole story by keyboard alone with JavaScript off and again with it on, with the mail read back from Mailpit; refusals at the fields; a cross-origin post to every new form route; the token pages' headers; what the app sends on and what it prints. A form post sent by the test client says `Accept: text/html`, as a browser's does: without it the framework answers in JSON, as to its own script.
 - **On a Windows checkout the page-flow tests can fail for a local reason**: when the package links under `apps/web/node_modules` were made from a path with a lower-case drive letter, the build holds two copies of the framework's `redirect` and `fail` classes and every form action answers 500. Re-making the `@sveltejs/kit` link with an upper-case drive letter fixes it, and `bun install` makes the link anew with the lower-case one. CI (Linux) is not affected.
+
+## Choices made while building wave 5 (2026-12-17)
+
+### The upgrade (T041 to T044)
+
+- **One module, two callers**: `upgradeGuest` (`packages/platform/src/auth/upgrade.ts`) takes the session, the body and a `setPassword` function; the server's `POST /api/me/upgrade` passes the library's server-side `setPassword` with the request's own headers (`auth.setOwnPassword`). T041's test calls the module in `packages/platform` (the platform cannot import the server); `apps/server/test/auth/upgrade.int.test.ts` covers the route on top of it, the limits, the bearer form and the mail.
+- **The order of the checks** is the body, the address (placeholder addresses refused, M3), the password's length, the age, the terms and the handle, all before anything looks at whether the address has an account. Then one transaction locks the guest's `user` row and checks it again: a second upgrade of one guest, also one at the same moment, answers `403 NOT_A_GUEST`.
+- **An address of another identity** is refused with `409 UPGRADE_CONFLICT`, whether it is found first or refused by the unique index at the same moment (`user_email_unique`); nothing of either identity changes and no mail is sent. The comparison ignores letter case, as the index does.
+- **A handle taken at the same moment** rolls the whole upgrade back with `409 HANDLE_TAKEN`; a handle another account gave up and still holds is `HANDLE_TAKEN` as well.
+- **After the upgrade** `user.email_verified` is false and the verification mail is sent after the commit (L14). `profiles.handle_changed_at` stays unset; `terms_accepted_at` and `age_confirmed_at` are the database's `now()`.
+- **Limit**: 5 attempts a minute per guest and per client address (D8). Every attempt that gets past the body's shape and the client address counts; a success is given back, a refusal is not, because a refusal can say that an address has an account. While Redis is down the route answers `503 UNAVAILABLE` and changes nothing.
+- **The answer** is the identity of `GET /api/me`, now an account (`isGuest: false`, the same `userId`).
+- **Not built here: the upgrade through Google or Discord.** It needs the providers, which T054 configures; the second half of T043 is written into T054.
+- **Web**: `/signup` from a guest session is the save-progress form ("Save your progress", the same fields as a sign-up) and posts to `/api/me/upgrade`; a success goes to `/welcome?done=upgrade`. `UPGRADE_CONFLICT` is shown at the address field and says the guest's progress stays behind when signing in to that account; the sign-in page says the same to a guest before the form. `/welcome` shows a handle form only to an account whose handle is unset or still a guest handle; after an email upgrade the handle is the one chosen in the form.
+
+### Public profiles (T045, T047, T048, T050)
+
+- **`GET /api/profiles/:handle`** answers `{ handle, canonicalHandle, displayName, avatarSeed, createdAt, verified, sections: {} }`, each field written out by name. `canonicalHandle` equals `handle` (the account's own letter case); the page redirects with 301 when the address used another. `verified` is the account's `email_verified`. `avatarSeed` is the column of that name, which is the user id since wave 1 (T014): the public profile therefore shows the user id. The contract lists `avatarSeed`; whether to keep showing the id or to give the avatar a seed of its own is for the lead.
+- **One 404** (`NOT_FOUND`, the shared body) for an unknown handle, a guest (`profiles.is_guest` or `user.is_anonymous`, either one), a deleted account (`user.deleted_at` set, even with a profile row left) and a handle that is not a valid handle at all.
+- **Not cached**: `Cache-Control: no-store`, so that a deleted or renamed profile is gone at once (FR-028). A short public cache can come later if the load asks for it.
+- **The page** `/u/[handle]` is rendered on the server: `<title>`, `description`, `og:type` (`profile`), `og:title`, `og:description`, `og:url`, `profile:username` and a canonical link; no `og:image` yet (the avatar is an SVG made in the page). The avatar has a text label, the join date is a `<time>`, verified is said in words. An unknown handle is the app's error page with status 404.
+- **`apps/web/src/app.html` had a fixed `<title>CHOSEN8</title>`**, and the first title in a page wins, so every page was titled "CHOSEN8"; T047 could not pass with it. It is removed, and the home page sets its own title. A fix outside the wave's tasks, made because it blocked T047.
+
+### Handle availability (T048)
+
+- **`GET /api/handles/:handle/available`** answers `{ available: true }` or `{ available: false, reason }` with the reasons of the handle check (`invalid`, `reserved`, `taken`, `held`). A signed-in caller's own handle and a handle it gave up itself count as available to it.
+- **Limit**: 30 a minute per client address (`handleAvailability` in `packages/platform/src/ratelimit.ts`), so the taken handles cannot be read off in bulk. `503 UNAVAILABLE` while Redis is down, `CLIENT_ADDRESS_MISSING` without a client address.
+
+### Profile changes (T046, T049, T051)
+
+- **`PATCH /api/me/profile`** reads `handle` and `displayName` from the body and nothing else; another identity's id in the body is ignored. A visitor gets `401`, a guest `403 GUEST_USE_UPGRADE`, a body with neither field `400 BAD_REQUEST`. The answer is the caller's identity as `GET /api/me` gives it.
+- **An account without a profile row** (none can exist yet; provider sign-ups in wave 6 may make them) gets `404 NOT_FOUND`. Whether `/welcome` creates the profile then is wave 6's to say.
+- **The 30 days**: a change within 30 days of the last is `429 HANDLE_CHANGE_TOO_SOON` with `allowedAt` (ISO time) in the body beside the shared fields. The first choice after a guest handle (`guest-…`) or with no handle starts the 30 days and holds nothing. A change only of letter case counts as a change and starts the 30 days, but holds nothing (the handle stays the account's).
+- **The hold**: the released handle is held 90 days with `reason = 'changed'` and `released_by` the account. Only that account may take it back within the 90 days; when it does, or when the hold has run out and anyone takes the handle, the hold row is deleted.
+- **Two changes of one account at the same moment** come one after the other on the profile row's lock, with the database's `now()`; the second is `HANDLE_CHANGE_TOO_SOON`. Two accounts claiming one handle: one succeeds, the other is `409 HANDLE_TAKEN` from the unique index.
+- **Display name**: trimmed, 1 to 32 characters counted as code points, `null` or an empty string clears it. Control, format, line and paragraph separator and lone surrogate characters are refused (`422 DISPLAY_NAME_INVALID`). The format class includes the zero-width joiner, so emoji joined with it are refused; allowing them is a later choice.
+- **Web**: `/settings/profile` sends only the fields that changed, shows the next allowed change date, and works with JavaScript off. The header links "Your profile" and "Profile settings" for an account.
+
+### Where the built routes go beyond contracts/http-api.md section 2
+
+The contract is the lead's, so this wave did not edit it. What the routes answer beyond what section 2 lists:
+
+- `POST /api/me/upgrade` also refuses as a sign-up does: `BAD_REQUEST`, `INVALID_EMAIL` (placeholder addresses included), `PASSWORD_TOO_SHORT` and `PASSWORD_TOO_LONG` (400), `AGE_NOT_CONFIRMED` and `TERMS_NOT_ACCEPTED` (422); `401 UNAUTHENTICATED` without a session; `CLIENT_ADDRESS_MISSING`, `RATE_LIMITED` with `Retry-After` and `UNAVAILABLE`, as the limited routes of section 1 do. `Cache-Control: no-store`.
+- `PATCH /api/me/profile` answers `200` with the body of `GET /api/me` (the contract says "updated profile"); also `400 BAD_REQUEST`, `401`, `403 GUEST_USE_UPGRADE` for a guest, `404 NOT_FOUND` for an account without a profile, and the new code `422 DISPLAY_NAME_INVALID`. `HANDLE_CHANGE_TOO_SOON` carries `code` and `message` beside `allowedAt`.
+- `GET /api/profiles/:handle` answers `404 NOT_FOUND` with the shared body and `Cache-Control: no-store`.
+- `GET /api/handles/:handle/available`: 30 a minute per client address, with `CLIENT_ADDRESS_MISSING`, `RATE_LIMITED` and `UNAVAILABLE`.
