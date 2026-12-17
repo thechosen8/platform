@@ -2,6 +2,7 @@ import { isIP } from 'node:net';
 import type { Database } from '@chosen8/db/client';
 import {
   CLIENT_ADDRESS_HEADER,
+  COOKIE_PREFIX,
   resolveSession,
   SESSION_REFRESH_SECONDS,
   type Auth,
@@ -158,6 +159,11 @@ function noteSeen(options: Pick<SessionMiddlewareOptions, 'lastSeen' | 'log'>, i
   }
 }
 
+/** Whether a `Set-Cookie` line sets one of the platform's session cookies (`__Secure-` in front over https). */
+function isSessionCookieLine(line: string): boolean {
+  return line.startsWith(`${COOKIE_PREFIX}.`) || line.startsWith(`__Secure-${COOKIE_PREFIX}.`);
+}
+
 /**
  * Finds the session of the request, from the cookie or from a signed bearer token, and puts what
  * routes may know about it in `c.var.session`.
@@ -184,8 +190,9 @@ export function sessionMiddleware(options: SessionMiddlewareOptions) {
     await next();
     // A route that started a session of its own (the guest upgrade replaces the guest's) has the
     // last word: the refreshed cookie of the session it replaced would otherwise follow its own
-    // and overwrite it in the browser.
-    const routeStartedSession = c.res.headers.has('set-auth-token') || c.res.headers.getSetCookie().length > 0;
+    // and overwrite it in the browser. Only the platform's own cookies count: a route that sets
+    // some other cookie still gets the refreshed session.
+    const routeStartedSession = c.res.headers.has('set-auth-token') || c.res.headers.getSetCookie().some(isSessionCookieLine);
     if (resolved.responseHeaders !== null && !routeStartedSession) {
       for (const cookie of resolved.responseHeaders.getSetCookie()) c.res.headers.append('set-cookie', cookie);
       const token = resolved.responseHeaders.get('set-auth-token');
