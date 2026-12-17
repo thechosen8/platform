@@ -12,7 +12,7 @@ Build `packages/engine` (game contract, cryptographic seeded random source, pure
 
 **Language/Version**: TypeScript, strict (settings from 001's `packages/config`); runs on Bun and Node 24 without a build step.
 
-**Primary Dependencies**: None in `packages/engine`. `fast-check` and Vitest in `packages/engine-testkit` and tests (versions confirmed at install). Zod in `games/refbid/rules` for option and action schemas (it implements the Standard Schema interface the engine declares).
+**Primary Dependencies**: None in `packages/engine`. `fast-check` and Vitest in `packages/engine-testkit` and tests (versions confirmed at install). No schema library in `games/refbid/rules`: a game's rules may import only the engine contract (constitution III), so a game writes its option and action schemas by hand as objects that satisfy the Standard Schema interface the engine declares.
 
 **Storage**: N/A (in-memory shapes; 004 persists them). Simulator writes hash and report files to a temp folder that is removed after the run unless kept with a flag.
 
