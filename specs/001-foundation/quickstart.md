@@ -50,7 +50,7 @@ Further checks:
 - `docker compose stop postgres`; within 30 s health returns `503` naming `database`; `docker compose start postgres`; health returns to `ok`.
 - Set `SERVER_RUNTIME=node`, `docker compose up -d server`; health returns `"runtime":"node"` (SC-007: time it).
 - `docker compose run --rm migrate` a second time reports nothing to apply.
-- Remove one variable from `.env` and recreate `server`: it exits and its log names the variable. Restore `.env`.
+- Remove one variable from `.env` and recreate `server`: Compose refuses and names the variable, and the running container is left as it was. Started without it directly (`docker run` on the image), the service exits and its log names the variable, never a value. Restore `.env`.
 
 ## D. Backup and restore (Story 5)
 
