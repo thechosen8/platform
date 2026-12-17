@@ -12,7 +12,7 @@ Stored in the database by the migration tool (Drizzle's ledger table; exact tabl
 |---|---|---|
 | `id` | integer, ascending | Assigned by the tool; order of application. |
 | `hash` | text | Checksum of the migration file; a changed file after application is an error. |
-| `created_at` | bigint (epoch ms) | When the migration was applied. |
+| `created_at` | bigint (epoch ms) | The migration's `when` from the journal, which is Drizzle's own convention: its tooling compares this value with the journal to decide what is applied, so the ledger stays readable by it. The time of applying is in the migrate job's log. (Changed 2026-12-17 in the review of PR #23; it said "when the migration was applied".) |
 
 - The ordered list of records is the schema version. The latest `hash` is copied into every backup manifest as `schemaVersion`.
 - Records are only ever appended; a migration is never edited after it reaches `main`.
