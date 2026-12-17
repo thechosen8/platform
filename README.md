@@ -15,7 +15,7 @@ CHOSEN8 is a browser game platform where every table seats up to eight players: 
 
 ## Try the demo
 
-Requires Bun 1.4+ and Node.js 24 or newer.
+Requires Bun 1.4+ and Node.js 24.22 or newer.
 
 ```sh
 bun install

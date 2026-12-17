@@ -10,7 +10,7 @@ COPY packages ./packages
 COPY games ./games
 COPY tools ./tools
 
-RUN bun install --frozen-lockfile --production
+RUN bun install --frozen-lockfile --production --filter @chosen8/server
 
 FROM oven/bun:1.4.5-alpine AS runtime-bun
 ARG GIT_SHA=dev

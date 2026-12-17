@@ -12,6 +12,7 @@ async function start(): Promise<void> {
   const healthChecker = createHealthChecker({
     databaseUrl: env.DATABASE_URL,
     redisUrl: env.REDIS_URL,
+    ...(env.BACKUP_DIR !== undefined ? { backupDir: env.BACKUP_DIR } : {}),
   });
   const app = createApp({ runtime: adapter.name, healthChecker });
 

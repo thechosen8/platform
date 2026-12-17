@@ -36,6 +36,7 @@ export function createApp(options: AppOptions): Hono {
         runtime: options.runtime,
         version,
         checks: snapshot.checks,
+        ...(snapshot.backup !== undefined ? { backup: snapshot.backup } : {}),
       },
       snapshot.ok ? 200 : 503,
     );

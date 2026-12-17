@@ -2,6 +2,13 @@ import { registerHooks } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+const [major = 0, minor = 0] = process.versions.node.split('.').map(Number);
+if (major < 24 || (major === 24 && minor < 22)) {
+  throw new Error(
+    `Node.js >=24.22.0 is required for bun run boundaries (found ${process.versions.node}).`,
+  );
+}
+
 const here = dirname(fileURLToPath(import.meta.url));
 const ts6Dir = resolve(here, 'node_modules', 'typescript');
 const ts6Entry = pathToFileURL(resolve(ts6Dir, 'lib', 'typescript.js')).href;

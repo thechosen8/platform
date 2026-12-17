@@ -154,18 +154,18 @@ description: "Task list for 001-foundation"
 
 ### Tests for User Story 5
 
-- [ ] T044 [US5] Nightly job: take a backup, restore it into a scratch database, assert manifest checks pass, drop the scratch database, in `.github/workflows/nightly.yml`
-- [ ] T045 [P] [US5] Unit test of the backup status rules (`ok`, `stale` after 26 h, `failing` on a failed drill) in `apps/server/test/backup-status.test.ts` (data-model.md BackupStatus)
+- [x] T044 [US5] Nightly job: take a backup, restore it into a scratch database, assert manifest checks pass, drop the scratch database, in `.github/workflows/nightly.yml`
+- [x] T045 [P] [US5] Unit test of the backup status rules (`ok`, `stale` after 26 h, `failing` on a failed drill) in `apps/server/test/backup-status.test.ts` (data-model.md BackupStatus)
 
 ### Implementation for User Story 5
 
-- [ ] T046 [P] [US5] Backup script: `pg_dump -Fc` and row counts in one repeatable-read transaction, manifest with `BackupManifest.sha256`, `BackupManifest.schemaVersion`, `BackupManifest.rowCounts`, `BackupManifest.generation` (data-model.md), retention 7 daily + 4 weekly pruned only after success, in `deploy/backup/backup.sh`
-- [ ] T047 [P] [US5] Off-server copy step calling `BACKUP_OFFSITE_CMD` after encrypting to `BACKUP_ENCRYPTION_RECIPIENT`, setting `BackupManifest.offsite`, in `deploy/backup/backup.sh` (blocked on the owner's answer to spec FR-027 for the real target)
-- [ ] T048 [P] [US5] List script showing date, size and checksum status in `deploy/backup/list.sh`
-- [ ] T049 [P] [US5] Restore script that refuses a non-empty target without `--force` in `deploy/backup/restore.sh` (FR-029)
-- [ ] T050 [US5] Drill script writing `DrillResult` (data-model.md) and dropping the scratch database in `deploy/backup/drill.sh` (FR-030)
-- [ ] T051 [US5] Scheduler loop (nightly backup at `BACKUP_TIME_UTC`, weekly drill) in `deploy/backup/schedule.sh` and the `backup` service in `deploy/compose.yaml`
-- [ ] T052 [US5] Read the latest manifest and drill result from the read-only backup volume and report `backup` on the health endpoint in `apps/server/src/health.ts` (FR-031)
+- [x] T046 [P] [US5] Backup script: `pg_dump -Fc` and row counts in one repeatable-read transaction, manifest with `BackupManifest.sha256`, `BackupManifest.schemaVersion`, `BackupManifest.rowCounts`, `BackupManifest.generation` (data-model.md), retention 7 daily + 4 weekly pruned only after success, in `deploy/backup/backup.sh`
+- [x] T047 [P] [US5] Off-server copy step calling `BACKUP_OFFSITE_CMD` after encrypting to `BACKUP_ENCRYPTION_RECIPIENT`, setting `BackupManifest.offsite`, in `deploy/backup/backup.sh` (blocked on the owner's answer to spec FR-027 for the real target)
+- [x] T048 [P] [US5] List script showing date, size and checksum status in `deploy/backup/list.sh`
+- [x] T049 [P] [US5] Restore script that refuses a non-empty target without `--force` in `deploy/backup/restore.sh` (FR-029)
+- [x] T050 [US5] Drill script writing `DrillResult` (data-model.md) and dropping the scratch database in `deploy/backup/drill.sh` (FR-030)
+- [x] T051 [US5] Scheduler loop (nightly backup at `BACKUP_TIME_UTC`, weekly drill) in `deploy/backup/schedule.sh` and the `backup` service in `deploy/compose.yaml`
+- [x] T052 [US5] Read the latest manifest and drill result from the read-only backup volume and report `backup` on the health endpoint in `apps/server/src/health.ts` (FR-031)
 
 **Checkpoint**: All five stories work independently.
 
@@ -175,10 +175,10 @@ description: "Task list for 001-foundation"
 
 - [ ] T053 Run the full quickstart (sections B, C, D) on the real VPS and record the acceptance check results in the milestone PR (SC-001, quickstart section E)
 - [ ] T054 [P] Time a new-developer run of quickstart section B on a clean machine (SC-002) and fix any step that fails
-- [ ] T055 Re-run the plan's Constitution Check and update `specs/001-foundation/plan.md` if anything changed
-- [ ] T056 Remove scratch containers, volumes, databases and branches created during validation
-- [ ] T057 [P] `bun run boundaries` and the two dependency-cruiser tests of `@chosen8/config` fail on Node 24.14.0 with `Cannot read properties of undefined (reading 'readFile')` under `packages/config/ts6-hook.mjs` (reported on PR #20; they pass on Node 24.22.1 and in CI). Make the hook work on every Node 24 release, or state the lowest supported Node version in the root `package.json` (`engines`) and the README and have the script say so when it is too old
-- [ ] T058 [P] The server and worker images install every workspace's production dependencies (`bun install --frozen-lockfile --production` over the whole repository in `apps/server/Dockerfile` and `apps/worker/Dockerfile`), so they carry packages they never load (found in the review of PR #23, where the migrate image is fixed). Install only what each image's workspace needs, and record the image sizes before and after in the PR
+- [x] T055 Re-run the plan's Constitution Check and update `specs/001-foundation/plan.md` if anything changed
+- [x] T056 Remove scratch containers, volumes, databases and branches created during validation
+- [x] T057 [P] `bun run boundaries` and the two dependency-cruiser tests of `@chosen8/config` fail on Node 24.14.0 with `Cannot read properties of undefined (reading 'readFile')` under `packages/config/ts6-hook.mjs` (reported on PR #20; they pass on Node 24.22.1 and in CI). Make the hook work on every Node 24 release, or state the lowest supported Node version in the root `package.json` (`engines`) and the README and have the script say so when it is too old
+- [x] T058 [P] The server and worker images install every workspace's production dependencies (`bun install --frozen-lockfile --production` over the whole repository in `apps/server/Dockerfile` and `apps/worker/Dockerfile`), so they carry packages they never load (found in the review of PR #23, where the migrate image is fixed). Install only what each image's workspace needs, and record the image sizes before and after in the PR
 
 ---
 

@@ -7,6 +7,7 @@ export const envSchema = z.object({
   HOST: z.string().min(1).optional(),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+  BACKUP_DIR: z.string().min(1).optional(),
 });
 
 export type ServerEnv = z.infer<typeof envSchema>;
