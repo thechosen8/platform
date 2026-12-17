@@ -11,6 +11,6 @@
     "@chosen8/conquest-rules": "0.1.0"
   },
   "scripts": {
-    "test": "node --test \"test/*.test.ts\""
+    "test": "node --test --test-concurrency=2 \"test/*.test.ts\""
   }
 }
