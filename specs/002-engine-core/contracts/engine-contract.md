@@ -156,7 +156,7 @@ export function applyStep<G extends GameTypes>(
 ): { state: G['state']; events: GameEvent<G['event']>[] };
 ```
 
-`StandardSchemaV1` is the small Standard Schema interface, copied as types into `packages/engine/src/standard-schema.ts` so the engine keeps zero dependencies. A Zod schema satisfies it as it is. The engine calls a schema's `validate` and requires a synchronous result; a schema that returns a promise counts as a failed check.
+`StandardSchemaV1` is the small Standard Schema interface, copied as types into `packages/engine/src/standard-schema.ts` so the engine keeps zero dependencies. A Zod schema satisfies it as it is, which suits platform packages. A game's rules package may import only the engine (constitution III), so a game writes its two schemas by hand as small objects with a `validate` function; the property kit fuzzes them like `validate`. The engine calls a schema's `validate` and requires a synchronous result; a schema that returns a promise counts as a failed check.
 
 One type parameter, a bag of six named types, replaces v0's five positional ones. A game writes `GameDefinition<{ state: MatchState; action: Orders; ... }>`, and a seventh type can be added later without reordering anything.
 
