@@ -48,9 +48,9 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 - [x] T011 Bells (Dim shards score no Glow; the Toll after scoring, reported as `BellEvent.toll`), final ranking with tiebreaks and shared places, Adrift and Rekindle in games/conquest/rules/src/score.ts (10 tests in games/conquest/rules/test/score.test.ts)
 - [x] T012 Bot personalities `expander`, `balanced`, `cautious` and the simulation-only `turtle`, with validated fallback and Dim-aware play in games/conquest/bots/src/index.ts (6 tests in games/conquest/bots/test/bots.test.ts)
 - [x] T013 Property tests: termination and spark range over bot matches, determinism, JSON round-trip and structuredClone mid-match, seat-rotation symmetry in games/conquest/bots/test/properties.test.ts (4 tests)
-- [ ] T014 Export the planning times (normal and first Tide) as constants mirrored from RULES.md, next to `DEFAULT_PARAMS`, in games/conquest/rules/src/types.ts
-- [ ] T015 Add `tally` to `MatchState` and update it inside `resolveTide` (data-model.md `Tally.maxHeartring`, `Tally.wentAdrift`, `Tally.reentered`, `Tally.captures`, `Tally.aggression`, `Tally.battlesWon`), with a test that no rule reads it, in games/conquest/rules/src/types.ts, resolve.ts and games/conquest/rules/test/tally.test.ts
-- [ ] T016 Define `LanternreachView` (data-model.md View) and widen `validateOrders`, `planOrders` and `decideOrders` to accept it in games/conquest/rules/src/view.ts, validate.ts and games/conquest/bots/src/index.ts
+- [x] T014 Export the planning times (normal and first Tide) as constants mirrored from RULES.md, next to `DEFAULT_PARAMS`, in games/conquest/rules/src/types.ts
+- [x] T015 Add `tally` to `MatchState` and update it inside `resolveTide` (data-model.md `Tally.maxHeartring`, `Tally.wentAdrift`, `Tally.reentered`, `Tally.captures`, `Tally.aggression`, `Tally.battlesWon`), with a test that no rule reads it, in games/conquest/rules/src/types.ts, resolve.ts and games/conquest/rules/test/tally.test.ts
+- [x] T016 Define `LanternreachView` (data-model.md View) and widen `validateOrders`, `planOrders` and `decideOrders` to accept it in games/conquest/rules/src/view.ts, validate.ts and games/conquest/bots/src/index.ts
 
 **Checkpoint**: Rules core ready for wrapping
 

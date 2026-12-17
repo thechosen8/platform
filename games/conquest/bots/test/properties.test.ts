@@ -100,7 +100,22 @@ function rotateState(s: MatchState): MatchState {
     for (const sc of b.scores) scores[rotateSeat(sc.seat, 1)] = { ...sc, seat: rotateSeat(sc.seat, 1), completeReaches: sc.completeReaches.map((r) => rotateSeat(r, 1)).sort((x, y) => x - y), unlitReaches: sc.unlitReaches.map((r) => rotateSeat(r, 1)).sort((x, y) => x - y) };
     return { ...b, scores };
   });
-  return { ...s, shards, glow, bells };
+  const perSeat = <T>(a: T[]): T[] => {
+    const out = [...a];
+    a.forEach((v, seat) => (out[rotateSeat(seat, 1)] = v));
+    return out;
+  };
+  const pairs = (m: number[][]): number[][] => perSeat(m.map((r) => perSeat(r)));
+  const t = s.tally;
+  const tally = {
+    maxHeartring: perSeat(t.maxHeartring),
+    wentAdrift: perSeat(t.wentAdrift),
+    reentered: perSeat(t.reentered),
+    captures: perSeat(t.captures),
+    aggression: pairs(t.aggression),
+    battlesWon: pairs(t.battlesWon),
+  };
+  return { ...s, shards, glow, bells, tally };
 }
 
 test('seat symmetry: rotating every seat and its orders by one Reach yields the rotated result', () => {

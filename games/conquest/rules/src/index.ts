@@ -4,14 +4,17 @@
 //   setup    -> createMatch(seed)
 //   validate -> validateOrders(state, seat, orders)
 //   resolve  -> resolveTide(state, ordersBySeat)
-//   view     -> the state itself (no hidden information in the base game)
+//   view     -> LanternreachView, the full state: the map seed in it is public and pending orders
+//               are never in state (specs/008-lanternreach research R1)
 //   outcome  -> isOver(state) / ranking(state)
 import { createMap, havenOf } from './map.ts';
+import { emptyTally } from './resolve.ts';
 import { normaliseSeed } from './rng.ts';
 import { DEFAULT_PARAMS, SEATS } from './types.ts';
 import type { MatchState, RuleParams, ShardState } from './types.ts';
 
 export * from './types.ts';
+export type { LanternreachView } from './view.ts';
 export { createRng, hashSeed, normaliseSeed } from './rng.ts';
 export type { Rng } from './rng.ts';
 export type { IncomeBreakdown } from './income.ts';
@@ -50,7 +53,7 @@ export {
   sparkCount,
 } from './income.ts';
 export { emptyOrders, normaliseOrders, validateOrders } from './validate.ts';
-export { InvalidOrdersError, MatchOverError, braceBonus, defenderStrength, resolveTide } from './resolve.ts';
+export { InvalidOrdersError, MatchOverError, braceBonus, defenderStrength, emptyTally, resolveTide } from './resolve.ts';
 export { bellAfterTide, bellMultiplier, bellScore, finalBellGlow, isOver, matchTides, ranking, tidesPerBell } from './score.ts';
 
 /**
@@ -75,5 +78,6 @@ export function createMatch(seed: number, params: Partial<RuleParams> = {}): Mat
     glow: new Array<number>(SEATS).fill(0),
     bells: [],
     params: p,
+    tally: emptyTally(),
   };
 }

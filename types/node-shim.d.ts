@@ -1,6 +1,6 @@
 // Minimal ambient declarations for the Node built-ins used by tests and tools.
 // The repository allows only `typescript` as a dependency, so @types/node is not installed.
-// Rules and bots source code must not use any of these.
+// Rules and bots source code must not use any of these (tests, tools and scripts may).
 
 declare module 'node:test' {
   type Fn = () => void | Promise<void>;
@@ -22,6 +22,33 @@ declare module 'node:assert/strict' {
   }
   const assert: Assert;
   export default assert;
+}
+
+declare module 'node:fs' {
+  interface Dirent {
+    name: string;
+    isDirectory(): boolean;
+    isFile(): boolean;
+  }
+  export function readFileSync(path: string, encoding: 'utf8'): string;
+  export function readdirSync(path: string, options: { withFileTypes: true }): Dirent[];
+  export function existsSync(path: string): boolean;
+}
+
+declare module 'node:path' {
+  export function join(...parts: string[]): string;
+  export function resolve(...parts: string[]): string;
+  export function relative(from: string, to: string): string;
+  export function extname(path: string): string;
+  export function basename(path: string): string;
+  export const sep: string;
+}
+
+interface ImportMeta {
+  /** Directory of the current module (Node 20.11+). */
+  dirname: string;
+  /** True when the module is the entry point (Node 24.2+). */
+  main: boolean;
 }
 
 declare const process: {

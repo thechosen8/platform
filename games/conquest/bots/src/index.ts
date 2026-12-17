@@ -21,7 +21,7 @@ import {
   resolveTide,
   validateOrders,
 } from '@chosen8/conquest-rules';
-import type { MatchState, Orders, Rng, Seat, ShardId, TideEvent } from '@chosen8/conquest-rules';
+import type { LanternreachView, MatchState, Orders, Rng, Seat, ShardId, TideEvent } from '@chosen8/conquest-rules';
 import { strongOrders, weakOrders } from './ladder.ts';
 
 export { evaluateState, strongOrders, weakOrders } from './ladder.ts';
@@ -169,9 +169,9 @@ export function shardValue(state: MatchState, seat: Seat, id: ShardId, p: Person
 
 /**
  * Plan orders without the safety net. Exported for tests (they assert the raw plan is always valid).
- * Deterministic given state, seat, personality and the rng sequence.
+ * Reads only the view; deterministic given the view, seat, personality and the rng sequence.
  */
-export function planOrders(state: MatchState, seat: Seat, personality: Personality | PersonalityName, rng: Rng): Orders {
+export function planOrders(state: LanternreachView, seat: Seat, personality: Personality | PersonalityName, rng: Rng): Orders {
   const p = resolvePersonality(personality);
   const orders = emptyOrders();
   if (isOver(state)) return orders;
@@ -414,10 +414,11 @@ function frontierDistance(state: MatchState, seat: Seat): number[] {
 }
 
 /**
- * Decide one seat's orders. Always returns orders that pass validateOrders: if the heuristic
+ * Decide one seat's orders from a view of the match, with randomness only from `rng` (on the
+ * platform, the engine's RNG). Always returns orders that pass validateOrders: if the heuristic
  * plan were ever invalid it falls back to dropping drifts, then braces, then to no orders.
  */
-export function decideOrders(state: MatchState, seat: Seat, personality: Personality | PersonalityName, rng: Rng): Orders {
+export function decideOrders(state: LanternreachView, seat: Seat, personality: Personality | PersonalityName, rng: Rng): Orders {
   const plan = planOrders(state, seat, personality, rng);
   if (validateOrders(state, seat, plan).ok) return plan;
   const noDrifts: Orders = { ...plan, drifts: [] };
