@@ -3,8 +3,14 @@ import { runMigrations } from '@chosen8/db/migrate';
 import { createScratchDatabase, type ScratchDatabase } from '@chosen8/db/testing';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { randomBytes } from 'node:crypto';
+import { vi } from 'vitest';
 import { AUTH_BASE_PATH, buildAuthOptions, createAccountMail, createAuth, wrapLibraryHandler, type Auth, type AuthConfig, type SignUpRules } from '../../src/auth/index.ts';
 import { createRecordingMailer, type RecordingMailer } from '../../src/testing/index.ts';
+
+// Every test file that uses this helper works against PostgreSQL and hashes passwords (an account
+// is a sign-up and a sign-in), and some make a database of their own inside a test. On a busy
+// machine that is more than the default five seconds.
+vi.setConfig({ testTimeout: 30_000 });
 
 export const baseDatabaseUrl = process.env['DATABASE_URL'];
 export const requireDatabase = process.env['REQUIRE_DB_TESTS'] === '1';
