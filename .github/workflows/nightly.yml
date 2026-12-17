@@ -4,6 +4,23 @@ on:
   schedule:
     - cron: "0 3 * * *"
   workflow_dispatch:
+  # Also on a pull request that changes what an image is built from or how the stack is put
+  # together (001 T059): the server image on main could not start from #33 until #35, and only
+  # this workflow builds and starts the images. On a pull request the Compose smoke test runs
+  # alone; the 10,000-match simulation stays nightly.
+  pull_request:
+    paths:
+      - "**/Dockerfile"
+      - "**/.dockerignore"
+      - ".dockerignore"
+      - "deploy/**"
+      - "**/package.json"
+      - "bun.lock"
+      - ".github/workflows/nightly.yml"
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -119,6 +136,9 @@ jobs:
   # comparable. The golden replays of the reference game are replayed on both runtimes as well.
   simulator:
     name: simulator, 10,000 matches (${{ matrix.runtime }})
+    # Nightly and by hand only. The job that compares the two hash files needs this one, so it
+    # is skipped with it.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
