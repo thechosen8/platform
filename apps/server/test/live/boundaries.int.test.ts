@@ -94,7 +94,7 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('what a connection may s
 
   afterAll(async () => {
     await server?.stop();
-  });
+  }, 30_000);
 
   it('a seat sees its own hand, bids and cards only; a spectator sees no hand at all; the seed comes with the end and never in the output', async () => {
     const table = await seatTable(server, { humans: 2, bots: 2, options: SEQUENTIAL });

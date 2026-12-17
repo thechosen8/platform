@@ -8,8 +8,9 @@
 //   made for (`offeredGames()`, and tool entries with `ROOM_TOOL_GAMES`; section 9), and the lobby
 //   checks the options, the seat count and the pace against the game (`createLobby`). A refusal
 //   names the failing field. Only a request that would make a room counts towards the limit of 10
-//   rooms an hour per identity. The caller sits in seat 0 as host; the match is unrated and has no
-//   spectator delay (FR-007, FR-025).
+//   rooms an hour per identity, and a room that could not be made (Redis or storage down: `503
+//   UNAVAILABLE`, no row left) gives its token back (review of PR #48, finding 4). The caller sits in
+//   seat 0 as host; the match is unrated and has no spectator delay (FR-007, FR-025).
 // - Looking a code up: every lookup counts, per identity and per client address, before the code is
 //   even read, so that guessing costs the same whatever the guess. A code that is malformed,
 //   unknown or of a room that has closed gets the same `404 ROOM_NOT_FOUND`.
@@ -36,25 +37,26 @@ function isInvalidField(value: unknown): value is InvalidField {
 
 /**
  * Takes from the limiter, or answers for it: `UNAVAILABLE` when it cannot count, `RATE_LIMITED` with
- * `Retry-After` when a bucket is empty. The log line names the limit and nothing else.
+ * `Retry-After` when a bucket is empty. The log line names the limit and nothing else. What was
+ * taken is given back to the caller, which can return a refundable take's tokens.
  */
-export async function takeOrRefuse(
+export async function takeOrRefuse<Take extends TakeResult>(
   c: Context<AppEnv>,
   log: (line: string) => void,
   limit: LimitName,
-  take: () => Promise<TakeResult>,
-): Promise<Response | null> {
-  let taken: TakeResult;
+  take: () => Promise<Take>,
+): Promise<{ refused: Response } | { refused: null; taken: Take }> {
+  let taken: Take;
   try {
     taken = await take();
   } catch (error) {
     if (!(error instanceof RateLimitUnavailableError)) throw error;
     log(JSON.stringify({ level: 'warn', msg: 'rate_limit_unavailable', limit }));
-    return errorResponse(c, 'UNAVAILABLE');
+    return { refused: errorResponse(c, 'UNAVAILABLE') };
   }
-  if (taken.allowed) return null;
+  if (taken.allowed) return { refused: null, taken };
   c.header('Retry-After', String(Math.max(1, Math.ceil(taken.retryAfterMs / 1000))));
-  return errorResponse(c, 'RATE_LIMITED');
+  return { refused: errorResponse(c, 'RATE_LIMITED') };
 }
 
 export function roomRoutes(live: LiveOptions | undefined, log: (line: string) => void) {
@@ -101,20 +103,27 @@ export function roomRoutes(live: LiveOptions | undefined, log: (line: string) =>
         return isInvalidField(field) ? errorResponseWithDetail(c, 'ROOM_INVALID', { field }, made.message) : errorResponse(c, 'BAD_REQUEST');
       }
 
-      const refused = await takeOrRefuse(c, log, 'roomCreation', () => live.rateLimiter.take('roomCreation', `user:${session.userId}`));
-      if (refused !== null) return refused;
+      const limit = await takeOrRefuse(c, log, 'roomCreation', () => live.rateLimiter.takeRefundable([['roomCreation', `user:${session.userId}`]]));
+      if (limit.refused !== null) return limit.refused;
 
       let lobby = made.lobby;
-      for (let attempt = 0; attempt < CODE_ATTEMPTS; attempt += 1) {
-        if (attempt > 0) lobby = { ...lobby, code: makeRoomCode((count) => new Uint8Array(randomBytes(count))) };
-        const created = await live.manager.create(lobby);
-        if (created.ok) {
-          log(JSON.stringify({ level: 'info', msg: 'room_created', matchId: lobby.matchId, gameId: lobby.gameId }));
-          const answer: CreateRoomResponse = { matchId: lobby.matchId, code: lobby.code, url: `${live.webOrigin}/r/${lobby.code}` };
-          return c.json(answer, 201);
+      try {
+        for (let attempt = 0; attempt < CODE_ATTEMPTS; attempt += 1) {
+          if (attempt > 0) lobby = { ...lobby, code: makeRoomCode((count) => new Uint8Array(randomBytes(count))) };
+          const created = await live.manager.create(lobby);
+          if (created.ok) {
+            log(JSON.stringify({ level: 'info', msg: 'room_created', matchId: lobby.matchId, gameId: lobby.gameId }));
+            const answer: CreateRoomResponse = { matchId: lobby.matchId, code: lobby.code, url: `${live.webOrigin}/r/${lobby.code}` };
+            return c.json(answer, 201);
+          }
         }
+        log(JSON.stringify({ level: 'error', msg: 'room_code_exhausted', attempts: CODE_ATTEMPTS }));
+      } catch (error) {
+        // The lease could not be taken or the room not stored: nothing was made.
+        log(JSON.stringify({ level: 'error', msg: 'room_create_failed', error: error instanceof Error ? error.name : 'unknown' }));
       }
-      log(JSON.stringify({ level: 'error', msg: 'room_code_exhausted', attempts: CODE_ATTEMPTS }));
+      // It never rejects: tokens it cannot give back stay spent until their window has passed.
+      await limit.taken.giveBack();
       return errorResponse(c, 'UNAVAILABLE');
     })
     .get('/:code', requireSession, async (c) => {
@@ -123,13 +132,13 @@ export function roomRoutes(live: LiveOptions | undefined, log: (line: string) =>
       const address = c.get('clientAddress');
       if (address === null) return errorResponse(c, 'CLIENT_ADDRESS_MISSING');
       // Counted before the code is read: a malformed guess costs as much as any other.
-      const refused = await takeOrRefuse(c, log, 'codeLookup', () =>
+      const limit = await takeOrRefuse(c, log, 'codeLookup', () =>
         live.rateLimiter.takeAll([
           ['codeLookup', `user:${session.userId}`],
           ['codeLookup', `ip:${address}`],
         ]),
       );
-      if (refused !== null) return refused;
+      if (limit.refused !== null) return limit.refused;
       const code = normaliseRoomCode(c.req.param('code'));
       const room = code === null ? null : await live.queries.findOpenByCode(code);
       if (room === null) return errorResponse(c, 'ROOM_NOT_FOUND');

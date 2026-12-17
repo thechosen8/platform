@@ -21,8 +21,11 @@ function offered(header: string | undefined): string[] {
  * reference the `Bun` global (FR-010).
  *
  * The upgrade is Hono's Bun upgrade with one difference: the response names the subprotocol the
- * route asked for (`UpgradeOptions.protocol`) when the client offered it. Bun's own upgrade echoes
- * the client's first offer, and a client that offered its ticket first would get it back in a header.
+ * route asked for (`UpgradeOptions.protocol`) when the client offered it, and none otherwise. Bun's
+ * own upgrade echoes the client's first offer, and a client that offered its ticket first would get
+ * it back in a header. Bun writes no `Sec-WebSocket-Protocol` header when the header given is
+ * empty, so the header is always given: a route without a `protocol` echoes nothing either (review
+ * of PR #48, finding 5).
  */
 export function createBunAdapter(limits?: SocketLimits): RuntimeAdapter {
   const upgradeWebSocket = defineWebSocketHelper<unknown, UpgradeOptions>((c, events, options) => {
@@ -32,7 +35,7 @@ export function createBunAdapter(limits?: SocketLimits): RuntimeAdapter {
     const protocol = want !== undefined && offered(c.req.header('sec-websocket-protocol')).includes(want) ? want : '';
     const upgraded = server.upgrade(c.req.raw, {
       data: { events, url: new URL(c.req.url), protocol },
-      ...(protocol === '' ? {} : { headers: { 'Sec-WebSocket-Protocol': protocol } }),
+      headers: { 'Sec-WebSocket-Protocol': protocol },
     });
     if (upgraded) return new Response(null);
     return undefined;

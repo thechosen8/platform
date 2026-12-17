@@ -13,9 +13,15 @@
 //   come in as a visitor.
 // - When no process holds the room (it failed and was dropped), this process takes it up from
 //   storage here, so the socket finds it (T019).
+// - Every call counts, before the match is even looked up, towards 30 a minute per identity and per
+//   client address (`matchConnect`): `429 RATE_LIMITED` with `Retry-After` past it, `503
+//   UNAVAILABLE` when the limiter cannot count (review of PR #48, finding 3).
+// - The ticket carries the session it was issued to and when that session ends, so the socket
+//   lives no longer than the session (finding 2).
 
 import { Hono } from 'hono';
 import type { ConnectResponse } from '@chosen8/protocol';
+import { takeOrRefuse } from './rooms.ts';
 import { errorResponse } from '../errors.ts';
 import type { LiveOptions } from '../live.ts';
 import { requireSession, type AppEnv } from '../middleware/session.ts';
@@ -32,6 +38,16 @@ export function matchRoutes(live: LiveOptions | undefined, log: (line: string) =
     .post('/:id/connect', requireSession, async (c) => {
       if (live === undefined) return errorResponse(c, 'UNAVAILABLE');
       const session = c.get('session')!;
+      const address = c.get('clientAddress');
+      if (address === null) return errorResponse(c, 'CLIENT_ADDRESS_MISSING');
+      // Counted before the id is read, as a code lookup is: every call issues a ticket.
+      const limit = await takeOrRefuse(c, log, 'matchConnect', () =>
+        live.rateLimiter.takeAll([
+          ['matchConnect', `user:${session.userId}`],
+          ['matchConnect', `ip:${address}`],
+        ]),
+      );
+      if (limit.refused !== null) return limit.refused;
       const matchId = c.req.param('id');
       if (matchId.length === 0 || matchId.length > MATCH_ID_MAX) return errorResponse(c, 'MATCH_NOT_FOUND');
 
@@ -56,9 +72,13 @@ export function matchRoutes(live: LiveOptions | undefined, log: (line: string) =
         return errorResponse(c, 'UNAVAILABLE');
       }
 
+      // When the session stops signing anyone in, as storage has it now; the socket closes then.
+      const sessionEndsAt = await live.queries.sessionEndsAt(session.sessionId);
+      if (sessionEndsAt === null) return errorResponse(c, 'UNAUTHENTICATED');
+
       let issued: { ticket: string; expiresAt: number };
       try {
-        issued = await live.tickets.issue({ userId: session.userId, handle, matchId });
+        issued = await live.tickets.issue({ userId: session.userId, handle, matchId, sessionId: session.sessionId, sessionEndsAt });
       } catch (error) {
         log(JSON.stringify({ level: 'warn', msg: 'ticket_issue_failed', matchId, error: error instanceof Error ? error.name : 'unknown' }));
         return errorResponse(c, 'UNAVAILABLE');

@@ -36,7 +36,7 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('a whole match through t
 
   afterAll(async () => {
     await server?.stop();
-  });
+  }, 30_000);
 
   /**
    * Checks, on every step message as it arrives, that the step is already in PostgreSQL (FR-013).

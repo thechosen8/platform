@@ -11,7 +11,8 @@
 //   `resumeHost` over its newest snapshot, the later steps and every leave.
 // - A room that closed without a match is dropped at once. A room whose match ended stays a little
 //   longer (`endedGraceMs`), so that a connection that arrives late still gets the picture and the
-//   stored `match.end`; `connect` already answers `MATCH_OVER` for it.
+//   stored `match.end`; `connect` already answers `MATCH_OVER` for it. When it goes, the connections
+//   still open are closed with 1000 (review of PR #48, finding 1).
 // - Leases are renewed every 5 seconds. What happens when a renewal finds the lease gone (the room
 //   is dropped without writing) is T048's; until then a lost lease is logged.
 //
@@ -25,7 +26,7 @@ import type { Lobby } from '@chosen8/platform/lobby';
 import { LEASE_RENEW_MS, type RoomDirectory } from './directory.ts';
 import type { MatchPersistence } from './persistence.ts';
 import type { RoomQueries } from './queries.ts';
-import { MatchRoom, type RoomDeps } from './room.ts';
+import { CLOSE_DONE, MatchRoom, type RoomDeps } from './room.ts';
 
 /** How long a room whose match ended stays for late connections. */
 export const ENDED_ROOM_GRACE_MS = 60_000;
@@ -86,16 +87,27 @@ export class RoomManager {
   }
 
   /**
-   * A new room: stored (the match row and its seats), its lease taken, then held here. A code that
-   * another open room holds is `CODE_TAKEN`, and the caller draws another.
+   * A new room: its lease taken, then stored (the match row and its seats), then held here. The
+   * lease comes first, so a room that cannot be held (Redis down) leaves no row behind: the error
+   * is thrown and the caller answers `UNAVAILABLE` (review of PR #48, finding 4). A code that another
+   * open room holds is `CODE_TAKEN`, the lease is given back, and the caller draws another.
    */
   async create(lobby: Lobby): Promise<CreateResult> {
     const entry = this.entryOf(lobby.gameId, lobby.rulesVersion);
     if (entry === undefined) throw new Error('RoomManager: no entry for the lobby.');
-    const created = await this.#options.persistence.createRoom(lobby);
-    if (!created.ok) return created;
     const leased = await this.#options.directory.acquire(lobby.matchId);
     if (!leased.ok) throw new Error('RoomManager: the lease of a new match is held elsewhere.');
+    let created: Awaited<ReturnType<MatchPersistence['createRoom']>>;
+    try {
+      created = await this.#options.persistence.createRoom(lobby);
+    } catch (error) {
+      await this.#release(lobby.matchId);
+      throw error;
+    }
+    if (!created.ok) {
+      await this.#release(lobby.matchId);
+      return created;
+    }
     const room = this.#hold(entry, (deps) => new MatchRoom(deps, lobby));
     await this.#mirrorNode(lobby.matchId, this.nodeId);
     return { ok: true, room };
@@ -237,7 +249,7 @@ export class RoomManager {
     if (why === 'ended') {
       const timer = setTimeout(() => {
         this.#graceTimers.delete(timer);
-        void this.#drop(matchId, room);
+        void this.#drop(matchId, room, CLOSE_DONE);
       }, this.#options.endedGraceMs ?? ENDED_ROOM_GRACE_MS);
       this.#graceTimers.add(timer);
       return;
@@ -246,10 +258,10 @@ export class RoomManager {
     void this.#drop(matchId, room);
   }
 
-  async #drop(matchId: string, room: MatchRoom): Promise<void> {
+  async #drop(matchId: string, room: MatchRoom, closeWith: number | null = null): Promise<void> {
     if (this.#rooms.get(matchId) !== room) return;
     this.#rooms.delete(matchId);
-    room.dispose();
+    room.dispose(closeWith);
     await this.#release(matchId);
     await this.#mirrorNode(matchId, null);
   }

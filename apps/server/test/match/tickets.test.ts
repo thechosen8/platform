@@ -5,7 +5,7 @@ import { createTicketStore, TICKET_TTL_MS, ticketKey, type TicketRedis } from '.
 // T020: connect tickets against a Redis in memory. Identities and match ids are made up.
 
 const T0 = 1_900_000_000_000;
-const HOLDER = { userId: 'user-fixture-1', handle: 'fixture-one', matchId: 'match-fixture-1' };
+const HOLDER = { userId: 'user-fixture-1', handle: 'fixture-one', matchId: 'match-fixture-1', sessionId: 'session-fixture-1', sessionEndsAt: T0 + 86_400_000 };
 
 class FakeRedis implements TicketRedis {
   readonly values = new Map<string, { value: string; px: number }>();
@@ -96,6 +96,11 @@ describe('connect tickets (T020)', () => {
     const second = await tickets.issue(HOLDER);
     redis.values.set(ticketKey(second.ticket), { value: 'not json', px: 30_000 });
     expect(await tickets.redeem(second.ticket, HOLDER.matchId)).toBeNull();
+    // A ticket bound to no session lets nobody in (review of PR #48, finding 2).
+    const third = await tickets.issue(HOLDER);
+    const { sessionId: _sessionId, ...unbound } = { ...HOLDER, expiresAt: T0 + 30_000 };
+    redis.values.set(ticketKey(third.ticket), { value: JSON.stringify(unbound), px: 30_000 });
+    expect(await tickets.redeem(third.ticket, HOLDER.matchId)).toBeNull();
   });
 
   it('pass a Redis failure on to the caller', async () => {

@@ -24,7 +24,7 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('rooms on %s (T011)', (r
 
   afterAll(async () => {
     await server?.stop();
-  });
+  }, 30_000);
 
   it('a guest makes a room: seat 0 as host, unrated, no spectator delay, a link with its code', async () => {
     const guest = await server.player();
@@ -199,7 +199,7 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('rooms without the tool 
 
   afterAll(async () => {
     await server?.stop();
-  });
+  }, 30_000);
 
   it('refuses a game that is registered for tools only', async () => {
     const guest = await server.player();

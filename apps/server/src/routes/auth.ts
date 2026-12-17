@@ -29,6 +29,12 @@ export interface AuthRoutesOptions {
   /** What a sign-up must accept and confirm; the sign-up page asks for it. */
   readonly signUp: SignUpRules;
   readonly log: (line: string) => void;
+  /**
+   * Told after a request has ended sessions: the account's (its id), or any account's (null, a
+   * password reset, whose account is not known here). Live play closes the match sockets of the
+   * sessions that ended (004, review of PR #48, finding 2).
+   */
+  readonly sessionsEnded?: ((userId: string | null) => void) | undefined;
 }
 
 /** The library's routes this file puts a limit in front of, below the base path. */
@@ -37,6 +43,8 @@ const CHANGE_PASSWORD_PATH = '/change-password';
 const RESET_PASSWORD_PATH = '/reset-password';
 /** After these the account's pending email links end: its owner has just put everyone else out. */
 const REVOKE_PATHS: ReadonlySet<string> = new Set(['/revoke-other-sessions', '/revoke-sessions']);
+/** The library's other routes that end sessions of the asker's account. */
+const ENDING_PATHS: ReadonlySet<string> = new Set(['/sign-out', '/revoke-session', '/delete-user']);
 
 /** What the library answers a reset request with, whether the address has an account or not. */
 const RESET_REQUEST_ANSWER = { status: true, message: 'If this email exists in our system, check your email for the reset link' } as const;
@@ -136,6 +144,14 @@ const OWN_ADDRESS_REFUSALS: Readonly<Record<OwnAddressRefusal, ErrorCode>> = {
  */
 export function authRoutes(options: AuthRoutesOptions) {
   const { auth, db, rateLimiter, signUp, log } = options;
+  /** Tells live play that sessions ended; a hook that throws changes no answer. */
+  const ended = (userId: string | null): void => {
+    try {
+      options.sessionsEnded?.(userId);
+    } catch {
+      // The answer is made; the sockets' own checks still close them at their next command.
+    }
+  };
   // Read when a request needs them, not when the routes are built.
   const flows = () => ({ db, mail: auth.mail, emailChangeFloorMs: auth.floors.emailChange });
 
@@ -308,7 +324,9 @@ export function authRoutes(options: AuthRoutesOptions) {
         // where it would stand in an address.
         const body = await jsonObject(request);
         if (body === null) return errorResponse(c, 'BAD_REQUEST');
-        return withErrorBody(await auth.handler(rebuilt(request, { token: body['token'], newPassword: body['newPassword'] })));
+        const response = await auth.handler(rebuilt(request, { token: body['token'], newPassword: body['newPassword'] }));
+        if (response.status === 200) ended(null);
+        return withErrorBody(response);
       }
 
       const session = c.get('session');
@@ -325,16 +343,22 @@ export function authRoutes(options: AuthRoutesOptions) {
         if (response.status === 200) {
           await attempt.giveBack();
           await endLinksAfter(session.userId);
+          ended(session.userId);
         }
         return withErrorBody(response);
       }
 
       if (REVOKE_PATHS.has(path) && session !== null) {
         const response = await auth.handler(request);
-        if (response.status === 200) await endLinksAfter(session.userId);
+        if (response.status === 200) {
+          await endLinksAfter(session.userId);
+          ended(session.userId);
+        }
         return withErrorBody(response);
       }
 
-      return withErrorBody(await auth.handler(request));
+      const response = await auth.handler(request);
+      if (ENDING_PATHS.has(path) && session !== null && response.status === 200) ended(session.userId);
+      return withErrorBody(response);
     });
 }

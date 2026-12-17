@@ -6,9 +6,10 @@
 // shows (contracts/realtime-protocol.md, `LobbyState`) or what a route needs to decide.
 
 import type { Database } from '@chosen8/db/client';
-import { matchSeats, matches, profiles } from '@chosen8/db/schema';
+import { matchSeats, matches, profiles, session as sessionTable, user as userTable } from '@chosen8/db/schema';
 import type { ClockSpec } from '@chosen8/engine';
 import type { AnyGameEntry } from '@chosen8/games-registry';
+import { ACCOUNT_SESSION_IDLE_MS } from '@chosen8/platform/auth';
 import { LOBBY_IDLE_MS, type Lobby, type LobbySeat } from '@chosen8/platform/lobby';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { MatchStatus } from './persistence.ts';
@@ -49,6 +50,12 @@ export interface RoomQueries {
   loadLobby(matchId: string, entry: AnyGameEntry): Promise<Lobby | null>;
   /** Mirrors the lease in `matches.node_id`, for inspection (data-model.md). */
   setNode(matchId: string, nodeId: string | null): Promise<void>;
+  /**
+   * When a session stops signing anyone in, in epoch milliseconds: its expiry, or for an account's
+   * session 30 days after its last refresh if that is sooner (003 research D6). Null when the
+   * session no longer exists (signed out, revoked, its account gone).
+   */
+  sessionEndsAt(sessionId: string): Promise<number | null>;
 }
 
 export function createRoomQueries(db: Database): RoomQueries {
@@ -177,6 +184,17 @@ export function createRoomQueries(db: Database): RoomQueries {
 
     async setNode(matchId, nodeId) {
       await db.update(matches).set({ nodeId }).where(eq(matches.id, matchId));
+    },
+
+    async sessionEndsAt(sessionId) {
+      const [row] = await db
+        .select({ expiresAt: sessionTable.expiresAt, updatedAt: sessionTable.updatedAt, isAnonymous: userTable.isAnonymous })
+        .from(sessionTable)
+        .innerJoin(userTable, eq(userTable.id, sessionTable.userId))
+        .where(eq(sessionTable.id, sessionId));
+      if (row === undefined) return null;
+      const expires = row.expiresAt.getTime();
+      return row.isAnonymous === true ? expires : Math.min(expires, row.updatedAt.getTime() + ACCOUNT_SESSION_IDLE_MS);
     },
   };
 }

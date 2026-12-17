@@ -26,7 +26,7 @@ describe.skipIf(skip)('the room directory in Redis (T019)', () => {
   afterAll(async () => {
     if (matches.length > 0) await redis.del(...matches.map(leaseKey));
     redis.disconnect();
-  });
+  }, 30_000);
 
   it('gives a lease to one node at a time, for 15 s, renewed and released by its holder only', async () => {
     const a = createRoomDirectory({ redis, nodeId: 'a', webOrigin: 'https://web.fixture.example' });

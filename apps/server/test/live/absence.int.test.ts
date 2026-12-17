@@ -65,7 +65,7 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('absence on %s (T041)', 
     const checks = await Promise.all(leaveChecks);
     expect(checks.filter((check) => !check.found)).toEqual([]);
     await Promise.all([quick?.stop(), patient?.stop()]);
-  });
+  }, 30_000);
 
   it('one missed decision puts the seat on autopilot for everyone to see; reclaim gives it back from the next decision', async () => {
     const table = await seatTable(quick, { humans: 2, bots: 1, options: SEALED });
@@ -232,6 +232,13 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('absence on %s (T041)', 
     expect(endText).not.toContain('seed');
     const [row] = await patient.accounts.sql<{ status: string }[]>`select status from matches where id = ${table.room.matchId}`;
     expect(row?.status).toBe('aborted');
+    // The room is still held for its grace, and `connect` already says the match is over (review of
+    // PR #48, finding 8), for a seat and for anyone else.
+    for (const who of [a.player, await patient.player()]) {
+      const late = await patient.connect(who, table.room.matchId);
+      expect(late.status).toBe(409);
+      expect(((await late.json()) as { code: string }).code).toBe('MATCH_OVER');
+    }
     await closeAll([a, b]);
   }, 60_000);
 });

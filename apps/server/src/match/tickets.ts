@@ -20,11 +20,18 @@ export const TICKET_TTL_MS = 30_000;
 /** 32 bytes in base64url without padding: 43 characters (the protocol's `Ticket`). */
 const TICKET_FORMAT = /^[A-Za-z0-9_-]{43}$/;
 
-/** Who a ticket lets in, and where. The handle is the profile's when the ticket was issued. */
+/**
+ * Who a ticket lets in, and where. The handle is the profile's when the ticket was issued. The
+ * socket is bound to the session the ticket was issued to: it is closed when that session ends
+ * (signed out, revoked) and when `sessionEndsAt` has passed (review of PR #48, finding 2).
+ */
 export interface TicketHolder {
   readonly userId: string;
   readonly handle: string;
   readonly matchId: string;
+  readonly sessionId: string;
+  /** When the session stops signing anyone in, in epoch milliseconds, as it stood at `connect`. */
+  readonly sessionEndsAt: number;
 }
 
 export interface IssuedTicket {
@@ -65,6 +72,8 @@ interface Stored {
   userId: string;
   handle: string;
   matchId: string;
+  sessionId: string;
+  sessionEndsAt: number;
   expiresAt: number;
 }
 
@@ -72,9 +81,10 @@ function readStored(text: string): Stored | null {
   try {
     const value: unknown = JSON.parse(text);
     if (typeof value !== 'object' || value === null) return null;
-    const { userId, handle, matchId, expiresAt } = value as Record<string, unknown>;
-    if (typeof userId !== 'string' || typeof handle !== 'string' || typeof matchId !== 'string' || typeof expiresAt !== 'number') return null;
-    return { userId, handle, matchId, expiresAt };
+    const { userId, handle, matchId, sessionId, sessionEndsAt, expiresAt } = value as Record<string, unknown>;
+    if (typeof userId !== 'string' || typeof handle !== 'string' || typeof matchId !== 'string' || typeof sessionId !== 'string') return null;
+    if (typeof sessionEndsAt !== 'number' || typeof expiresAt !== 'number') return null;
+    return { userId, handle, matchId, sessionId, sessionEndsAt, expiresAt };
   } catch {
     return null;
   }
@@ -89,7 +99,7 @@ export function createTicketStore(options: TicketStoreOptions): TicketStore {
       const ticket = Buffer.from(randomBytes(32)).toString('base64url');
       if (!TICKET_FORMAT.test(ticket)) throw new Error('A ticket is made of 32 random bytes.');
       const expiresAt = now() + TICKET_TTL_MS;
-      const stored: Stored = { userId: holder.userId, handle: holder.handle, matchId: holder.matchId, expiresAt };
+      const stored: Stored = { ...holder, expiresAt };
       await options.redis.set(ticketKey(ticket), JSON.stringify(stored), 'PX', TICKET_TTL_MS);
       return { ticket, expiresAt };
     },
@@ -101,7 +111,7 @@ export function createTicketStore(options: TicketStoreOptions): TicketStore {
       if (text === null) return null;
       const stored = readStored(text);
       if (stored === null || stored.matchId !== matchId || now() >= stored.expiresAt) return null;
-      return { userId: stored.userId, handle: stored.handle, matchId: stored.matchId };
+      return { userId: stored.userId, handle: stored.handle, matchId: stored.matchId, sessionId: stored.sessionId, sessionEndsAt: stored.sessionEndsAt };
     },
   };
 }

@@ -134,7 +134,7 @@ describe.skipIf(skip)('match persistence (T008)', () => {
     await database?.close();
     await sql?.end({ timeout: 5 });
     await scratch?.drop();
-  });
+  }, 30_000);
 
   const matchRow = async (id: string) => must((await sql`SELECT * FROM matches WHERE id = ${id}`)[0]);
   const seatRowsOf = async (id: string) => sql`SELECT * FROM match_seats WHERE match_id = ${id} ORDER BY seat`;

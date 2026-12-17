@@ -54,6 +54,7 @@ function fakeQueries(persistence: FakePersistence, counts: { basics: number }, n
     findOpenByCode: () => Promise.reject(new Error('not used')),
     access: () => Promise.reject(new Error('not used')),
     handleOf: () => Promise.reject(new Error('not used')),
+    sessionEndsAt: () => Promise.reject(new Error('not used')),
     async basics(matchId) {
       counts.basics += 1;
       await new Promise((resolve) => setImmediate(resolve));
@@ -167,6 +168,21 @@ describe('the room manager (T019)', () => {
     expect(taken.manager.list()).toEqual([]);
   });
 
+  it('takes the lease before storing a room: with the directory down nothing is stored, and a failed store gives the lease back', async () => {
+    // Review of PR #48, finding 4.
+    const down = setup();
+    down.directory.acquire = () => Promise.reject(new Error('redis down'));
+    await expect(down.manager.create(lobby())).rejects.toThrow('redis down');
+    expect(down.persistence.count('createRoom')).toBe(0);
+    expect(down.manager.list()).toEqual([]);
+
+    const unstored = setup();
+    (unstored.persistence as { createRoom: unknown }).createRoom = () => Promise.reject(new Error('db down'));
+    await expect(unstored.manager.create(lobby())).rejects.toThrow('db down');
+    expect(unstored.directory.leases.size).toBe(0);
+    expect(unstored.manager.list()).toEqual([]);
+  });
+
   it('answers an unknown match, one held elsewhere and one that has ended without taking anything up', async () => {
     const t = setup();
     expect(await t.manager.obtain('no-such-match')).toEqual({ ok: false, reason: 'not-found' });
@@ -248,8 +264,12 @@ describe('the room manager (T019)', () => {
     const late = e.conn('late', 'u1');
     await room.join(late);
     expect(late.inbox.map((msg: ServerMessage) => msg.t)).toEqual(['match.sync', 'match.end']);
+    expect([ea.closed, eb.closed, late.closed]).toEqual([null, null, null]);
     await until(() => e.manager.list().length === 0, 'the ended room dropped');
     expect(e.directory.leases.size).toBe(0);
+    // Nothing answers them any more, so the connections still open are closed with 1000 (review of
+    // PR #48, finding 1).
+    expect([ea.closed, eb.closed, late.closed]).toEqual([1000, 1000, 1000]);
   });
 
   it('renews the leases it holds, logs a lost one, and lets everything go when stopped', async () => {

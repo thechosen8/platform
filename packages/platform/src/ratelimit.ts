@@ -28,7 +28,8 @@ export type LimitName =
   | 'verificationResend'
   | 'upgrade'
   | 'roomCreation'
-  | 'codeLookup';
+  | 'codeLookup'
+  | 'matchConnect';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -68,6 +69,11 @@ export const DEFAULT_LIMITS: Readonly<Record<LimitName, RateLimit>> = {
    * per client address (subject `ip:<address>`); a lookup takes from both buckets or from neither.
    */
   codeLookup: { name: 'code-lookup', limit: 10, windowMs: MINUTE_MS },
+  /**
+   * Match `connect` calls, each of which issues a ticket (004, review of PR #48, finding 3). Counted
+   * per identity (`user:<id>`) and per client address (`ip:<address>`), as `codeLookup` is.
+   */
+  matchConnect: { name: 'match-connect', limit: 30, windowMs: MINUTE_MS },
 };
 
 export interface TakeResult {

@@ -4,6 +4,7 @@ import { MAX_FRAME_BYTES, SUBPROTOCOL, TICKET_SUBPROTOCOL_PREFIX, type ConnectRe
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ticketKey } from '../../src/match/tickets.ts';
 import { ScriptedClient } from './client.ts';
+import { freshAddress } from '../helpers/accounts-server.ts';
 import { OTHER_CLIENT_ORIGIN, selectedRuntimes, skipLiveTests, startLiveServer, type LiveServer, type Player } from './server.ts';
 
 // T012: the socket's upgrade and its frame rules (contracts/realtime-protocol.md section 2;
@@ -64,6 +65,13 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('the match socket on %s 
     return answer;
   }
 
+  /** An account signed in with its password, as a player with its handle. */
+  async function accountPlayer(): Promise<Player & { email: string }> {
+    const address = freshAddress();
+    const account = await server.accounts.newAccount(address);
+    return { userId: account.userId, handle: account.handle, cookie: account.cookie, bearer: account.bearer, address, email: account.email };
+  }
+
   beforeAll(async () => {
     server = await startLiveServer(runtime);
     host = await server.player();
@@ -73,7 +81,7 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('the match socket on %s 
 
   afterAll(async () => {
     await server?.stop();
-  });
+  }, 30_000);
 
   it('a valid ticket connects, and the server selects the protocol and never the ticket', async () => {
     const { url, ticket } = await ticketFor(host);
@@ -209,6 +217,87 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('the match socket on %s 
     expect(refused[0]!.d).toMatchObject({ code: 'RATE_LIMITED', detail: { retryAfterMs: expect.any(Number) } });
     client.close();
     await client.closed;
+  });
+
+  it('lets exactly one of two upgrades at once with one ticket in', async () => {
+    // Review of PR #48, finding 8.
+    const { url, ticket } = await ticketFor(await server.player());
+    const both = await Promise.all([0, 1].map(() => rawUpgrade(url, { origin: server.webOrigin, 'sec-websocket-protocol': protocols(ticket) })));
+    expect(both.map((answer) => answer.status).sort()).toEqual([101, 401]);
+  });
+
+  it(`refuses an identity's 6th socket to one match with 429 before the upgrade, and lets it in once one closes`, async () => {
+    // Review of PR #48, finding 3.
+    const player = await server.player();
+    const clients: ScriptedClient[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const client = await ScriptedClient.open(server, player, matchId);
+      issued.push(client.ticket);
+      await client.waitFor('lobby.state');
+      clients.push(client);
+    }
+    const sixth = await ticketFor(player);
+    const refused = await rawUpgrade(sixth.url, { origin: server.webOrigin, 'sec-websocket-protocol': protocols(sixth.ticket) });
+    expect(refused.status).toBe(429);
+    expect(refused.headers['sec-websocket-protocol']).toBeUndefined();
+    // Another identity and another match are counted apart.
+    const other = await ticketFor(await server.player());
+    expect((await rawUpgrade(other.url, { origin: server.webOrigin, 'sec-websocket-protocol': protocols(other.ticket) })).status).toBe(101);
+    const elsewhere = await ticketFor(player, otherMatchId);
+    expect((await rawUpgrade(elsewhere.url, { origin: server.webOrigin, 'sec-websocket-protocol': protocols(elsewhere.ticket) })).status).toBe(101);
+    clients[0]!.close();
+    await clients[0]!.closed;
+    const again = await ScriptedClient.open(server, player, matchId);
+    issued.push(again.ticket);
+    await again.waitFor('lobby.state');
+    for (const client of [...clients.slice(1), again]) client.close();
+    await Promise.all([...clients.slice(1), again].map((client) => client.closed));
+  });
+
+  it('counts connect calls, 30 a minute per identity and per client address, with 429 and Retry-After past them', async () => {
+    // Review of PR #48, finding 3. Each run uses fresh identities and addresses: the buckets outlive it.
+    const player = await server.player();
+    for (let i = 0; i < 30; i += 1) expect((await server.connect(player, matchId)).status).toBe(200);
+    const over = await server.connect(player, matchId);
+    expect(over.status).toBe(429);
+    expect(Number(over.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
+    expect(((await over.json()) as { code: string }).code).toBe('RATE_LIMITED');
+    // The same identity from another address is still refused; another identity from the full address too.
+    const fresh = await server.player();
+    expect((await server.connect({ ...player, address: fresh.address }, matchId)).status).toBe(429);
+    expect((await server.connect({ ...fresh, address: player.address }, matchId)).status).toBe(429);
+    expect((await server.connect(fresh, matchId)).status).toBe(200);
+  });
+
+  it('closes the socket with 1008 when its session signs out', async () => {
+    // Review of PR #48, finding 2.
+    const account = await accountPlayer();
+    const client = await ScriptedClient.open(server, account, matchId);
+    issued.push(client.ticket);
+    await client.waitFor('lobby.state');
+    const out = await server.accounts.post('/api/auth/sign-out', {}, account.cookie, { 'x-forwarded-for': account.address });
+    expect(out.status).toBe(200);
+    expect((await client.closed).code).toBe(1008);
+    // The signed-out session gets no new ticket either.
+    expect((await server.connect(account, matchId)).status).toBe(401);
+  });
+
+  it('closes the sockets of the other sessions with 1008 when they are signed out, and keeps the asker\'s', async () => {
+    const account = await accountPlayer();
+    const signedIn = await server.accounts.signIn(account.email, undefined, account.address);
+    expect(signedIn.status).toBe(200);
+    const second: Player = { ...account, ...server.accounts.sessionOf(signedIn) };
+    const first = await ScriptedClient.open(server, account, matchId);
+    const kept = await ScriptedClient.open(server, second, matchId);
+    issued.push(first.ticket, kept.ticket);
+    await Promise.all([first.waitFor('lobby.state'), kept.waitFor('lobby.state')]);
+    const revoked = await server.accounts.post('/api/auth/revoke-other-sessions', {}, second.cookie, { 'x-forwarded-for': second.address });
+    expect(revoked.status).toBe(200);
+    expect((await first.closed).code).toBe(1008);
+    expect((await kept.request('ping', { t0: 1 })).t).toBe('pong');
+    expect(kept.closeCode).toBeNull();
+    kept.close();
+    await kept.closed;
   });
 
   it('never writes a ticket to its output', () => {

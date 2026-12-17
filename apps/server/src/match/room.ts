@@ -336,12 +336,19 @@ export class MatchRoom {
 
   /**
    * For a manager that lets the room go: stops the timer and drops bot answers still to come, for
-   * good. Every later input, a queued one included, is refused, and no timer is armed again.
+   * good. Every later input, a queued one included, is refused, and no timer is armed again. With a
+   * close code, the connections still open are closed with it: a room let go after its match ended
+   * closes them with 1000, so no socket stays open on a room that answers nothing (review of PR
+   * #48, finding 1).
    */
-  dispose(): void {
+  dispose(closeWith: number | null = null): void {
     this.#disposed = true;
     this.#generation += 1;
     this.#disarm();
+    if (closeWith === null) return;
+    const conns = [...this.#conns.values()];
+    this.#conns.clear();
+    for (const conn of conns) this.#closeConn(conn, closeWith);
   }
 
   // ---------------------------------------------------------------------------------------------

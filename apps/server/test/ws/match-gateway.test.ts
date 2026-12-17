@@ -11,15 +11,19 @@ import {
   COMMANDS_PER_SECOND,
   GatewaySession,
   MAX_BUFFERED_BYTES,
+  MAX_SOCKETS_PER_MATCH,
   matchSocket,
+  OpenSockets,
   type ChatHandler,
+  type SessionLookup,
   type SocketLike,
 } from '../../src/ws/match-gateway.ts';
 
 // T022, T042: the gateway against a fake socket and a fake room. Identities and tickets are made up.
 
 const T0 = 1_900_000_000_000;
-const HOLDER: TicketHolder = { userId: 'user-fixture-1', handle: 'fixture-one', matchId: 'match-fixture-1' };
+const SESSION_ENDS = T0 + 3_600_000;
+const HOLDER: TicketHolder = { userId: 'user-fixture-1', handle: 'fixture-one', matchId: 'match-fixture-1', sessionId: 'session-fixture-1', sessionEndsAt: SESSION_ENDS };
 
 class FakeSocket implements SocketLike {
   readonly sent: string[] = [];
@@ -68,19 +72,20 @@ class FakeRoom {
   }
 }
 
-function session(options: { chat?: ChatHandler } = {}) {
+function session(options: { chat?: ChatHandler; sessionLookup?: SessionLookup; holder?: TicketHolder } = {}) {
   const socket = new FakeSocket();
   const room = new FakeRoom();
   const lines: string[] = [];
   let now = T0;
   const s = new GatewaySession({
     id: 's-test',
-    holder: HOLDER,
+    holder: options.holder ?? HOLDER,
     room,
     socket,
     now: () => now,
     log: (line) => lines.push(line),
     chat: options.chat,
+    sessionLookup: options.sessionLookup,
   });
   return {
     s,
@@ -163,6 +168,28 @@ describe('a gateway session (T022)', () => {
     expect(BAD_FRAMES_PER_MINUTE).toBe(2);
     expect(t.socket.closedWith).toBe(1008);
     expect(t.room.commands).toEqual([]);
+  });
+
+  it('counts bad frames over a whole minute: the third 59.999 s after the first two closes, at 60 s they have lapsed', () => {
+    // Review of PR #48, finding 8: a window shorter than a minute let a slow stream of bad frames through.
+    const within = session();
+    within.frame('{one');
+    within.frame('{two');
+    within.advance(59_999);
+    expect(within.socket.closedWith).toBeNull();
+    within.frame('{three');
+    expect(within.socket.closedWith).toBe(1008);
+
+    const lapsed = session();
+    lapsed.frame('{one');
+    lapsed.advance(30_000);
+    lapsed.frame('{two');
+    lapsed.advance(30_000);
+    // The first has lapsed (60 s old), the second has not: two in the window, still open.
+    lapsed.frame('{three');
+    expect(lapsed.socket.closedWith).toBeNull();
+    lapsed.frame('{four');
+    expect(lapsed.socket.closedWith).toBe(1008);
   });
 
   it('answers a command that fails the schemas with BAD_MESSAGE and its re, and does not count it as a bad frame', () => {
@@ -283,6 +310,60 @@ describe('a gateway session (T022)', () => {
     expect(former.socket.closedWith).toBe(1013);
   });
 
+  it('reads the session again at the first command after its end: gone, the socket closes with 1008 and nothing is forwarded', async () => {
+    // Review of PR #48, finding 2.
+    const asked: string[] = [];
+    const t = session({ sessionLookup: async (sessionId) => (asked.push(sessionId), null) });
+    t.frame({ id: 'before', t: 'sync', d: {} });
+    expect(asked).toEqual([]);
+    t.advance(SESSION_ENDS - T0);
+    t.frame({ id: 'after', t: 'sync', d: {} });
+    t.frame({ id: 'held', t: 'sync', d: {} });
+    await flush();
+    expect(asked).toEqual([HOLDER.sessionId]);
+    expect(t.socket.closedWith).toBe(1008);
+    expect(t.room.commands).toEqual([{ id: 'before', t: 'sync', d: {} }]);
+    expect(t.lines.join('\n')).toContain('"reason":"session_ended"');
+
+    // Without a way to read it again, a session past its end closes the socket too.
+    const bare = session();
+    bare.advance(SESSION_ENDS - T0);
+    bare.frame({ id: 'p', t: 'ping', d: { t0: 1 } });
+    await flush();
+    expect(bare.socket.closedWith).toBe(1008);
+    expect(bare.socket.sent).toEqual([]);
+  });
+
+  it('goes on, in order, when the session read again still stands, and closes with 1013 when it cannot be read', async () => {
+    const later = SESSION_ENDS + 3_600_000;
+    let asked = 0;
+    const t = session({ sessionLookup: async () => ((asked += 1), later) });
+    t.advance(SESSION_ENDS - T0 + 1);
+    t.frame({ id: 'one', t: 'sync', d: {} });
+    t.frame({ id: 'two', t: 'sync', d: {} });
+    expect(t.room.commands).toEqual([]);
+    await flush();
+    expect(t.room.commands.map((command) => command.id)).toEqual(['one', 'two']);
+    t.frame({ id: 'three', t: 'sync', d: {} });
+    expect(asked).toBe(1);
+    expect(t.room.commands).toHaveLength(3);
+    expect(t.socket.closedWith).toBeNull();
+
+    // A session that now ends in the past is gone as well.
+    const stale = session({ sessionLookup: async () => SESSION_ENDS });
+    stale.advance(SESSION_ENDS - T0);
+    stale.frame({ id: 'x', t: 'sync', d: {} });
+    await flush();
+    expect(stale.socket.closedWith).toBe(1008);
+
+    const down = session({ sessionLookup: () => Promise.reject(new Error('down')) });
+    down.advance(SESSION_ENDS - T0);
+    down.frame({ id: 'x', t: 'sync', d: {} });
+    await flush();
+    expect(down.socket.closedWith).toBe(1013);
+    expect(down.room.commands).toEqual([]);
+  });
+
   it('leaves the room when the socket ends', async () => {
     const t = session();
     t.s.open();
@@ -297,9 +378,10 @@ describe('a gateway session (T022)', () => {
 
 const GOOD = 'A'.repeat(43);
 
-function upgradeApp(options: { redeem?: (ticket: string, matchId: string) => Promise<TicketHolder | null>; obtain?: ObtainResult } = {}) {
+function upgradeApp(options: { redeem?: (ticket: string, matchId: string) => Promise<TicketHolder | null>; obtain?: ObtainResult; lookup?: SessionLookup } = {}) {
   const redeemed: string[] = [];
   const lines: string[] = [];
+  const open = new OpenSockets({ lookup: options.lookup ?? (async () => SESSION_ENDS), now: () => T0, log: (line) => lines.push(line) });
   const upgrades: { events: WSEvents; protocol: string | undefined }[] = [];
   const room = new FakeRoom();
   const tickets: TicketStore = {
@@ -323,13 +405,22 @@ function upgradeApp(options: { redeem?: (ticket: string, matchId: string) => Pro
     sockets,
     now: () => T0,
     nodeId: 'a',
+    open,
     obtain: async () => options.obtain ?? { ok: true, room: room as unknown as MatchRoom },
     log: (line) => lines.push(line),
   });
   const app = new Hono().get('/ws/m/:node/:matchId', handler);
   const ask = (headers: Record<string, string>, path = `/ws/m/a/${HOLDER.matchId}`) =>
     app.request(path, { headers: { upgrade: 'websocket', connection: 'Upgrade', ...headers } });
-  return { app, ask, redeemed, lines, upgrades, room };
+  return { app, ask, redeemed, lines, upgrades, room, open };
+}
+
+/** A fake socket for an upgrade's events. */
+function fakeWs() {
+  const sent: string[] = [];
+  const state = { closed: undefined as number | undefined };
+  const ws = { send: (text: string) => sent.push(text), close: (code?: number) => (state.closed = code) } as unknown as WSContext;
+  return { ws, sent, state };
 }
 
 const offer = (...protocols: string[]) => ({ 'sec-websocket-protocol': protocols.join(', ') });
@@ -373,6 +464,66 @@ describe('the upgrade (T022)', () => {
     expect((await upgradeApp({ obtain: { ok: false, reason: 'unavailable' } }).ask(offer(SUBPROTOCOL, `${TICKET_SUBPROTOCOL_PREFIX}${GOOD}`))).status).toBe(503);
   });
 
+  it('logs at most 64 characters of the match id a path carries', async () => {
+    // Review of PR #48, finding 6.
+    const t = upgradeApp();
+    const long = 'm'.repeat(5000);
+    expect((await t.ask(offer(SUBPROTOCOL, `${TICKET_SUBPROTOCOL_PREFIX}${GOOD}`), `/ws/m/a/${long}`)).status).toBe(401);
+    expect(t.lines).toHaveLength(1);
+    expect(JSON.parse(t.lines[0]!)).toMatchObject({ msg: 'socket_refused', matchId: 'm'.repeat(64) });
+  });
+
+  it(`refuses an identity's upgrade past ${MAX_SOCKETS_PER_MATCH} sockets to the match with 429, before the upgrade`, async () => {
+    // Review of PR #48, finding 3.
+    const t = upgradeApp();
+    const ask = () => t.ask(offer(SUBPROTOCOL, `${TICKET_SUBPROTOCOL_PREFIX}${GOOD}`));
+    for (let i = 0; i < MAX_SOCKETS_PER_MATCH; i += 1) expect((await ask()).status).toBe(200);
+    // Opening and open sockets both count.
+    t.upgrades[0]!.events.onOpen!(new Event('open'), fakeWs().ws);
+    const sixth = await ask();
+    expect(sixth.status).toBe(429);
+    expect(sixth.headers.get('retry-after')).toBe('1');
+    expect(t.upgrades).toHaveLength(MAX_SOCKETS_PER_MATCH);
+    expect(t.lines.at(-1)).toContain('"reason":"sockets"');
+    // Another identity, or the same one in another match, has its own count.
+    const other = upgradeApp({ redeem: async () => ({ ...HOLDER, userId: 'user-fixture-2' }) });
+    expect(t.open.count(HOLDER.userId, HOLDER.matchId)).toBe(MAX_SOCKETS_PER_MATCH);
+    expect((await other.ask(offer(SUBPROTOCOL, `${TICKET_SUBPROTOCOL_PREFIX}${GOOD}`))).status).toBe(200);
+    // A socket that closes gives its place back.
+    t.upgrades[0]!.events.onClose!(new Event('close') as CloseEvent, fakeWs().ws);
+    expect((await ask()).status).toBe(200);
+  });
+
+  it('closes the sockets of a session that ended with 1008 when told, and only those', async () => {
+    // Review of PR #48, finding 2.
+    const gone = new Set<string>();
+    const t = upgradeApp({
+      lookup: async (sessionId) => (gone.has(sessionId) ? null : SESSION_ENDS),
+      redeem: async (ticket) => ({ ...HOLDER, ...(ticket === GOOD ? {} : { sessionId: 'session-fixture-2' }) }),
+    });
+    await t.ask(offer(SUBPROTOCOL, `${TICKET_SUBPROTOCOL_PREFIX}${GOOD}`));
+    await t.ask(offer(SUBPROTOCOL, `${TICKET_SUBPROTOCOL_PREFIX}${'B'.repeat(43)}`));
+    await t.ask(offer(SUBPROTOCOL, `${TICKET_SUBPROTOCOL_PREFIX}${GOOD}`));
+    const [first, second, third] = [fakeWs(), fakeWs(), fakeWs()];
+    t.upgrades[0]!.events.onOpen!(new Event('open'), first.ws);
+    t.upgrades[1]!.events.onOpen!(new Event('open'), second.ws);
+    gone.add('session-fixture-1');
+    // Told about another account: nothing is read or closed.
+    await t.open.sessionsEnded('user-fixture-2');
+    expect([first.state.closed, second.state.closed]).toEqual([undefined, undefined]);
+    await t.open.sessionsEnded(HOLDER.userId);
+    expect([first.state.closed, second.state.closed]).toEqual([1008, undefined]);
+    // The third socket was not open yet when its session ended: it closes as it opens, without joining.
+    t.upgrades[2]!.events.onOpen!(new Event('open'), third.ws);
+    expect(third.state.closed).toBe(1008);
+    await flush();
+    expect(t.room.joined).toHaveLength(2);
+    // Told about any account (a password reset): every session with a socket is read again.
+    gone.add('session-fixture-2');
+    await t.open.sessionsEnded(null);
+    expect(second.state.closed).toBe(1008);
+  });
+
   it('never logs a ticket', async () => {
     const t = upgradeApp();
     const other = 'C'.repeat(43);
@@ -400,9 +551,11 @@ describe('the upgrade (T022)', () => {
     expect(sent.map((text) => JSON.parse(text) as unknown)).toEqual([{ t: 'pong', re: 'p', now: T0, d: { t0: 3 } }]);
     events.onMessage!(new MessageEvent('message', { data: JSON.stringify({ id: 's', t: 'sync', d: {} }) }), ws);
     expect(t.room.commands).toEqual([{ id: 's', t: 'sync', d: {} }]);
+    expect(t.open.count(HOLDER.userId, HOLDER.matchId)).toBe(1);
     events.onClose!(new Event('close') as CloseEvent, ws);
     await flush();
     expect(t.room.left).toHaveLength(1);
     expect(closed).toBeUndefined();
+    expect(t.open.count(HOLDER.userId, HOLDER.matchId)).toBe(0);
   });
 });

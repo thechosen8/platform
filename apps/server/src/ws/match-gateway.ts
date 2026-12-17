@@ -6,7 +6,8 @@
 //   no `Origin`, a native client, is let through on its ticket alone); `400` when the client does not
 //   offer `chosen8.match.v1`; `401` for no ticket, an unknown, used or expired one, or one for
 //   another match; `404` for a match this node does not hold. The origin and the subprotocol are
-//   checked before the ticket, so a refused request does not spend it.
+//   checked before the ticket, so a refused request does not spend it. `429` when the ticket's
+//   identity already holds 5 sockets to the match (review of PR #48, finding 3).
 // - Authentication is the ticket and only the ticket: no cookie and no bearer token is read here.
 //   The ticket is never logged, and the answer names `chosen8.match.v1`, never the ticket.
 //
@@ -22,6 +23,12 @@
 //   which runs the lobby and the match host and answers it (ruling on PR #46).
 // - The room's messages are sent as they come. A spectator's socket whose unsent data passes 1 MB
 //   is closed with 1013 (FR-020); a player's is T037's.
+// - A socket lives no longer than the session its ticket was issued to (review of PR #48, finding
+//   2). When 003's routes end sessions (sign-out, signing other devices out, a password change or
+//   reset) they tell `OpenSockets`, which closes the sockets of every session that is gone with
+//   1008. A command that comes after the session's end, as it stood at `connect`, has the session
+//   read again first: still there, it goes on; gone or expired, the socket is closed with 1008.
+//   Ending sessions on other nodes is T048's.
 
 import { MAX_FRAME_BYTES, readClientFrame, SUBPROTOCOL, TICKET_SUBPROTOCOL_PREFIX } from '@chosen8/protocol';
 import type { ClientMessage, ErrorInfo, ServerMessage, SocketErrorCode } from '@chosen8/protocol';
@@ -45,6 +52,17 @@ export const COMMANDS_PER_SECOND = 20;
 export const BAD_FRAMES_PER_MINUTE = 2;
 /** A spectator's socket with more unsent data than this is closed with 1013 (FR-020). */
 export const MAX_BUFFERED_BYTES = 1024 * 1024;
+/** Sockets one identity may hold open to one match; one more upgrade is refused with 429. */
+export const MAX_SOCKETS_PER_MATCH = 5;
+/** An upgrade that has not opened within this no longer holds its place. */
+const OPENING_MS = 10_000;
+/** The most frames a socket may send while its session is being read again; one more closes it. */
+const MAX_HELD_FRAMES = 64;
+/** The longest match id a log line carries (the route's own limit). */
+const LOGGED_MATCH_ID_MAX = 64;
+
+/** When a session stops signing anyone in, in epoch milliseconds, or null when it is gone. */
+export type SessionLookup = (sessionId: string) => Promise<number | null>;
 
 /** What a session needs of its socket. The adapter's `WSContext` gives it; tests give a fake. */
 export interface SocketLike {
@@ -73,6 +91,8 @@ export interface SessionOptions {
   readonly now: () => number;
   readonly log: (line: string) => void;
   readonly chat?: ChatHandler | undefined;
+  /** Reads the session again once its end has passed; without it, the socket closes then. */
+  readonly sessionLookup?: SessionLookup | undefined;
 }
 
 const TEXT: Partial<Record<SocketErrorCode, string>> = {
@@ -103,12 +123,34 @@ export class GatewaySession implements RoomConnection {
   /** Whether the connection holds a seat, as its last picture said. */
   #seated = false;
   #closed = false;
+  /** When the session ends, as last read; a command after it has the session read again. */
+  #sessionEndsAt: number;
+  /** Frames that came while the session was being read again, in order; null when it is not. */
+  #held: Array<string | ArrayBufferLike | Blob> | null = null;
 
   constructor(options: SessionOptions) {
     this.#options = options;
     this.id = options.id;
     this.userId = options.holder.userId;
     this.handle = options.holder.handle;
+    this.#sessionEndsAt = options.holder.sessionEndsAt;
+  }
+
+  /** The session the socket's ticket was issued to. */
+  get sessionId(): string {
+    return this.#options.holder.sessionId;
+  }
+
+  /** The session was read again and still stands until `endsAt`. */
+  sessionStands(endsAt: number): void {
+    this.#sessionEndsAt = endsAt;
+  }
+
+  /** The session the socket was opened with has ended: the socket goes with it. */
+  sessionEnded(): void {
+    if (this.#closed) return;
+    this.#log('info', 'socket_closed', { reason: 'session_ended' });
+    this.close(CLOSE_POLICY);
   }
 
   get closed(): boolean {
@@ -134,6 +176,56 @@ export class GatewaySession implements RoomConnection {
   /** One inbound frame. */
   frame(data: string | ArrayBufferLike | Blob): void {
     if (this.#closed) return;
+    if (this.#held !== null) {
+      if (this.#held.length >= MAX_HELD_FRAMES) {
+        this.#log('info', 'socket_closed', { reason: 'held_frames' });
+        this.close(CLOSE_POLICY);
+        return;
+      }
+      this.#held.push(data);
+      return;
+    }
+    if (this.#options.now() >= this.#sessionEndsAt) {
+      this.#held = [data];
+      void this.#readSessionAgain();
+      return;
+    }
+    this.#read(data);
+  }
+
+  /** The session's end has passed as last read: it is read again before the held frames go on. */
+  async #readSessionAgain(): Promise<void> {
+    const lookup = this.#options.sessionLookup;
+    let endsAt: number | null = null;
+    let failed = false;
+    if (lookup !== undefined) {
+      try {
+        endsAt = await lookup(this.sessionId);
+      } catch {
+        failed = true;
+      }
+    }
+    if (this.#closed) return;
+    if (failed) {
+      // Nothing is let through on a session that cannot be read; the client comes back later.
+      this.#log('warn', 'socket_closed', { reason: 'session_unreadable' });
+      this.close(CLOSE_TRY_LATER);
+      return;
+    }
+    if (endsAt === null || endsAt <= this.#options.now()) {
+      this.sessionEnded();
+      return;
+    }
+    this.#sessionEndsAt = endsAt;
+    const held = this.#held ?? [];
+    this.#held = null;
+    for (const data of held) {
+      if (this.#closed) return;
+      this.#read(data);
+    }
+  }
+
+  #read(data: string | ArrayBufferLike | Blob): void {
     if (byteLength(data) > MAX_FRAME_BYTES) {
       this.#log('info', 'socket_closed', { reason: 'too_large' });
       this.close(CLOSE_TOO_LARGE);
@@ -198,7 +290,7 @@ export class GatewaySession implements RoomConnection {
 
   #log(level: 'info' | 'warn', msg: string, fields: Record<string, unknown> = {}): void {
     try {
-      this.#options.log(JSON.stringify({ level, msg, matchId: this.#options.holder.matchId, ...fields }));
+      this.#options.log(JSON.stringify({ level, msg, matchId: this.#options.holder.matchId.slice(0, LOGGED_MATCH_ID_MAX), ...fields }));
     } catch {
       // A log that cannot be written closes nothing.
     }
@@ -268,9 +360,118 @@ function offeredProtocols(header: string | undefined): string[] {
 
 let sessionCounter = 0;
 
+/** One upgrade's place among an identity's sockets to a match, from the ticket until the close. */
+interface Slot {
+  readonly userId: string;
+  readonly matchId: string;
+  readonly sessionId: string;
+  session: GatewaySession | null;
+  /** The session ended before the socket opened. */
+  ended: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+/**
+ * The match sockets of this process, by identity and session: at most `MAX_SOCKETS_PER_MATCH` per
+ * identity per match, and closed when their session ends (review of PR #48, findings 2 and 3).
+ */
+export class OpenSockets {
+  readonly #slots = new Set<Slot>();
+  readonly #lookup: SessionLookup;
+  readonly #now: () => number;
+  readonly #log: (line: string) => void;
+
+  constructor(options: { readonly lookup: SessionLookup; readonly now?: (() => number) | undefined; readonly log: (line: string) => void }) {
+    this.#lookup = options.lookup;
+    this.#now = options.now ?? Date.now;
+    this.#log = options.log;
+  }
+
+  get lookup(): SessionLookup {
+    return this.#lookup;
+  }
+
+  /** Sockets of the identity to the match, open or opening. */
+  count(userId: string, matchId: string): number {
+    let n = 0;
+    for (const slot of this.#slots) if (slot.userId === userId && slot.matchId === matchId) n += 1;
+    return n;
+  }
+
+  /** A place for the holder's upgrade, or null when the identity holds as many as it may. */
+  reserve(holder: TicketHolder): Slot | null {
+    if (this.count(holder.userId, holder.matchId) >= MAX_SOCKETS_PER_MATCH) return null;
+    const slot: Slot = { userId: holder.userId, matchId: holder.matchId, sessionId: holder.sessionId, session: null, ended: false, timer: null };
+    // An upgrade the runtime refused never opens; its place is given back.
+    slot.timer = setTimeout(() => {
+      if (slot.session === null) this.#slots.delete(slot);
+    }, OPENING_MS);
+    slot.timer.unref?.();
+    this.#slots.add(slot);
+    return slot;
+  }
+
+  /** The socket opened. One whose session ended meanwhile is closed at once. */
+  opened(slot: Slot, session: GatewaySession): void {
+    if (slot.timer !== null) clearTimeout(slot.timer);
+    slot.timer = null;
+    slot.session = session;
+    this.#slots.add(slot);
+    if (slot.ended) session.sessionEnded();
+  }
+
+  /** The socket closed. */
+  release(slot: Slot): void {
+    if (slot.timer !== null) clearTimeout(slot.timer);
+    slot.timer = null;
+    this.#slots.delete(slot);
+  }
+
+  /**
+   * Sessions of the account ended (null: of any account). Each of its sessions with a socket is
+   * read again, and the sockets of those that are gone or expired are closed with 1008. A session
+   * that cannot be read is left to its sockets' own check at their next command.
+   */
+  async sessionsEnded(userId: string | null): Promise<void> {
+    const bySession = new Map<string, Slot[]>();
+    for (const slot of this.#slots) {
+      if (userId !== null && slot.userId !== userId) continue;
+      const list = bySession.get(slot.sessionId) ?? [];
+      list.push(slot);
+      bySession.set(slot.sessionId, list);
+    }
+    await Promise.all(
+      [...bySession].map(async ([sessionId, slots]) => {
+        let endsAt: number | null;
+        try {
+          endsAt = await this.#lookup(sessionId);
+        } catch {
+          try {
+            this.#log(JSON.stringify({ level: 'warn', msg: 'session_unreadable' }));
+          } catch {
+            // Nothing more to do: the sockets check again at their next command.
+          }
+          return;
+        }
+        const gone = endsAt === null || endsAt <= this.#now();
+        for (const slot of slots) {
+          if (gone) {
+            slot.ended = true;
+            slot.session?.sessionEnded();
+          } else if (endsAt !== null) {
+            slot.session?.sessionStands(endsAt);
+          }
+        }
+      }),
+    );
+  }
+}
+
 /** What the upgrade needs; `LiveOptions` gives it in the server. */
 export type GatewayOptions = Pick<LiveOptions, 'tickets' | 'allowedOrigins' | 'sockets' | 'now'> & {
   readonly nodeId: string;
+  /** This process's match sockets: the per-match cap and the sessions' ends. */
+  readonly open: OpenSockets;
   readonly obtain: (matchId: string) => Promise<ObtainResult>;
   readonly log: (line: string) => void;
   readonly chat?: ChatHandler | undefined;
@@ -282,9 +483,10 @@ export function matchSocket(options: GatewayOptions) {
   const now = (): number => (options.now ?? Date.now)();
   const tickets: TicketStore = options.tickets;
 
-  const refuse = (c: Context, status: 400 | 401 | 403 | 404 | 426 | 503, reason: string, matchId: string): Response => {
+  const refuse = (c: Context, status: 400 | 401 | 403 | 404 | 426 | 429 | 503, reason: string, matchId: string): Response => {
     try {
-      options.log(JSON.stringify({ level: 'info', msg: 'socket_refused', status, reason, matchId }));
+      // The match id is the path's, as long as a client made it; the log keeps its start only.
+      options.log(JSON.stringify({ level: 'info', msg: 'socket_refused', status, reason, matchId: matchId.slice(0, LOGGED_MATCH_ID_MAX) }));
     } catch {
       // A log that cannot be written refuses nothing more.
     }
@@ -312,6 +514,12 @@ export function matchSocket(options: GatewayOptions) {
     if (!obtained.ok) return refuse(c, obtained.reason === 'unavailable' ? 503 : 404, 'room', matchId);
     const room = obtained.room;
     const who = holder;
+    // The place is taken before the upgrade and after every await, so upgrades at once count too.
+    const slot = options.open.reserve(who);
+    if (slot === null) {
+      c.header('Retry-After', '1');
+      return refuse(c, 429, 'sockets', matchId);
+    }
 
     let session: GatewaySession | null = null;
     const events: WSEvents = {
@@ -324,24 +532,34 @@ export function matchSocket(options: GatewayOptions) {
           now,
           log: options.log,
           chat: options.chat,
+          sessionLookup: options.open.lookup,
           socket: {
             send: (text) => ws.send(text),
             close: (code) => ws.close(code),
             bufferedAmount: () => options.sockets.bufferedAmount(ws),
           },
         });
-        session.open();
+        options.open.opened(slot, session);
+        if (!session.closed) session.open();
       },
       onMessage: (event) => {
         session?.frame(event.data);
       },
       onClose: () => {
+        options.open.release(slot);
         session?.ended();
       },
       onError: () => {
         // The close that follows is what counts.
       },
     };
-    return options.sockets.upgradeWebSocket(c, events, { protocol: SUBPROTOCOL });
+    let response: Response;
+    try {
+      response = await options.sockets.upgradeWebSocket(c, events, { protocol: SUBPROTOCOL });
+    } catch (error) {
+      options.open.release(slot);
+      throw error;
+    }
+    return response;
   };
 }

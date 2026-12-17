@@ -32,7 +32,7 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('clocks on %s (T029)', (
 
   afterAll(async () => {
     await server?.stop();
-  });
+  }, 30_000);
 
   it('gives every message the time, each seat its deadlines, resolves at once when all answer, and plays a silent seat at its deadline', async () => {
     const table = await seatTable(server, { humans: 2, bots: 1, options: SEALED });
