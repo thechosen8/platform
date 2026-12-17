@@ -20,10 +20,10 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 | Versioned migrations: one transaction each, under a lock, checked against the ledger; the one-shot `migrate` service | Built: 001 wave 5 |
 | Engine package: contract types, the frozen random source with its vectors, placements | Built: 002 wave 1 |
 | The game's interface as its own package (`games/conquest/ui`) | Built: 008 wave A1 |
-| The pure match host: clocks, absence and leaving, restart, replay functions | Built: 002 wave 3 |
+| The pure match host: clocks, absence and leaving, restart, replay functions | Built: 002 wave 3. Since #34 (T051) it also ends a match that outruns the game's `maxSteps`, and an `abort` for a game fault says which rules function failed |
 | Packages for accounts (`packages/platform`, `packages/api-client`, `packages/ui-kit`), the auth and mail libraries pinned and read against the plan; development mail, the accounts configuration, handle rules, the generated avatar, the mailer and its three templates | Built: 003 wave 1 |
 | The reference game (`games/refbid`): rules in two variants with teams, two bots, the registry with its first entry, whole matches under the host | Built: 002 wave 2 |
-| Property kit, simulator on the engine | Not started: the kit (002 wave 4) is ready to build, the simulator follows |
+| Property kit, simulator on the engine | The kit (002 wave 4) is built and in review: #32, changes requested in round 1. The simulator (wave 5) follows its merge |
 | The accounts tables (the auth library's four, `profiles`, `handle_holds`) and their migration | Built: 003 wave 2, first part |
 | Everything else (the site's pages, sign-in and sessions, live play) | Auth core being built (003 wave 2); the rest not started |
 
