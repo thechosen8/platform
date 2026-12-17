@@ -11,8 +11,16 @@ const HALF = AVATAR_GRID / 2;
 const CLEAR_FROM = 2;
 const CLEAR_TO = 5;
 /** Cells of the left half outside the clear square: 4 columns by 8 rows, less 2 columns by 4 rows. */
-const FREE_CELLS = 24;
+export const AVATAR_PATTERN_CELLS = 24;
 const MIN_FILLED_HALF = 4;
+const PATTERN_MASK = (1 << AVATAR_PATTERN_CELLS) - 1;
+
+/**
+ * Font size of the letter, in the picture's own units. The clear square is 40 wide; the widest
+ * bold capitals (W, M) are about as wide as the font size, so 28 leaves room on both sides and
+ * the letter never touches the pattern.
+ */
+export const AVATAR_LETTER_SIZE = 28;
 
 const DEFAULT_SIZE = 64;
 const MIN_SIZE = 16;
@@ -53,13 +61,18 @@ function countBits(value: number): number {
   return bits;
 }
 
+/**
+ * The pattern for a hash: its low 24 bits, one per free cell. A nearly empty pattern (fewer than
+ * 4 cells of the 24) would leave only colour and letter to tell by, so its inverse is used.
+ */
+export function patternBits(hash: number): number {
+  const bits = hash & PATTERN_MASK;
+  return countBits(bits) < MIN_FILLED_HALF ? ~bits & PATTERN_MASK : bits;
+}
+
 /** Decides the picture for an identity: a pure function of the seed and the handle's first letter. */
 export function avatarModel(seed: string, handle: string): AvatarModel {
-  let bits = hash32(seed, 1) & ((1 << FREE_CELLS) - 1);
-  // A nearly empty pattern would leave only colour and letter; its inverse is nearly full instead.
-  if (countBits(bits) < MIN_FILLED_HALF) {
-    bits = ~bits & ((1 << FREE_CELLS) - 1);
-  }
+  const bits = patternBits(hash32(seed, 1));
 
   const cells: boolean[][] = [];
   let next = 0;
@@ -125,7 +138,7 @@ export function renderAvatar(options: AvatarOptions): string {
     title +
     `<rect width="${VIEW}" height="${VIEW}" fill="${colours.background}"/>` +
     `<path fill="${colours.pattern}" d="${path}"/>` +
-    `<text x="${VIEW / 2}" y="${VIEW / 2}" fill="${colours.letter}" font-family="system-ui, sans-serif" font-size="36" font-weight="700" text-anchor="middle" dominant-baseline="central">${model.letter}</text>` +
+    `<text x="${VIEW / 2}" y="${VIEW / 2}" fill="${colours.letter}" font-family="system-ui, sans-serif" font-size="${AVATAR_LETTER_SIZE}" font-weight="700" text-anchor="middle" dominant-baseline="central">${model.letter}</text>` +
     '</svg>'
   );
 }
