@@ -5,8 +5,8 @@
 
 import type { BotDefinition } from '@chosen8/engine';
 import type { LanternreachTypes } from '@chosen8/conquest-rules';
-import { decideOrders } from './index.ts';
-import type { PersonalityName } from './index.ts';
+import { decideOrders } from './personality.ts';
+import type { PersonalityName } from './personality.ts';
 
 function seatBot(personality: PersonalityName, label: string, strength: number): BotDefinition<LanternreachTypes> {
   return Object.freeze<BotDefinition<LanternreachTypes>>({

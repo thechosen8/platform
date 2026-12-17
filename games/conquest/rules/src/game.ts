@@ -8,9 +8,7 @@
 // is built in this file by feature 008.
 
 import type { Decision, GameDefinition, StandardSchemaV1 } from '@chosen8/engine';
-// `createMatch` lives in the package's index, which also exports this file: the two import each other,
-// and that is sound because the function is only called inside `setup`, after both have loaded.
-import { createMatch } from './index.ts';
+import { createMatch } from './create.ts';
 import { resolveTide } from './resolve.ts';
 import { isOver, matchTides, ranking } from './score.ts';
 import { DEFAULT_PARAMS, FIRST_PLAN_MS, PLAN_MS, SEATS } from './types.ts';
