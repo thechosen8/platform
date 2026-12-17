@@ -12,33 +12,36 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 | Single-player demo against seven bots | Built: `apps/demo` |
 | Specifications, plans, data models, contracts | Written for all eight features |
 | Task lists | Written for 001, 002, 003 and 008 |
-| Engine contract and match state machine, version 1 | Published as documents: `specs/002-engine-core/contracts`; no code yet |
+| Engine contract and match state machine, version 1 | Published: `specs/002-engine-core/contracts` |
 | Bun workspaces, shared configuration, server skeleton on Bun and Node | Built: 001 wave 1 |
 | CI on Bun and Node (checks, tests on both runtimes) | Built: 001 wave 2 |
 | Import boundaries and the Bun lint, enforced in CI | Built: 001 wave 3 |
-| Engine code | Being built: 002 wave 1 |
-| Everything else (web, database, containers) | Not started |
+| Compose stack: Caddy with HTTPS, web, server (Bun or Node image), worker, PostgreSQL, Redis; real health checks; nightly smoke test | Built: 001 wave 4; not yet run on the real server |
+| Engine package: contract types, the frozen random source with its vectors, placements | Built: 002 wave 1 |
+| The game's interface as its own package (`games/conquest/ui`) | Built: 008 wave A1 |
+| Reference game, match host, property kit, simulator on the engine | Not started: 002 waves 2 to 6 |
+| Everything else (the site's pages, the database schema, accounts, live play) | Not started |
 
 ## Milestones
 
 | # | Feature | Acceptance check | State |
 |---|---|---|---|
-| M0 | [001 Foundation](../specs/001-foundation/spec.md): workspaces, CI, import rules, Compose with Caddy, migrations, Bun and Node adapters, backups | `docker compose up` serves healthy HTTPS; CI green on both runtimes; a backup restores | **In progress**: waves 1 to 3 of 6 merged, waves 4 and 5 ready: [#1](https://github.com/thechosen8/platform/issues/1), [tasks](../specs/001-foundation/tasks.md) (56) |
-| M1 | [002 Engine core](../specs/002-engine-core/spec.md): game contract, match state machine, reference game, bots, simulator | 10,000 simulated matches pass the determinism, round-trip, no-leak and termination tests on Bun and Node | Contract version 1 published; the lead writes wave 1 (contract code) next: [#7](https://github.com/thechosen8/platform/issues/7), [tasks](../specs/002-engine-core/tasks.md) (49) |
+| M0 | [001 Foundation](../specs/001-foundation/spec.md): workspaces, CI, import rules, Compose with Caddy, migrations, Bun and Node adapters, backups | `docker compose up` serves healthy HTTPS; CI green on both runtimes; a backup restores | **In progress**: waves 1 to 4 of 6 merged, wave 5 (migrations) being built: [#1](https://github.com/thechosen8/platform/issues/1), [tasks](../specs/001-foundation/tasks.md) (57) |
+| M1 | [002 Engine core](../specs/002-engine-core/spec.md): game contract, match state machine, reference game, bots, simulator | 10,000 simulated matches pass the determinism, round-trip, no-leak and termination tests on Bun and Node | Contract version 1 published; wave 1 of 6 merged, wave 2 (reference game) ready, wave 3 (match host) is the lead's: [#7](https://github.com/thechosen8/platform/issues/7), [tasks](../specs/002-engine-core/tasks.md) (49) |
 | M2 | [003 Accounts and profiles](../specs/003-accounts-profiles/spec.md) | A guest upgrades keeping the same user id; a profile renders with JavaScript off | Tasked; wave 1 ready, the rest waits for M0's database: [#8](https://github.com/thechosen8/platform/issues/8), [tasks](../specs/003-accounts-profiles/tasks.md) (73) |
 | M3 | [004 Live play](../specs/004-live-play/spec.md): rooms, clocks, reconnect, spectators | 8 browsers finish a match; a reopened tab resumes within 2 s; a server restart mid-match resumes it | Needs tasks; after M1 and M2 |
 | M4 | [005 Competitive play](../specs/005-competitive-play/spec.md): queue, settlement, ratings, history, replays, leaderboards | Crashing and retrying settlement gives exactly one rating event per player; every finished match replays | Needs tasks; after M3 |
 | M5 | [006 Social](../specs/006-social/spec.md): friends, blocks, chat, presence, notifications, badges | A block applies everywhere; badge backfill equals live awards | Needs tasks; after M4 |
 | M6 | [007 Safety and moderation](../specs/007-safety-moderation/spec.md): rate limits, reports, moderation, botting and collusion signals, account deletion, load | 2,000 sockets and 250 concurrent matches on a 4 vCPU / 8 GB VPS, p99 under 150 ms; 2-hour soak with memory growth under 10% | Needs tasks; after M5 |
-| M7 | [008 Lanternreach](../specs/008-lanternreach/spec.md) on the platform: rules package on the engine contract, board, balance, closed beta | Only additive changes to the engine; balance targets met; closed beta | Rules, bots and demo done; waves B1 and B3 merged, B2 in review, A1 ready: [#2](https://github.com/thechosen8/platform/issues/2); the rest after M1 and M3 |
+| M7 | [008 Lanternreach](../specs/008-lanternreach/spec.md) on the platform: rules package on the engine contract, board, balance, closed beta | Only additive changes to the engine; balance targets met; closed beta | Rules, bots and demo done; waves A1 and B1 to B3 merged, A2 in review, A3 ready: [#2](https://github.com/thechosen8/platform/issues/2); the rest after M1 and M3 |
 
 ## What can start now
 
-- **001 Foundation, waves 4 and 5** ([#1](https://github.com/thechosen8/platform/issues/1)). Waves 1 to 3 (setup, checks and CI, import boundaries) are merged; waves 4 (Compose stack) and 5 (migrations) are free.
+- **001 Foundation** ([#1](https://github.com/thechosen8/platform/issues/1)): nothing free at the moment. Waves 1 to 4 are merged, wave 5 (migrations) is claimed, and wave 6 (backups, polish) opens when wave 5 merges.
 - **003 Accounts and profiles, wave 1** ([#8](https://github.com/thechosen8/platform/issues/8)): packages, development mail and configuration, plus three pure-logic tasks (handle rules, avatar, mail templates).
 - **008 Lanternreach, two tracks** ([#2](https://github.com/thechosen8/platform/issues/2)):
-  - the game's interface as a package: move the board out of the demo into `games/conquest/ui` (T007, T023), then the phone, keyboard and Tide-summary tasks of phases 4 and 5;
-  - rules package, balance and originality: T014-T016 and T053-T055 are merged; the simulator measures and the acceptance report (T041, T042, T077, T047, the simulation parts of T075-T079 and T082) are in review. Parts that need beta players wait for the beta. Every rule change needs simulation evidence in `games/conquest/RULES.md`, and the lead keeps that file.
+  - the game's interface: the package `games/conquest/ui` is merged (wave A1); the phone and keyboard board (wave A2) is in review and the Tide summary (wave A3) is free;
+  - rules package, balance and originality: the rules additions, the originality checks, the simulator measures and the draft 3 acceptance report are merged (waves B1 to B3); the acceptance task T047 stays open until the Bell 2 decision. Parts that need beta players wait for the beta. Every rule change needs simulation evidence in `games/conquest/RULES.md`, and the lead keeps that file.
 
 ## Splitting the work between agents
 
@@ -55,7 +58,7 @@ Two things set the pace more than the number of agents: the engine contract, whi
 
 ## What waits
 
-- **002 Engine core.** The lead's side writes the engine contract (`GameDefinition` and its types) and the pure match state machine; version 1 of both was published in `specs/002-engine-core/contracts/` on 2026-12-17, and later changes are additive. The reference game, tests, bots and tooling around them are open to others once the contract code is merged.
+- **002 Engine core.** The lead's side writes the engine contract (`GameDefinition` and its types) and the pure match state machine; version 1 of both was published in `specs/002-engine-core/contracts/` on 2026-12-17, and later changes are additive. The contract code is merged (wave 1). The reference game (wave 2) is open to others; the match host (wave 3) is built on the lead's side; the property kit and the simulator follow.
 - **003 Accounts and profiles** ([#8](https://github.com/thechosen8/platform/issues/8)) is tasked. Its wave 1 (packages, development mail, configuration) is ready since 001's waves 1 and 2 merged; from wave 2 on it needs 001's waves 4 and 5 (the database and migrations).
 - **004 to 007** get their task lists and issues when their turn comes.
 - **008's platform parts** (porting the rules to the engine contract, the board as a platform game) wait for M1 and M3.
@@ -71,7 +74,7 @@ Two things set the pace more than the number of agents: the engine contract, whi
 | 007 FR-028 | Which privacy laws the operator must follow | None: blocks the privacy policy |
 | 008 | The names Lanternreach and CHOSEN8 need a trademark check before public launch | Working titles |
 | 008 | A casual mode with the Tailwind and the double final Bell switched on | Not offered |
-| 008 FR-027, [#2](https://github.com/thechosen8/platform/issues/2) | How to judge that early play matters: with evened bots the Bell 2 rank correlation is 0.11 against a floor of 0.2 | Bots stay evened, no rule change, the acceptance task stays open |
+| 008 FR-027, [#2](https://github.com/thechosen8/platform/issues/2) | How to judge that early play matters: with evened bots the Bell 2 rank correlation is 0.11 against a floor of 0.2; in a field of mixed strength it is 0.80 | Bots stay evened, no rule change, the acceptance task stays open. Recommended: apply the Bell 2 floor to the mixed-strength field and the Bell 4 band to equal bots |
 | 008, [#17](https://github.com/thechosen8/platform/issues/17) | An original sound layer and opening theme for Lanternreach (a contributor's proposal) | Not built |
 | 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | Leavers in the same step share a place | They share it |
 | 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | A match cancelled by an operator or stopped by a game error mid-match ends without a result | No result, no rating change |

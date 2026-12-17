@@ -1,17 +1,20 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
-  import Board from '../game/Board.svelte';
-  import Sigil from '../game/Sigil.svelte';
   import type { MatchSession } from '../game/session.svelte.ts';
-  import { guild } from '../game/guilds.ts';
-  import BellTrack from './BellTrack.svelte';
-  import { isLastBell, multiplierTag } from '../game/rulesText.ts';
-  import Scoreboard from './Scoreboard.svelte';
-  import OrderTray from './OrderTray.svelte';
-  import PlaybackBar from './PlaybackBar.svelte';
-  import Recap from './Recap.svelte';
-  import EndScreen from './EndScreen.svelte';
-  import HelpDialog from './HelpDialog.svelte';
+  import {
+    BellTrack,
+    Board,
+    EndScreen,
+    HelpDialog,
+    OrderTray,
+    PlaybackBar,
+    Recap,
+    Scoreboard,
+    Sigil,
+    guild,
+    isLastBell,
+    multiplierTag,
+  } from '@chosen8/conquest-ui';
 
   interface Props {
     session: MatchSession;

@@ -1,0 +1,22 @@
+{
+  "name": "@chosen8/conquest-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lanternreach board and game interface panels (Svelte 5).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=2 \"test/*.test.ts\"",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
+  },
+  "dependencies": {
+    "@chosen8/conquest-rules": "0.1.0"
+  },
+  "devDependencies": {
+    "svelte": "5.61.1",
+    "svelte-check": "4.8.1",
+    "typescript": "6.0.3"
+  }
+}

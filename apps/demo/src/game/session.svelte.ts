@@ -23,40 +23,41 @@ import type {
 } from '@chosen8/conquest-rules';
 import { MIXED_PERSONALITIES, botOrders, botRng, decideOrders } from '@chosen8/conquest-bots';
 import type { PersonalityName } from '@chosen8/conquest-bots';
-import { buildSteps, tollWindow } from './playback.ts';
-import type { PlaybackStep } from './playback.ts';
-import { bellBreakdown, bellRecap, recapFor } from './describe.ts';
-import { SPARK_CAP, afterToll, bellAfter, rulesOf, tidesIn } from './rulesText.ts';
-import type { RuleParams } from '@chosen8/conquest-rules';
-import type { RecapLine } from './describe.ts';
 import {
+  SPARK_CAP,
+  afterToll,
   attempt,
+  bellAfter,
+  bellBreakdown,
+  bellRecap,
+  buildSteps,
   defaultDrift,
   isBraced,
   kindleOn,
+  recapFor,
+  rulesOf,
   setBrace,
   setDrift,
   setKindle,
   summarise,
-} from './planner.ts';
-import type { PlanSummary } from './planner.ts';
+  tidesIn,
+  tollWindow,
+} from '@chosen8/conquest-ui';
+import type {
+  BellForecast,
+  BellPhase,
+  ConquestSession,
+  Mode,
+  Phase,
+  PlanSummary,
+  PlaybackStep,
+  RecapLine,
+  ScoreRow,
+  Speed,
+} from '@chosen8/conquest-ui';
+import type { RuleParams } from '@chosen8/conquest-rules';
 
-export type Mode = 'play' | 'watch';
-export type Phase = 'plan' | 'playback' | 'bell' | 'over';
-export type BellPhase = 'sweep' | 'count' | 'toll' | 'settled';
-/** Forecast for one owned shard on a Tide that ends with a Bell (if nobody attacks it). */
-export type BellForecast = 'scores' | 'dims' | 'dim';
-export type Speed = 1 | 2;
-
-export interface ScoreRow {
-  seat: number;
-  place: number;
-  glow: number;
-  shards: number;
-  /** Glow being added at the current Bell (counting up), or null. */
-  gain: number | null;
-  breakdown: string | null;
-}
+export type { BellForecast, BellPhase, Mode, Phase, ScoreRow, Speed };
 
 const BEAT_MS = 1150;
 const HOLD_MS = 380;
@@ -76,7 +77,7 @@ export function newSeed(): number {
   return a[0] ?? 1;
 }
 
-export class MatchSession {
+export class MatchSession implements ConquestSession {
   readonly mode: Mode;
   readonly seed: number;
   /** The human seat, or null when watching. */

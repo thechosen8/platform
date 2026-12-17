@@ -1,13 +1,13 @@
 <script lang="ts">
   import { MAX_DRIFT_AND_BRACE } from '@chosen8/conquest-rules';
-  import type { MatchSession } from '../game/session.svelte.ts';
-  import { placeName, sparksWord } from '../game/describe.ts';
-  import { isBraced, kindleOn } from '../game/planner.ts';
-  import { ROMAN } from '../game/guilds.ts';
-  import { isLastBell, multiplierOf, multiplierTag, tollOn } from '../game/rulesText.ts';
+  import type { ConquestSession } from './types.ts';
+  import { placeName, sparksWord } from './describe.ts';
+  import { isBraced, kindleOn } from './planner.ts';
+  import { ROMAN } from './guilds.ts';
+  import { isLastBell, multiplierOf, multiplierTag, tollOn } from './rulesText.ts';
 
   interface Props {
-    session: MatchSession;
+    session: ConquestSession;
   }
   let { session }: Props = $props();
 

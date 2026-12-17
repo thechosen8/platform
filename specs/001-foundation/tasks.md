@@ -106,18 +106,18 @@ description: "Task list for 001-foundation"
 
 ### Tests for User Story 3
 
-- [ ] T028 [P] [US3] Integration test: health reports `503` naming `database` when PostgreSQL is unreachable and `cache` when Redis is unreachable, within 30 s, in `apps/server/test/health-deps.int.test.ts` (FR-016)
-- [ ] T029 [US3] Nightly Compose smoke test (build both server images, `docker compose up`, poll health on the internal network, tear down and remove volumes) in `.github/workflows/nightly.yml`
+- [x] T028 [P] [US3] Integration test: health reports `503` naming `database` when PostgreSQL is unreachable and `cache` when Redis is unreachable, within 30 s, in `apps/server/test/health-deps.int.test.ts` (FR-016)
+- [x] T029 [US3] Nightly Compose smoke test (build both server images, `docker compose up`, poll health on the internal network, tear down and remove volumes) in `.github/workflows/nightly.yml`
 
 ### Implementation for User Story 3
 
-- [ ] T030 [US3] Implement database and cache checks with 2 s timeouts and a 5 s cache in `apps/server/src/health.ts`, and use them in `apps/server/src/app.ts` (contracts/operations.md section 1)
-- [ ] T031 [P] [US3] Server Dockerfile with build argument `RUNTIME=bun|node` and a container health check in `apps/server/Dockerfile` (research R6)
-- [ ] T032 [P] [US3] Worker skeleton that connects to the database and cache and writes a heartbeat used by its health check in `apps/worker/src/main.ts` and `apps/worker/Dockerfile`
-- [ ] T033 [P] [US3] SvelteKit skeleton with a placeholder home page and a health check in `apps/web/` (`src/routes/+page.svelte`, `Dockerfile`)
-- [ ] T034 [US3] Compose file with `caddy`, `web`, `server`, `worker`, `postgres`, `redis`; internal network; only Caddy publishes 80/443; named volumes; restart policies; health checks; server image tag from `SERVER_RUNTIME` in `deploy/compose.yaml` (FR-012, FR-015, FR-017, FR-019)
-- [ ] T035 [P] [US3] Caddyfile routing `/` to web and `/api/*`, `/ws/*` to server, automatic HTTPS for `{$DOMAIN}`, HTTP to HTTPS redirect in `deploy/Caddyfile` (FR-013, FR-014)
-- [ ] T036 [P] [US3] Document every variable in `deploy/.env.example` (contracts/operations.md section 2)
+- [x] T030 [US3] Implement database and cache checks with 2 s timeouts and a 5 s cache in `apps/server/src/health.ts`, and use them in `apps/server/src/app.ts` (contracts/operations.md section 1)
+- [x] T031 [P] [US3] Server Dockerfile with build argument `RUNTIME=bun|node` and a container health check in `apps/server/Dockerfile` (research R6)
+- [x] T032 [P] [US3] Worker skeleton that connects to the database and cache and writes a heartbeat used by its health check in `apps/worker/src/main.ts` and `apps/worker/Dockerfile`
+- [x] T033 [P] [US3] SvelteKit skeleton with a placeholder home page and a health check in `apps/web/` (`src/routes/+page.svelte`, `Dockerfile`)
+- [x] T034 [US3] Compose file with `caddy`, `web`, `server`, `worker`, `postgres`, `redis`; internal network; only Caddy publishes 80/443; named volumes; restart policies; health checks; server image tag from `SERVER_RUNTIME` in `deploy/compose.yaml` (FR-012, FR-015, FR-017, FR-019)
+- [x] T035 [P] [US3] Caddyfile routing `/` to web and `/api/*`, `/ws/*` to server, automatic HTTPS for `{$DOMAIN}`, HTTP to HTTPS redirect in `deploy/Caddyfile` (FR-013, FR-014)
+- [x] T036 [P] [US3] Document every variable in `deploy/.env.example` (contracts/operations.md section 2)
 - [ ] T037 [US3] Run quickstart section C on the VPS, including the runtime switch timing (SC-003, SC-007)
 
 **Checkpoint**: The stack is live over HTTPS on both runtimes.
@@ -140,7 +140,7 @@ description: "Task list for 001-foundation"
 - [x] T040 [P] [US4] Create `packages/db` with `package.json`, an empty `src/schema.ts` and `drizzle.config.ts` (research R7)
 - [x] T041 [US4] Implement the migrate script with a PostgreSQL advisory lock and per-migration transaction in `packages/db/src/migrate.ts`
 - [x] T042 [US4] Generate and commit the initial migration in `packages/db/drizzle/`
-- [ ] T043 [US4] Add a one-shot `migrate` service to `deploy/compose.yaml` and make `server` and `worker` depend on its successful completion
+- [x] T043 [US4] Add a one-shot `migrate` service to `deploy/compose.yaml` and make `server` and `worker` depend on its successful completion
 
 **Checkpoint**: Schema changes ship through migrations only.
 
@@ -177,6 +177,7 @@ description: "Task list for 001-foundation"
 - [ ] T054 [P] Time a new-developer run of quickstart section B on a clean machine (SC-002) and fix any step that fails
 - [ ] T055 Re-run the plan's Constitution Check and update `specs/001-foundation/plan.md` if anything changed
 - [ ] T056 Remove scratch containers, volumes, databases and branches created during validation
+- [ ] T057 [P] `bun run boundaries` and the two dependency-cruiser tests of `@chosen8/config` fail on Node 24.14.0 with `Cannot read properties of undefined (reading 'readFile')` under `packages/config/ts6-hook.mjs` (reported on PR #20; they pass on Node 24.22.1 and in CI). Make the hook work on every Node 24 release, or state the lowest supported Node version in the root `package.json` (`engines`) and the README and have the script say so when it is too old
 
 ---
 

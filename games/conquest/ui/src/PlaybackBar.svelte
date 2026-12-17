@@ -1,12 +1,12 @@
 <script lang="ts">
-  import type { MatchSession } from '../game/session.svelte.ts';
-  import { ROMAN } from '../game/guilds.ts';
-  import { battleSentence, joinList, placeName, sparksWord } from '../game/describe.ts';
-  import Sigil from '../game/Sigil.svelte';
-  import { BELLS, isLastBell, multiplierOf, scoringRule, tollRule } from '../game/rulesText.ts';
+  import type { ConquestSession } from './types.ts';
+  import { ROMAN } from './guilds.ts';
+  import { battleSentence, joinList, placeName, sparksWord } from './describe.ts';
+  import Sigil from './Sigil.svelte';
+  import { BELLS, isLastBell, multiplierOf, scoringRule, tollRule } from './rulesText.ts';
 
   interface Props {
-    session: MatchSession;
+    session: ConquestSession;
   }
   let { session }: Props = $props();
 

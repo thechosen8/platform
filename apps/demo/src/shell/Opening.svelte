@@ -1,11 +1,17 @@
 <script lang="ts">
-  import { DEFAULT_PARAMS } from '@chosen8/conquest-rules';
-  import { BELLS, SEATS, dimScoresNothing, numberWord, tidesIn, tollOn } from '../game/rulesText.ts';
-  import { createMatch, resolveTide } from '@chosen8/conquest-rules';
+  import { DEFAULT_PARAMS, createMatch, resolveTide } from '@chosen8/conquest-rules';
   import { botOrders } from '@chosen8/conquest-bots';
-  import Board from '../game/Board.svelte';
-  import Sigil from '../game/Sigil.svelte';
-  import { GUILDS } from '../game/guilds.ts';
+  import {
+    BELLS,
+    Board,
+    GUILDS,
+    SEATS,
+    Sigil,
+    dimScoresNothing,
+    numberWord,
+    tidesIn,
+    tollOn,
+  } from '@chosen8/conquest-ui';
 
   interface Props {
     onplay: () => void;

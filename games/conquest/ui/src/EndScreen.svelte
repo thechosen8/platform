@@ -1,14 +1,14 @@
 <script lang="ts">
   import { ranking } from '@chosen8/conquest-rules';
-  import type { MatchSession } from '../game/session.svelte.ts';
-  import Board from '../game/Board.svelte';
-  import Sigil from '../game/Sigil.svelte';
+  import type { ConquestSession } from './types.ts';
+  import Board from './Board.svelte';
+  import Sigil from './Sigil.svelte';
   import GlowChart from './GlowChart.svelte';
-  import { guild, ordinal } from '../game/guilds.ts';
-  import { BELLS } from '../game/rulesText.ts';
+  import { guild, ordinal } from './guilds.ts';
+  import { BELLS } from './rulesText.ts';
 
   interface Props {
-    session: MatchSession;
+    session: ConquestSession;
     onrestart: (newSky: boolean) => void;
     onleave: () => void;
   }

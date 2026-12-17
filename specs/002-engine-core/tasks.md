@@ -24,9 +24,9 @@ description: "Task list for 002-engine-core"
 
 ## Phase 1: Setup (Shared Infrastructure)
 
-- [ ] T001 Create `packages/engine/package.json` (no dependencies), `tsconfig.json` and `src/index.ts`
-- [ ] T002 [P] Create `packages/engine-testkit/package.json` with `fast-check` and Vitest pinned at install-time-confirmed versions
-- [ ] T003 [P] Create `packages/games-registry/package.json`, `games/refbid/rules/package.json` (no dependencies: a game's rules import only the engine, constitution III; its schemas are written by hand) and `games/refbid/bots/package.json`
+- [x] T001 Create `packages/engine/package.json` (no dependencies), `tsconfig.json` and `src/index.ts`
+- [x] T002 [P] Create `packages/engine-testkit/package.json` with `fast-check` and Vitest pinned at install-time-confirmed versions
+- [x] T003 [P] Create `packages/games-registry/package.json`, `games/refbid/rules/package.json` (no dependencies: a game's rules import only the engine, constitution III; its schemas are written by hand) and `games/refbid/bots/package.json`
 
 ---
 
@@ -36,11 +36,11 @@ description: "Task list for 002-engine-core"
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete
 
-- [ ] T004 Lead: write the contract types as published in contracts/engine-contract.md version 1 (`Seat`, `Viewer`, `Rng`, `GameTypes`, `SeatSetup`, `SetupInput`, `Decision`, `Move`, `GameEvent`, `Verdict`, `Placement`, `Outcome`, `ClockSpec`, `GameDefinition`, `BotDefinition`, `GameEntry`, `GameTesting`, `MatchConfig`) in `packages/engine/src/contract.ts`
-- [ ] T005 [P] Lead: copy the Standard Schema interface (types only) into `packages/engine/src/standard-schema.ts`; a schema that returns a promise counts as a failed check (engine contract, section 2)
-- [ ] T006 Lead: RNG test vectors (published ChaCha20 vectors; vectors for `deriveSeed`, `int` and `shuffle`; the same seed gives the same sequence; different domains, step numbers and seats give different streams; `publicSeedOf(seed)` equals `deriveSeed(seed, 1)` and differs from the seed; `int(n)` unbiased over 10^6 draws) in `packages/engine/test/rng.test.ts`
-- [ ] T007 Lead: implement `createRng(seed)` with `next`, `int`, `shuffle`, `deriveSeed(seed, domain, a, b)` and `publicSeedOf(matchSeed)` (spec FR-005a) in `packages/engine/src/rng.ts`, exactly as engine contract section 5 defines them (research R3; data-model.md `MatchConfig.seed`)
-- [ ] T008 [P] Lead: placement helpers with tests: `checkOutcome` (one placement per seat, place = 1 + seats placed strictly better, so 1, 2, 2, 4; teammates share a place) and the final placements by sides (sides whose human seats all left go below the sides still in, ordered by leave step; host contract section 9) in `packages/engine/src/placements.ts` and `packages/engine/test/placements.test.ts` (data-model.md `Outcome.placements`, `MatchResult.outcome`)
+- [x] T004 Lead: write the contract types as published in contracts/engine-contract.md version 1 (`Seat`, `Viewer`, `Rng`, `GameTypes`, `SeatSetup`, `SetupInput`, `Decision`, `Move`, `GameEvent`, `Verdict`, `Placement`, `Outcome`, `ClockSpec`, `GameDefinition`, `BotDefinition`, `GameEntry`, `GameTesting`, `MatchConfig`) in `packages/engine/src/contract.ts`
+- [x] T005 [P] Lead: copy the Standard Schema interface (types only) into `packages/engine/src/standard-schema.ts`; a schema that returns a promise counts as a failed check (engine contract, section 2)
+- [x] T006 Lead: RNG test vectors (published ChaCha20 vectors; vectors for `deriveSeed`, `int` and `shuffle`; the same seed gives the same sequence; different domains, step numbers and seats give different streams; `publicSeedOf(seed)` equals `deriveSeed(seed, 1)` and differs from the seed; `int(n)` unbiased over 10^6 draws) in `packages/engine/test/rng.test.ts`
+- [x] T007 Lead: implement `createRng(seed)` with `next`, `int`, `shuffle`, `deriveSeed(seed, domain, a, b)` and `publicSeedOf(matchSeed)` (spec FR-005a) in `packages/engine/src/rng.ts`, exactly as engine contract section 5 defines them (research R3; data-model.md `MatchConfig.seed`)
+- [x] T008 [P] Lead: placement helpers with tests: `checkOutcome` (one placement per seat, place = 1 + seats placed strictly better, so 1, 2, 2, 4; teammates share a place) and the final placements by sides (sides whose human seats all left go below the sides still in, ordered by leave step; host contract section 9) in `packages/engine/src/placements.ts` and `packages/engine/test/placements.test.ts` (data-model.md `Outcome.placements`, `MatchResult.outcome`)
 - [x] T009 Update `specs/002-engine-core/contracts/engine-contract.md` to record which review notes were adopted and mark the contract "v1" (published 2026-12-17)
 
 **Checkpoint**: The contract compiles and the random source passes its vectors.

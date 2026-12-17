@@ -62,7 +62,7 @@ jobs:
           - node
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17.12-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres_ci_fixture
@@ -75,7 +75,7 @@ jobs:
           --health-timeout=5s
           --health-retries=10
       redis:
-        image: redis:7-alpine
+        image: redis:7.4.12-alpine
         ports:
           - 6379:6379
         options: >-
@@ -105,3 +105,9 @@ jobs:
         run: |
           bun run --filter @chosen8/server test:int
           bun run --filter @chosen8/db test
+
+      # The engine's unit tests run on Node in `checks` (Vitest). The server runs on Bun, and the
+      # random source is frozen, so the same test files also run under Bun's own runner here.
+      - name: Engine tests on Bun
+        if: matrix.runtime == 'bun'
+        run: bun run --filter @chosen8/engine test:bun

@@ -1,0 +1,86 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose-smoke:
+    name: Compose smoke test (bun & node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build both server runtime images and app images
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          docker build --build-arg RUNTIME=bun --build-arg GIT_SHA="$SHORT_SHA" -t chosen8-server:0.1.0-bun -f apps/server/Dockerfile .
+          docker build --build-arg RUNTIME=node --build-arg GIT_SHA="$SHORT_SHA" -t chosen8-server:0.1.0-node -f apps/server/Dockerfile .
+          docker build -t chosen8-web:0.1.0 -f apps/web/Dockerfile .
+          docker build -t chosen8-worker:0.1.0 -f apps/worker/Dockerfile .
+          docker build -t chosen8-migrate:0.1.0 -f packages/db/Dockerfile .
+
+      - name: Bring up stack on Bun and verify health through Caddy on the internal network
+        working-directory: deploy
+        env:
+          DOMAIN: ":80"
+          ACME_EMAIL: "ci@chosen8.example.com"
+          SERVER_RUNTIME: "bun"
+          POSTGRES_PASSWORD: "ci_smoke_password_fixture"
+          DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
+          REDIS_URL: "redis://redis:6379"
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          cat > compose.ci-override.yaml <<'EOF'
+          services:
+            caddy:
+              ports: !reset []
+          EOF
+          docker compose -f compose.yaml -f compose.ci-override.yaml up -d --no-build --wait
+          docker compose -f compose.yaml -f compose.ci-override.yaml ps
+          BODY=$(docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy wget -qO- http://127.0.0.1/api/health)
+          echo "Bun health: $BODY"
+          echo "$BODY" | grep -q '"status":"ok"'
+          echo "$BODY" | grep -q '"runtime":"bun"'
+          echo "$BODY" | grep -q "\"version\":\"0.1.0+${SHORT_SHA}\""
+          docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy wget -qO- http://127.0.0.1/ | grep -q 'CHOSEN8'
+          MIG_SECOND=$(docker compose -f compose.yaml -f compose.ci-override.yaml run --rm --no-deps migrate)
+          echo "Second migrate run: $MIG_SECOND"
+          echo "$MIG_SECOND" | grep -q '"migrations_up_to_date"'
+
+      - name: Switch server runtime to Node and verify health through Caddy on the internal network
+        working-directory: deploy
+        env:
+          DOMAIN: ":80"
+          ACME_EMAIL: "ci@chosen8.example.com"
+          SERVER_RUNTIME: "node"
+          POSTGRES_PASSWORD: "ci_smoke_password_fixture"
+          DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
+          REDIS_URL: "redis://redis:6379"
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          docker compose -f compose.yaml -f compose.ci-override.yaml up -d --no-build --wait server
+          BODY=$(docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy wget -qO- http://127.0.0.1/api/health)
+          echo "Node health: $BODY"
+          echo "$BODY" | grep -q '"status":"ok"'
+          echo "$BODY" | grep -q '"runtime":"node"'
+          echo "$BODY" | grep -q "\"version\":\"0.1.0+${SHORT_SHA}\""
+
+      - name: Tear down stack and remove volumes
+        if: always()
+        working-directory: deploy
+        env:
+          DOMAIN: ":80"
+          ACME_EMAIL: "ci@chosen8.example.com"
+          SERVER_RUNTIME: "bun"
+          POSTGRES_PASSWORD: "ci_smoke_password_fixture"
+          DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
+          REDIS_URL: "redis://redis:6379"
+        run: |
+          docker compose -f compose.yaml -f compose.ci-override.yaml down -v --remove-orphans
+          rm -f compose.ci-override.yaml
