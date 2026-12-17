@@ -23,9 +23,8 @@ describe('canonicalJson', () => {
     expect(canonicalJson({ 'é': 1, z: 2, Z: 3, a10: 4, a9: 5, '': 6 })).toBe('{"":6,"Z":3,"a10":4,"a9":5,"z":2,"é":1}');
   });
 
-  it('writes numbers as JSON does and leaves out keys whose value is undefined', () => {
+  it('writes numbers as JSON does and leaves nothing out', () => {
     expect(canonicalJson([0, -1, 1.5, 1e-7, 2 ** 53 - 1, 0.1 + 0.2])).toBe('[0,-1,1.5,1e-7,9007199254740991,0.30000000000000004]');
-    expect(canonicalJson({ a: undefined, b: 1 })).toBe('{"b":1}');
     expect(canonicalJson(Object.assign(Object.create(null) as object, { a: 1 }))).toBe('{"a":1}');
   });
 
@@ -52,6 +51,28 @@ describe('canonicalJson', () => {
       expect(() => stateHash(value)).toThrow(path);
     }
     expect(plainJsonFault({ a: [1, 'two', null, true, { b: 1.5 }] })).toBeNull();
+  });
+
+  it('refuses what JSON.stringify would drop without a word', () => {
+    const hidden = Object.defineProperty({ a: 1 }, 'secret', { value: 2, enumerable: false });
+    const tagged = Object.assign([1, 2], { note: 'x' });
+    const cases: [unknown, string, string][] = [
+      [{ a: 1, b: { c: undefined } }, '$.b.c', 'undefined'],
+      [{ list: [{ [Symbol('id')]: 1, a: 1 }] }, '$.list[0][Symbol(id)]', 'a symbol key'],
+      [[Object.assign([1], { [Symbol.for('tag')]: true })], '$[0][Symbol(tag)]', 'a symbol key'],
+      [{ deep: hidden }, '$.deep.secret', 'a property that is not enumerable'],
+      [{ list: tagged }, '$.list.note', 'a named property on an array'],
+      [Object.assign([1, 2], { 5: 3 }), '$[2]', 'a hole in an array'],
+      [Object.assign(['a'], { '01': 'b' }), '$["01"]', 'a named property on an array'],
+    ];
+    for (const [value, path, found] of cases) {
+      expect(plainJsonFault(value)).toEqual({ path, found });
+      expect(() => canonicalJson(value)).toThrow(`${path} is ${found}`);
+    }
+    // What a store gives back for each of them is another value: that is why none may pass.
+    expect(JSON.stringify({ a: 1, b: { c: undefined } })).toBe('{"a":1,"b":{}}');
+    expect(JSON.stringify({ list: tagged })).toBe('{"list":[1,2]}');
+    expect(plainJsonFault({ a: [], b: {}, 0: 'zero' })).toBeNull();
   });
 
   it('refuses a value that contains itself', () => {

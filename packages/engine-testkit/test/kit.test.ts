@@ -1,10 +1,16 @@
 // The property kit on the reference game and on its broken copies (spec SC-003, tasks T027):
 // refbid passes every property, and each broken copy fails the one property it was broken for and
 // no other. The file runs unchanged under Vitest on Node and under `bun test`.
+//
+// The kit's own tests ask for the whole run whatever the environment names (`replay: null`), so the
+// reproduce line of one failing test does not turn the others red.
+import { deriveSeed } from '@chosen8/engine';
+import type { GameEntry, GameTesting } from '@chosen8/engine';
+import { refbidTable, refbidTesting } from '@chosen8/refbid-rules';
+import type { RefbidState, RefbidTypes } from '@chosen8/refbid-rules';
 import { describe, expect, it } from 'vitest';
-import { PROPERTIES, checkGameProperties, formatFailure, parseReplay, runGameProperties } from '../src/index.ts';
+import { PROPERTIES, REPLAY_VARIABLE, checkGameProperties, formatFailure, formatReport, parseReplay, runGameProperties } from '../src/index.ts';
 import { brokenGames } from './broken-games/index.ts';
-import { refbidTesting } from '@chosen8/refbid-rules';
 import { readsClock } from './broken-games/reads-clock.ts';
 import { RUN_SEED, refbidEntry, smallConfig } from './tables.ts';
 
@@ -23,9 +29,14 @@ describe('the property kit', () => {
     // Nothing passed by checking nothing: every property looked at every match, and the hidden
     // variants and the public parts were really there to compare.
     for (const property of PROPERTIES) expect(report.checked[property]).toBe(smallConfig.tables.length * smallConfig.matches!);
-    expect(report.variants).toBeGreaterThan(100);
+    expect(report.variants).toBeGreaterThan(1000);
+    expect(report.throughNextStep).toBeGreaterThan(500);
+    expect(report.throughNextStep).toBeLessThan(report.variants);
     expect(report.publicParts).toBeGreaterThan(0);
-    await expect(runGameProperties(refbidEntry, refbidTesting, smallConfig)).resolves.toEqual(report);
+    expect(report.defaultActions).toBeGreaterThan(100);
+    // Both bots of the entry played, in turn: 24 seats in all.
+    expect(report.bots).toEqual({ random: 12, heuristic: 12 });
+    await expect(runGameProperties(refbidEntry, refbidTesting, { ...smallConfig, replay: null })).resolves.toEqual(report);
   }, LONG);
 
   for (const game of brokenGames) {
@@ -48,8 +59,12 @@ describe('the property kit', () => {
       expect(Number.isInteger(failure.step)).toBe(true);
       expect(failure.message.length).toBeGreaterThan(0);
       const text = formatFailure(failure);
-      for (const part of ['refbid', failure.table, failure.seed, `step ${failure.step}`, failure.reproduce]) expect(text).toContain(part);
-      expect(failure.reproduce).toContain(smallConfig.command!);
+      for (const part of ['refbid', failure.table, failure.seed, `step ${failure.step}`, failure.reproduce, failure.reproducePowerShell]) expect(text).toContain(part);
+      // The same case for a POSIX shell and for PowerShell.
+      const named = `${failure.property}:${failure.tableIndex}:${failure.seed}`;
+      expect(failure.reproduce).toBe(`CHOSEN8_KIT_REPLAY=${named} ${smallConfig.command!}`);
+      expect(failure.reproducePowerShell).toBe(`$env:CHOSEN8_KIT_REPLAY='${named}'; ${smallConfig.command!}; Remove-Item Env:CHOSEN8_KIT_REPLAY`);
+      expect(parseReplay(failure.reproducePowerShell)).toEqual(parseReplay(failure.reproduce));
 
       // Running only what the reproduce line names gives the same failure again.
       const replay = parseReplay(failure.reproduce);
@@ -58,7 +73,7 @@ describe('the property kit', () => {
       expect(again.failures).toEqual([failure]);
       expect(Object.values(again.checked).reduce((sum, count) => sum + count, 0)).toBe(1);
 
-      await expect(runGameProperties(game.entry, game.testing, smallConfig)).rejects.toThrow(failure.seed);
+      await expect(runGameProperties(game.entry, game.testing, { ...smallConfig, replay: null })).rejects.toThrow(failure.seed);
     }, LONG);
   }
 
@@ -80,6 +95,122 @@ describe('the property kit', () => {
   it('checks only the properties it is asked for', async () => {
     const report = await checkGameProperties(refbidEntry, refbidTesting, { ...smallConfig, only: ['placements', 'bots'], matches: 1 });
     expect(Object.entries(report.checked).filter(([, count]) => count > 0).map(([name]) => name).sort()).toEqual(['bots', 'placements']);
+  }, LONG);
+
+  it('follows the case the environment names, and ignores it when asked for the whole run', async () => {
+    const environment = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
+    const before = environment[REPLAY_VARIABLE];
+    const seed = RUN_SEED.replace('7e57c0de', 'c0ffee00');
+    environment[REPLAY_VARIABLE] = `placements:1:${seed}`;
+    try {
+      const narrowed = await runGameProperties(refbidEntry, refbidTesting, smallConfig);
+      expect(narrowed.replay).toEqual({ property: 'placements', table: 1, seed });
+      expect(Object.values(narrowed.checked).reduce((sum, count) => sum + count, 0)).toBe(1);
+      const whole = await runGameProperties(refbidEntry, refbidTesting, { ...smallConfig, replay: null, only: ['placements'] });
+      expect(whole.replay).toBeNull();
+      expect(whole.checked.placements).toBe(smallConfig.tables.length * smallConfig.matches!);
+      environment[REPLAY_VARIABLE] = 'nothing a reproduce line would say';
+      await expect(runGameProperties(refbidEntry, refbidTesting, smallConfig)).rejects.toThrow(/names a case as/);
+    } finally {
+      if (before === undefined) delete environment[REPLAY_VARIABLE];
+      else environment[REPLAY_VARIABLE] = before;
+    }
+  }, LONG);
+
+  it('seats every bot of the entry in a run, and fails the bots property for one that never sat', async () => {
+    // Three bots. The third is as good as the others; it only has to get a seat to be checked at all.
+    const entry: GameEntry<RefbidTypes> = { ...refbidEntry, bots: { ...refbidEntry.bots, third: { ...refbidEntry.bots['random']!, label: 'Third' } } };
+    const pair = { ...smallConfig, tables: [refbidTable('sealed', 2)], only: ['bots'] as const };
+
+    // One match at a table of two cannot seat three bots: whatever the run seed, one is left out and named.
+    for (const digit of ['0', '1', '2', '3', '4', '5', '6', '7']) {
+      const short = await checkGameProperties(entry, refbidTesting, { ...pair, matches: 1, seed: RUN_SEED.replace(/.$/, digit) });
+      expect(short.failed).toEqual(['bots']);
+      const failure = short.failures[0]!;
+      const out = Object.keys(short.bots).filter((id) => short.bots[id] === 0);
+      expect(out).toHaveLength(1);
+      expect(Object.values(short.bots).reduce((sum, count) => sum + count, 0)).toBe(2);
+      expect(failure.message).toContain(`bot "${out[0]}" of the entry sat in no match of this run`);
+      for (const id of Object.keys(short.bots)) if (short.bots[id]! > 0) expect(failure.message).toContain(`"${id}" in 1 seat`);
+      expect(failure).toMatchObject({ tableIndex: -1, seed: RUN_SEED.replace(/.$/, digit), reproduce: smallConfig.command });
+      expect(formatFailure(failure)).toContain('this is about the whole run');
+      expect(formatReport(short)).toContain(failure.message);
+
+      // Two matches are four seats: every bot sits, whatever the run seed.
+      const enough = await checkGameProperties(entry, refbidTesting, { ...pair, matches: 2, seed: RUN_SEED.replace(/.$/, digit) });
+      expect(enough.failures).toEqual([]);
+      expect(Object.values(enough.bots).sort()).toEqual([1, 1, 2]);
+    }
+
+    // A replayed case is one match of that run, dealt as the run dealt it: the two matches of this
+    // run, replayed one by one from their seeds, seat between them what the whole run seated.
+    const whole = await checkGameProperties(entry, refbidTesting, { ...pair, matches: 2 });
+    const seated: Record<string, number> = { random: 0, heuristic: 0, third: 0 };
+    for (const match of [0, 1]) {
+      const seed = deriveSeed(RUN_SEED, 110, 0, match);   // the kit's domain for match seeds (research R13)
+      const replayed = await checkGameProperties(entry, refbidTesting, { ...pair, matches: 2, replay: { property: 'bots', table: 0, seed } });
+      expect(replayed.failures).toEqual([]);   // one match seats two of three bots, and that is no failure of the case
+      expect(Object.values(replayed.bots).sort()).toEqual([0, 1, 1]);
+      for (const id of Object.keys(replayed.bots)) seated[id]! += replayed.bots[id]!;
+    }
+    expect(seated).toEqual(whole.bots);
+  }, LONG);
+
+  it('reports a match that ends by the clock, and a bot that threw although no step counted it', async () => {
+    // The match is capped one second after its first decision opens. The failing bot's slot would
+    // only run out a second later, so the match ends with no step and no incident written.
+    const entry: GameEntry<RefbidTypes> = {
+      ...refbidEntry,
+      bots: { failing: { label: 'Failing', strength: 0, decide: () => { throw new Error('bot down'); } } },
+      standInBot: 'failing',
+    };
+    const report = await checkGameProperties(entry, refbidTesting, {
+      ...smallConfig, tables: [refbidTable('sealed', 3)], matches: 1, only: ['termination', 'bots'],
+      clock: { turnMs: 30_000, bankMs: 0, incrementMs: 0, matchCapMs: 1000 },
+    });
+    expect(report.failed).toEqual(['termination', 'bots']);
+    expect(report.failures[0]).toMatchObject({ step: 0, message: 'the match ended as "cap", not by the game\'s own end' });
+    expect(report.failures[1]).toMatchObject({ step: 0, message: 'bot "failing" in seat 0 threw on the decision after step 0: Error: bot down' });
+  }, LONG);
+
+  it('compares through the next step only when the batch is legal in both states', async () => {
+    // A hook that is wrong on purpose: the next bidder's hand becomes cards nobody has, which no
+    // other viewer's view shows, and it claims that this stays hidden through the next step. The bid
+    // the match recorded is not legal in that state, so there is nothing to compare; resolving it
+    // there anyway would play another card and fail a game that is right.
+    const testing: GameTesting<RefbidTypes> = {
+      hiddenVariant(state, viewer) {
+        if (state.prize === null || state.firstBidder === null) return null;
+        const bidder = (state.firstBidder + state.bids.filter((bid) => bid !== null).length) % state.hands.length;
+        if (viewer === bidder) return null;
+        return { state: { ...state, hands: state.hands.map((hand, seat) => (seat === bidder ? hand.map((card) => card + 100) : hand)) }, throughNextStep: true };
+      },
+    };
+    const report = await checkGameProperties(refbidEntry, testing, { ...smallConfig, tables: [refbidTable('sequential', 4)], matches: 1, only: ['nonInterference'] });
+    expect(report.failures.map(formatFailure)).toEqual([]);
+    expect(report.variants).toBe(52 * 4 * 3);   // 52 open decisions, four viewers who are not the bidder, three draws
+    expect(report.throughNextStep).toBe(0);
+  }, LONG);
+
+  it('asks for three hidden variants of every state for every viewer, each with a random source of its own', async () => {
+    const asked = new Map<RefbidState, Map<number | 'spectator', number[]>>();
+    const testing: GameTesting<RefbidTypes> = {
+      hiddenVariant(state, viewer, rng) {
+        const mine = asked.get(state) ?? new Map<number | 'spectator', number[]>();
+        asked.set(state, mine);
+        mine.set(viewer, [...(mine.get(viewer) ?? []), rng.next()]);
+        return refbidTesting.hiddenVariant(state, viewer, rng);
+      },
+    };
+    const report = await checkGameProperties(refbidEntry, testing, { ...smallConfig, tables: [refbidTable('sealed', 3)], matches: 1, only: ['nonInterference'] });
+    expect(report.failures).toEqual([]);
+    expect(asked.size).toBe(14);   // the first state and the one after each of thirteen rounds
+    for (const viewers of asked.values()) {
+      expect([...viewers.keys()]).toEqual([0, 1, 2, 'spectator']);
+      for (const draws of viewers.values()) expect(new Set(draws).size).toBe(3);
+    }
+    const all = [...asked.values()].flatMap((viewers) => [...viewers.values()].flat());
+    expect(new Set(all).size).toBe(14 * 4 * 3);
   }, LONG);
 
   it('refuses a run it cannot repeat: a seed that is not 64 hex characters, or no table', async () => {

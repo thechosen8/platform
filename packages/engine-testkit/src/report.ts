@@ -16,8 +16,8 @@ export const PROPERTY_MEANING: Readonly<Record<PropertyName, string>> = Object.f
   resume: 'a match restarted from a snapshot and its later records ends as the match played straight through',
   termination: 'the match ends within maxSteps steps, and no rules function fails on the way',
   placements: 'outcome gives a valid ranking on every state of the match',
-  validate: 'validate and the schemas answer whatever they are given and never throw',
-  bots: 'no bot of the entry fails or gives an answer the game refuses',
+  validate: 'validate, defaultAction and the schemas answer whatever they are given and never throw, and a default action is one validate accepts',
+  bots: 'every bot of the entry plays, and none fails or gives an answer the game refuses',
   frozenArguments: 'no rules function changes an argument: the match is the same with every argument frozen',
   nonInterference: 'no viewer can tell a state from its hidden variant, by its view, the decision or what the next step sends it',
   publicSeed: 'what setup shows from public randomness depends on the public seed alone',
@@ -34,14 +34,15 @@ export interface KitFailure {
   property: PropertyName;
   game: { id: string; rulesVersion: number };
   table: string;                 // the table's label
-  tableIndex: number;
+  tableIndex: number;            // -1: the failure is about the whole run, and `seed` is the run seed
   options: unknown;              // the game's options at that table
   seats: number;
   teams: (number | null)[];
   seed: string;                  // the match seed, 64 hex characters
   step: number;                  // steps resolved when it showed; the earliest the kit found
   message: string;
-  reproduce: string;             // a shell command that checks this case alone
+  reproduce: string;             // a command for a POSIX shell that checks this case alone
+  reproducePowerShell: string;   // the same for PowerShell
 }
 
 /** The environment variable through which a reproduce command names its case. */
@@ -54,6 +55,11 @@ export function reproduceCommand(replay: Replay, command: string): string {
   return `${REPLAY_VARIABLE}=${replay.property}:${replay.table}:${replay.seed} ${command}`;
 }
 
+/** The same for PowerShell, which has no `VAR=value command`: the variable is set, the command run, the variable removed. */
+export function reproducePowerShell(replay: Replay, command: string): string {
+  return `$env:${REPLAY_VARIABLE}='${replay.property}:${replay.table}:${replay.seed}'; ${command}; Remove-Item Env:${REPLAY_VARIABLE}`;
+}
+
 /** The case a reproduce command, or the value of its variable, names; null when the text names none. */
 export function parseReplay(text: string): Replay | null {
   const found = TOKEN.exec(text);
@@ -63,15 +69,22 @@ export function parseReplay(text: string): Replay | null {
 }
 
 export function formatFailure(failure: KitFailure): string {
-  const teams = failure.teams.every((team) => team === null) ? 'no teams' : `teams ${failure.teams.join(' ')}`;
-  return [
+  const head = [
     `Property "${failure.property}" failed for ${failure.game.id} (rules version ${failure.game.rulesVersion}).`,
     `  expected:  ${PROPERTY_MEANING[failure.property]}`,
     `  found:     ${failure.message}`,
+  ];
+  if (failure.tableIndex < 0) {
+    return [...head, `  table:     none, this is about ${failure.table}`, `  run seed:  ${failure.seed}`, `  reproduce: ${failure.reproduce}`].join('\n');
+  }
+  const teams = failure.teams.every((team) => team === null) ? 'no teams' : `teams ${failure.teams.join(' ')}`;
+  return [
+    ...head,
     `  table:     ${failure.table} (${failure.seats} seats, ${teams})`,
     `  options:   ${JSON.stringify(failure.options)}`,
     `  seed:      ${failure.seed}`,
     `  step:      step ${failure.step}`,
     `  reproduce: ${failure.reproduce}`,
+    `             PowerShell: ${failure.reproducePowerShell}`,
   ].join('\n');
 }

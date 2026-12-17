@@ -22,11 +22,21 @@ function keyPath(path: string, key: string): string {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) ? `${path}.${key}` : `${path}[${JSON.stringify(key)}]`;
 }
 
+/** True when `name` is the index of an element of an array of that length. */
+function isIndexOf(name: string, length: number): boolean {
+  const index = Number(name);
+  return Number.isInteger(index) && index >= 0 && index < length && String(index) === name;
+}
+
 /**
  * Writes `value` as canonical JSON into `out`, or returns the first place where it is not plain
- * JSON. Object keys are sorted by UTF-16 code unit (the same on every runtime and in every locale),
- * a key whose value is `undefined` is left out as `JSON.stringify` leaves it out, and there is no
- * whitespace. Numbers and strings are written by `JSON.stringify`, which the language fixes exactly.
+ * JSON. Object keys are sorted by UTF-16 code unit (the same on every runtime and in every locale)
+ * and there is no whitespace. Numbers and strings are written by `JSON.stringify`, which the
+ * language fixes exactly.
+ *
+ * Nothing is left out silently. What `JSON.stringify` would drop is refused with its path: a key
+ * that holds `undefined`, a symbol key, an own property that is not enumerable, and a named
+ * property on an array. A value with any of these is not the value a store gives back.
  */
 function write(value: unknown, path: string, out: string[], open: Set<object>): PlainJsonFault | null {
   if (value === null) { out.push('null'); return null; }
@@ -48,7 +58,13 @@ function write(value: unknown, path: string, out: string[], open: Set<object>): 
   const object = value as object;
   if (open.has(object)) return { path, found: 'a value that contains itself' };
   open.add(object);
+  const symbols = Object.getOwnPropertySymbols(object);
+  if (symbols.length > 0) return { path: `${path}[${String(symbols[0])}]`, found: 'a symbol key' };
   if (Array.isArray(object)) {
+    for (const name of Object.getOwnPropertyNames(object)) {
+      if (name === 'length' || isIndexOf(name, object.length)) continue;
+      return { path: keyPath(path, name), found: 'a named property on an array' };
+    }
     out.push('[');
     for (let index = 0; index < object.length; index++) {
       if (index > 0) out.push(',');
@@ -59,11 +75,14 @@ function write(value: unknown, path: string, out: string[], open: Set<object>): 
     out.push(']');
   } else {
     if (!isPlainObject(object)) return { path, found: nameOf(object) };
+    for (const name of Object.getOwnPropertyNames(object)) {
+      if (!Object.prototype.propertyIsEnumerable.call(object, name)) return { path: keyPath(path, name), found: 'a property that is not enumerable' };
+    }
     out.push('{');
     let first = true;
     for (const key of Object.keys(object).sort()) {
       const inner = (object as Record<string, unknown>)[key];
-      if (inner === undefined) continue;
+      if (inner === undefined) return { path: keyPath(path, key), found: 'undefined' };
       if (!first) out.push(',');
       first = false;
       out.push(JSON.stringify(key), ':');

@@ -15,5 +15,5 @@ export { DEFAULT_SETTINGS, DriverError, START_TIME, matchConfig, messagesFor, pl
 export type { BotCall, MatchEnd, MatchRun, PlayInput, RulesFault, RulesFn, Script, TableSpec } from './driver.ts';
 export { KitError, checkGameProperties, formatReport, runGameProperties } from './properties.ts';
 export type { KitConfig, KitReport } from './properties.ts';
-export { PROPERTIES, PROPERTY_MEANING, REPLAY_VARIABLE, formatFailure, parseReplay, reproduceCommand } from './report.ts';
+export { PROPERTIES, PROPERTY_MEANING, REPLAY_VARIABLE, formatFailure, parseReplay, reproduceCommand, reproducePowerShell } from './report.ts';
 export type { KitFailure, PropertyName, Replay } from './report.ts';

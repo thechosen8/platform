@@ -5,6 +5,11 @@
 // only when the host has nothing else to wait for than its own `schedule`. Nothing here reads a
 // clock or draws a random number of its own, so a run is a function of its input.
 //
+// The host's state is opaque to a shell (host contract, section 12): the driver knows the step from
+// the records it was told to write, the time from its own clock, who left from the leave records and
+// everything else from effects and `hostSync`. The one thing it reads inside a host state is the
+// game's state, of the first state and of a snapshot, until the engine gives that an accessor (T052).
+//
 // The property kit plays its matches through this driver, and so does the simulator.
 
 import { checkConfig, checkOutcome, createRng, hostSync, reduceHost, resumeHost, startHost } from '@chosen8/engine';
@@ -84,8 +89,8 @@ export interface BotCall {
   step: number;
   seat: Seat;
   bot: string;
-  action: unknown;    // what the bot answered; undefined when it threw
-  error?: string;
+  action: unknown;    // what the bot answered; undefined when it threw, and when it answered nothing at all
+  error?: string;     // what it threw
 }
 
 /** Everything one driven match produced. */
@@ -94,8 +99,8 @@ export interface MatchRun<G extends GameTypes> {
   input: PlayInput<G>;
   config: MatchConfig<G['options']>;
   limit: number;                               // the step limit the driver played under
-  host: HostState<G>;                          // the host's last state
-  now: number;                                 // the simulated time at the end
+  host: HostState<G>;                          // the host's last state, opaque: for `hostSync` and `reduceHost`
+  now: number;                                 // the driver's clock: the simulated time at the end
   end: MatchEnd<G>;
   steps: StepRecord<G['action']>[];
   leaves: LeaveRecord[];
@@ -210,6 +215,7 @@ interface Session<G extends GameTypes> {
   def: GameDefinition<G>;
   probe: Probe<G>;
   queue: HostEffect<G>[];       // bot requests and scripted seats' decisions, waiting to be carried out
+  now: number;                  // the driver's own clock: the time of the last input it fed
   scheduleAt: number | null;
   commands: number;
   ended: boolean;
@@ -233,7 +239,7 @@ function session<G extends GameTypes>(entry: GameEntry<G>, config: MatchConfig<G
     steps: [], leaves: [], snapshots: [], states: [], events: [], effects: [], messages: [], replies: [], botCalls: [],
     faults: probe.faults,
   };
-  return { run, def: watched(entry.definition, probe, seats, input.freeze === true), probe, queue: [], scheduleAt: null, commands: 0, ended: false };
+  return { run, def: watched(entry.definition, probe, seats, input.freeze === true), probe, queue: [], now: 0, scheduleAt: null, commands: 0, ended: false };
 }
 
 function scriptOf<G extends GameTypes>(s: Session<G>, seat: Seat): Script<G> | undefined {
@@ -245,7 +251,7 @@ function scriptOf<G extends GameTypes>(s: Session<G>, seat: Seat): Script<G> | u
 function take<G extends GameTypes>(s: Session<G>, result: HostResult<G>, faultsBefore: number): void {
   const { run } = s;
   run.host = result.h;
-  run.now = result.h.now;
+  run.now = s.now;
   let resolved = 0;
   for (const effect of result.effects) {
     run.effects.push(effect);
@@ -284,24 +290,30 @@ function take<G extends GameTypes>(s: Session<G>, result: HostResult<G>, faultsB
   s.probe.resolved.length = 0;
 }
 
+/** Steps resolved so far: the host has every one of them written. */
+function stepOf<G extends GameTypes>(s: Session<G>): number {
+  return s.run.steps.length;
+}
+
 function feed<G extends GameTypes>(s: Session<G>, input: HostInput): void {
-  s.probe.step = s.run.host.step;
+  s.now = input.now;
+  s.probe.step = stepOf(s);
   s.probe.resolved.length = 0;
   const faultsBefore = s.run.faults.length;
   take(s, reduceHost(s.run.host, input, s.def), faultsBefore);
 }
 
 function going<G extends GameTypes>(s: Session<G>): boolean {
-  return !s.ended && s.run.host.step < s.run.limit;
+  return !s.ended && stepOf(s) < s.run.limit;
 }
 
 /** A scripted seat answers the decision it was shown. */
 function ask<G extends GameTypes>(s: Session<G>, seat: Seat, view: G['view'], step: number): void {
   const script = scriptOf(s, seat);
-  if (script === undefined || step !== s.run.host.step) return;
+  if (script === undefined || step !== stepOf(s)) return;
   const action = script(view, seat, step);
   if (action === null || action === undefined) return;
-  feed(s, { t: 'submit', now: s.run.host.now, seat, step, cmdId: `kit-${++s.commands}`, action });
+  feed(s, { t: 'submit', now: s.now, seat, step, cmdId: `kit-${++s.commands}`, action });
 }
 
 /** Runs the match until it ends or reaches the step limit. */
@@ -315,7 +327,8 @@ function drive<G extends GameTypes>(s: Session<G>): void {
         if (typeof effect.to === 'number' && effect.msg.t === 'step') ask(s, effect.to, effect.msg.view, effect.msg.step);
         continue;
       }
-      if (effect.t !== 'runBot' || effect.step !== run.host.step) continue;
+      // A request for a step that has resolved since it was queued is dropped, as a server drops it.
+      if (effect.t !== 'runBot' || effect.step !== stepOf(s)) continue;
       // The bot answers at the moment it was asked: time stands still while it thinks (host contract, section 7).
       let action: unknown;
       try {
@@ -325,18 +338,20 @@ function drive<G extends GameTypes>(s: Session<G>): void {
         run.botCalls.push({ step: effect.step, seat: effect.seat, bot: effect.bot, action: undefined, error: String(error) });
         continue;
       }
+      // `undefined` is no answer a bot may give (an action, or null to pass). The call is kept as it
+      // was, for the bots property to report, and the host is told the seat passes.
       run.botCalls.push({ step: effect.step, seat: effect.seat, bot: effect.bot, action });
-      feed(s, { t: 'botAction', now: run.host.now, seat: effect.seat, step: effect.step, action: action ?? null });
+      feed(s, { t: 'botAction', now: s.now, seat: effect.seat, step: effect.step, action: action ?? null });
     }
     if (s.ended) return;
-    if (run.host.step >= run.limit) {
+    if (stepOf(s) >= run.limit) {
       run.end = { how: 'step-limit' };
       return;
     }
     // Nobody has anything left to do now, so time moves on to the host's next moment.
     if (s.scheduleAt === null) throw new DriverError('The match goes on, but the host scheduled nothing.');
-    if (ticks >= mostTicks) throw new DriverError(`The match stalled at step ${run.host.step}: time passes and nothing resolves.`);
-    feed(s, { t: 'tick', now: Math.max(s.scheduleAt, run.host.now) });
+    if (ticks >= mostTicks) throw new DriverError(`The match stalled at step ${stepOf(s)}: time passes and nothing resolves.`);
+    feed(s, { t: 'tick', now: Math.max(s.scheduleAt, s.now) });
   }
 }
 
@@ -345,8 +360,9 @@ export function playMatch<G extends GameTypes>(entry: GameEntry<G>, input: PlayI
   const config = matchConfig(entry, input);
   const s = session(entry, config, input);
   const humans = config.seats.filter((seat) => seat.occupant.kind === 'human').map((seat) => seat.seat);
-  const started = startHost(s.def, { config, connected: humans, now: input.startAt ?? START_TIME });
-  if (started.h.phase !== 'aborted') s.run.states.push(started.h.state);
+  s.now = input.startAt ?? START_TIME;
+  const started = startHost(s.def, { config, connected: humans, now: s.now });
+  if (!started.effects.some((effect) => effect.t === 'abort')) s.run.states.push(started.h.state);
   take(s, started, 0);
   drive(s);
   return s.run;
@@ -377,8 +393,11 @@ export function resumeMatch<G extends GameTypes>(played: MatchRun<G>, from: { sn
   run.events.push(...played.events.slice(0, snapshot.step));
 
   s.probe.step = snapshot.step;
-  const now = records.length > 0 ? records[records.length - 1]!.at : snapshot.host.now;
-  const resumed = resumeHost(s.def, { snapshot, steps: records, leaves, now });
+  // The moment of the last thing written: the last record kept, which for a snapshot alone is the
+  // step it was taken after, and the start of the match for the snapshot of step 0.
+  const last = played.steps[kept - 1];
+  s.now = last === undefined ? played.input.startAt ?? START_TIME : last.at;
+  const resumed = resumeHost(s.def, { snapshot, steps: records, leaves, now: s.now });
   for (const made of s.probe.resolved) {
     run.states.push(made.state);
     run.events.push(made.events);
@@ -388,8 +407,8 @@ export function resumeMatch<G extends GameTypes>(played: MatchRun<G>, from: { sn
 
   for (const { seat, occupant } of run.config.seats) {
     if (occupant.kind !== 'human' || scriptOf(s, seat) === undefined || !going(s)) continue;
-    feed(s, { t: 'conn', now: run.host.now, seat, up: true });
-    if (!going(s) || run.host.seats[seat]!.left !== null) continue;
+    feed(s, { t: 'conn', now: s.now, seat, up: true });
+    if (!going(s) || run.leaves.some((leave) => leave.seat === seat)) continue;
     const picture = hostSync(run.host, s.def, seat);
     if (picture.decision !== null && picture.decision.seats.includes(seat)) ask(s, seat, picture.view, picture.step);
   }

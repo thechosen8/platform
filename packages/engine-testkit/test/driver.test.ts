@@ -1,6 +1,6 @@
 // The match driver (tasks T029): whole matches through the real host with simulated time.
 // The file runs unchanged under Vitest on Node and under `bun test`.
-import { checkConfig, checkOutcome } from '@chosen8/engine';
+import { checkConfig, checkOutcome, hostSync } from '@chosen8/engine';
 import type { GameEntry } from '@chosen8/engine';
 import { refbid, refbidTable } from '@chosen8/refbid-rules';
 import type { RefbidEvent, RefbidTypes, RefbidView } from '@chosen8/refbid-rules';
@@ -180,11 +180,45 @@ describe('playMatch', () => {
     expect(run.replies.filter((reply) => reply.seat === 2).slice(1).every((reply) => !reply.reply.ok && reply.reply.code === 'SEAT_NOT_CONTROLLED')).toBe(true);
   });
 
+  it('keeps a bot\'s undefined as it was answered, and tells the host the seat passes', () => {
+    const entry: GameEntry<RefbidTypes> = {
+      ...refbidEntry, bots: { silent: { label: 'Silent', strength: 0, decide: () => undefined as unknown as null } }, standInBot: 'silent',
+    };
+    const run = playMatch(entry, { table: refbidTable('sealed', 2), seed: SEED });
+    expect(run.botCalls).toHaveLength(26);
+    expect(run.botCalls[0]).toEqual({ step: 0, seat: 0, bot: 'silent', action: undefined });
+    expect(Object.hasOwn(run.botCalls[0]!, 'error')).toBe(false);
+    // A pass: no incident, no bid in the batch, and the match plays on to its end.
+    expect(run.steps[0]!.batch).toEqual([]);
+    expect(run.end.how === 'finished' && run.end.result.seats.map((seat) => seat.incidents)).toEqual([0, 0]);
+  });
+
+  it('drops a bot request for a step that resolved before the bot was asked', () => {
+    // Refbid's sealed round with the first answer resolving the step. Seat 0 is a player who answers
+    // the moment it is shown the decision, so the requests for the two bots are stale when their turn
+    // comes: the bots are never run, and every step is the player's bid alone.
+    const first: GameEntry<RefbidTypes> = {
+      ...refbidEntry,
+      definition: {
+        ...refbid,
+        decision(state) {
+          const open = refbid.decision(state);
+          return open === null ? null : { ...open, resolveWhen: 'any', revisable: false };
+        },
+      },
+    };
+    const run = playMatch(first, { table: refbidTable('sealed', 3), seed: SEED, scripts: { 0: lowestCard() } });
+    expect(run.end.how).toBe('finished');
+    expect(run.effects.filter((effect) => effect.t === 'runBot')).toHaveLength(26);
+    expect(run.botCalls).toEqual([]);
+    expect(run.steps.map((record) => record.batch.map((move) => [move.seat, move.by]))).toEqual(Array.from({ length: 13 }, () => [[0, 'player']]));
+  });
+
   it('stops a match that is still running after maxSteps', () => {
     const run = playMatch(neverEnds.entry, { table: refbidTable('sealed', 3), seed: SEED });
     expect(run.end).toEqual({ how: 'step-limit' });
     expect(run.steps).toHaveLength(13);
-    expect(run.host.phase).toBe('running');
+    expect(hostSync(run.host, neverEnds.entry.definition, 'spectator').phase).toBe('running');
     expect(playMatch(neverEnds.entry, { table: refbidTable('sealed', 3), seed: SEED, maxSteps: 20 }).steps).toHaveLength(20);
   });
 

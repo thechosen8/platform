@@ -2,10 +2,10 @@ import { refbid } from '@chosen8/refbid-rules';
 import type { RefbidState, RefbidView } from '@chosen8/refbid-rules';
 import { broken } from './base.ts';
 
-type WithBoard = RefbidState & { board: Record<string, number> };
+export type WithBoard = RefbidState & { board: Record<string, number> };
 
 /** The scores a second time, as an object written from the highest score down. */
-function withBoard(state: RefbidState): WithBoard {
+export function withBoard(state: RefbidState): WithBoard {
   const board: Record<string, number> = {};
   const seats = state.scores.map((_, seat) => seat).sort((a, b) => state.scores[b]! - state.scores[a]! || a - b);
   for (const seat of seats) board[`seat${seat}`] = state.scores[seat]!;

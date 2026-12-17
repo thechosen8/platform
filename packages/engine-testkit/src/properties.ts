@@ -8,7 +8,7 @@
 // the match seed. So a failure is reproduced by its report.
 
 import { applyStep, checkOutcome, createRng, deriveSeed, initialState, publicSeedOf } from '@chosen8/engine';
-import type { GameDefinition, GameEntry, GameEvent, GameTesting, GameTypes, HostSettings, Seat, SeatSetup } from '@chosen8/engine';
+import type { ClockSpec, GameDefinition, GameEntry, GameEvent, GameTesting, GameTypes, HostSettings, Seat, SeatSetup } from '@chosen8/engine';
 import * as fc from 'fast-check';
 import { withAmbient } from './ambient.ts';
 import type { Ambient } from './ambient.ts';
@@ -16,7 +16,7 @@ import { plainJsonFault } from './canonical-hash.ts';
 import { difference, fingerprint, reorderKeys } from './compare.ts';
 import { DriverError, matchConfig, playMatch, resumeMatch } from './driver.ts';
 import type { MatchEnd, MatchRun, PlayInput, TableSpec } from './driver.ts';
-import { PROPERTIES, REPLAY_VARIABLE, formatFailure, parseReplay, reproduceCommand } from './report.ts';
+import { PROPERTIES, REPLAY_VARIABLE, formatFailure, parseReplay, reproduceCommand, reproducePowerShell } from './report.ts';
 import type { KitFailure, PropertyName, Replay } from './report.ts';
 
 export interface KitConfig<G extends GameTypes> {
@@ -26,8 +26,10 @@ export interface KitConfig<G extends GameTypes> {
   only?: readonly PropertyName[];                  // default: every property
   fuzzRuns?: number;                               // generated actions per match for `validate`; default 100
   command?: string;                                // the command that runs this kit call, for reproduce lines; default `bun run test`
-  replay?: Replay;                                 // check one case only: what a reproduce line names
+  replay?: Replay | null;                          // check one case only: what a reproduce line names. null: the whole
+                                                   // run, whatever the environment names (`runGameProperties`)
   settings?: Partial<HostSettings>;                // host settings for the kit's matches, over the defaults and `snapshotEvery: 5`
+  clock?: ClockSpec;                               // the clock of the kit's matches; default: the game's first preset by name
 }
 
 export interface KitReport {
@@ -36,7 +38,10 @@ export interface KitReport {
   failed: PropertyName[];
   checked: Record<PropertyName, number>;           // matches each property looked at
   variants: number;                                // hidden variants the game gave the non-interference check
+  throughNextStep: number;                         // of those, the ones also compared through the step after
   publicParts: number;                             // public parts compared by the public-seed check
+  defaultActions: number;                          // default actions checked by the validate property
+  bots: Record<string, number>;                    // every bot of the entry: the seats it played in this run
   replay: Replay | null;                           // the one case this run was limited to
 }
 
@@ -53,13 +58,16 @@ export class KitError extends Error {
 // contract, section 5); 100 itself is the simulator's.
 const D_MATCH = 110;      // a = table, b = match
 const D_BOTS = 111;       // which bot sits where
-const D_VARIANT = 112;    // a = step, b = viewer: the hidden variant's random source
+const D_VARIANT = 112;    // a = step, b = viewer and draw: the hidden variant's random source
 const D_SECRET = 113;     // a = n: other match seeds for the public-seed check
 const D_FUZZ = 114;       // fast-check's seed
 const D_AMBIENT = 115;    // the other Math.random
 const D_RESUME = 116;     // which snapshots and restart points
 
 const SEED_FORMAT = /^[0-9a-f]{64}$/;
+
+/** Hidden variants asked of the game for every state and viewer: one draw seldom reaches every kind of secret. */
+const VARIANT_DRAWS = 3;
 
 /** What the clock and `Math.random` say while the kit plays, and in the one other run of the determinism check. */
 const PINNED: Ambient = { now: 1_750_000_000_000, random: () => 0.5 };
@@ -81,7 +89,7 @@ interface Case<G extends GameTypes> {
   seats: SeatSetup[];
   viewers: (Seat | 'spectator')[];
   cursor: { step: number };                        // where a check is, for a failure that arrives as an exception
-  stats: { variants: number; publicParts: number };
+  stats: { variants: number; through: number; publicParts: number; defaults: number };
 }
 
 function show(value: unknown): string {
@@ -147,8 +155,11 @@ function determinism<G extends GameTypes>(c: Case<G>): Problem | null {
 
 /**
  * Plain JSON everywhere (engine contract, section 3, rule 3), and no meaning in key order (rule 4):
- * the match is replayed with every state stored as JSON and read back with its keys in the opposite
- * order before the next step, and must give the same states, events, views, decisions and outcomes.
+ * the match is replayed as a store would give it back (section 9). The options, every state and
+ * every step record are stored as JSON and read back with their keys in the opposite order, the
+ * match is set up from those options and continues from each read-back state, and it must give the
+ * same states, events, views, decisions, outcomes and facts. The omniscient view is part of it on
+ * every state of a match that ended, because a replay asks for it on each of them.
  */
 function roundTrip<G extends GameTypes>(c: Case<G>): Problem | null {
   const { def, baseline: run } = c;
@@ -160,14 +171,13 @@ function roundTrip<G extends GameTypes>(c: Case<G>): Problem | null {
   for (let step = 0; step < run.states.length; step++) {
     c.cursor.step = step;
     const state = run.states[step];
-    const last = step === run.states.length - 1;
     const found = plain(step, `the state after step ${step}`, state)
       ?? (step === 0 ? null : plain(step, `the batch of step ${step}`, run.steps[step - 1]!.batch))
       ?? (step === 0 ? null : plain(step, `an event of step ${step}`, run.events[step - 1]))
       ?? plain(step, `the decision after step ${step}`, def.decision(state))
       ?? plain(step, `the outcome after step ${step}`, def.outcome(state));
     if (found !== null) return found;
-    for (const viewer of [...c.viewers, ...(last && ended ? ['omniscient' as const] : [])]) {
+    for (const viewer of [...c.viewers, ...(ended ? ['omniscient' as const] : [])]) {
       const view = plain(step, `the view of ${viewer === 'omniscient' ? 'the omniscient viewer' : nameOf(viewer)} after step ${step}`, def.view(state, viewer));
       if (view !== null) return view;
     }
@@ -179,6 +189,11 @@ function roundTrip<G extends GameTypes>(c: Case<G>): Problem | null {
   if (run.states.length === 0) return null;
 
   const stored = <T>(value: T): T => reorderKeys(JSON.parse(JSON.stringify(value)) as T);
+  c.cursor.step = 0;
+  const config = { ...run.config, options: stored(run.config.options) };
+  const first = difference(run.states[0], initialState(def, config));
+  if (first !== null) return { step: 0, message: `set up from options stored as JSON and read back with their keys in another order, the first state differs at ${first}` };
+
   let state = stored(run.states[0]);
   for (let step = 0; ; step++) {
     c.cursor.step = step;
@@ -186,9 +201,9 @@ function roundTrip<G extends GameTypes>(c: Case<G>): Problem | null {
     const how = `after step ${step}, with the state stored as JSON and read back with its keys in another order,`;
     const kept = difference(straight, state);
     if (kept !== null) return { step, message: `${how} the state differs at ${kept}` };
-    for (const viewer of c.viewers) {
+    for (const viewer of [...c.viewers, ...(ended ? ['omniscient' as const] : [])]) {
       const view = difference(def.view(straight, viewer), def.view(state, viewer));
-      if (view !== null) return { step, message: `${how} the view of ${nameOf(viewer)} differs at ${view}` };
+      if (view !== null) return { step, message: `${how} the view of ${viewer === 'omniscient' ? 'the omniscient viewer' : nameOf(viewer)} differs at ${view}` };
     }
     const decision = difference(def.decision(straight), def.decision(state));
     if (decision !== null) return { step, message: `${how} the decision differs at ${decision}` };
@@ -196,11 +211,17 @@ function roundTrip<G extends GameTypes>(c: Case<G>): Problem | null {
     if (outcome !== null) return { step, message: `${how} the outcome differs at ${outcome}` };
 
     const record = run.steps[step];
-    if (record === undefined) return null;
+    if (record === undefined) {
+      const { facts } = def;
+      if (facts === undefined || run.end.how !== 'finished') return null;
+      const placed = run.end.result.outcome;
+      const told = difference(facts(straight, placed), facts(state, stored(placed)));
+      return told === null ? null : { step, message: `${how} the facts differ at ${told}` };
+    }
     c.cursor.step = step + 1;
-    const next = applyStep(def, run.config, state, record);
+    const next = applyStep(def, config, state, stored(record));
     const events = difference(run.events[step], next.events);
-    if (events !== null) return { step: step + 1, message: `resolved from a state read back from JSON with its keys in another order, the events of step ${step + 1} differ at ${events}` };
+    if (events !== null) return { step: step + 1, message: `resolved from a state and a batch read back from JSON with their keys in another order, the events of step ${step + 1} differ at ${events}` };
     state = stored(next.state);
   }
 }
@@ -258,8 +279,8 @@ function termination<G extends GameTypes>(c: Case<G>): Problem | null {
   if (end.how === 'step-limit') {
     return { step: run.limit, message: `the match is still running after maxSteps (${run.limit}) steps` };
   }
-  // An invalid or failing outcome is the placements property's; a throwing validate, the validate property's.
-  const mine = run.faults.find((fault) => fault.fn !== 'outcome' && fault.fn !== 'facts' && fault.fn !== 'validate');
+  // An invalid or failing outcome is the placements property's; a throwing validate or defaultAction, the validate property's.
+  const mine = run.faults.find((fault) => fault.fn !== 'outcome' && fault.fn !== 'facts' && fault.fn !== 'validate' && fault.fn !== 'defaultAction');
   if (mine !== undefined) return { step: mine.step, message: `${mine.fn} failed with ${run.steps.length} steps resolved: ${mine.message}` };
   if (end.how === 'aborted' && (end.fault === null || end.reason !== 'game-fault')) {
     return { step: run.steps.length, message: `the match was aborted (${end.reason}): a rules function returned something the host refuses` };
@@ -299,10 +320,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * `validate` and the schemas are total (engine contract, section 3, rule 6): whatever they are
- * given, they answer and never throw. Tried on every state of the match with values no client should
- * send, with every action the match saw and each of them with a part missing, and then with actions
- * generated by fast-check, which also shrinks a failure to a small one.
+ * `validate`, `defaultAction` and the schemas are total (engine contract, section 3, rule 6):
+ * whatever they are given, they answer and never throw. `validate` is tried on every state of the
+ * match with values no client should send, with every action the match saw and each of them with a
+ * part missing, and then with actions generated by fast-check, which also shrinks a failure to a
+ * small one. `defaultAction` is asked on every state for every seat of the open decision: it gives
+ * null, or an action the schema and `validate` accept (section 7). The kit's matches seldom reach
+ * it otherwise, because a bot that answers in time never needs it.
  */
 async function validate<G extends GameTypes>(c: Case<G>): Promise<Problem | null> {
   const { def, baseline: run } = c;
@@ -335,15 +359,46 @@ async function validate<G extends GameTypes>(c: Case<G>): Promise<Problem | null
     }
     const raw = verdictOf(step, seat, action, 'the value');
     if (raw !== null) return raw;
-    const accepted = (parsed['issues'] === undefined || parsed['issues'] === null) && 'value' in parsed;
-    return accepted ? verdictOf(step, seat, parsed['value'], 'the schema\'s output') : null;
+    return accepted(parsed) ? verdictOf(step, seat, parsed.value, 'the schema\'s output') : null;
+  };
+
+  const accepted = (parsed: unknown): parsed is { value: unknown } =>
+    isRecord(parsed) && (parsed['issues'] === undefined || parsed['issues'] === null) && 'value' in parsed;
+  /** What the host plays for a seat that ran out of time. */
+  const defaultOf = (step: number, seat: Seat): Problem | null => {
+    const asked = `for seat ${seat} on the decision after step ${step}`;
+    let action: unknown;
+    try {
+      action = def.defaultAction(viewOf(step, seat), seat);
+    } catch (error) {
+      return { step, message: `defaultAction threw ${asked}: ${String(error)}` };
+    }
+    c.stats.defaults++;
+    if (action === null) return null;
+    if (action === undefined) return { step, message: `defaultAction gave undefined ${asked}; it gives an action, or null to pass` };
+    let parsed: unknown;
+    try {
+      parsed = def.actionSchema['~standard'].validate(action);
+    } catch (error) {
+      return { step, message: `the action schema threw on ${show(action)}, which defaultAction gave ${asked}: ${String(error)}` };
+    }
+    if (!accepted(parsed)) return { step, message: `defaultAction gave ${show(action)} ${asked}, which the action schema refuses` };
+    let verdict: unknown;
+    try {
+      verdict = def.validate(viewOf(step, seat), seat, parsed.value);
+    } catch (error) {
+      return { step, message: `validate threw on ${show(action)}, which defaultAction gave ${asked}: ${String(error)}` };
+    }
+    if (isRecord(verdict) && verdict['ok'] === true) return null;
+    const code = isRecord(verdict) && typeof verdict['code'] === 'string' ? verdict['code'] : show(verdict);
+    return { step, message: `defaultAction gave ${show(action)} ${asked}, which validate refuses (${code})` };
   };
 
   const seen = run.steps.flatMap((record) => record.batch.map((move) => move.action as unknown));
   const known = [...new Map(seen.map((action) => [fingerprint(action), action])).values()].slice(0, 50);
   const early = withAmbient(PINNED, (): Problem | null => {
-    const thrown = run.faults.find((fault) => fault.fn === 'validate');
-    if (thrown !== undefined) return { step: thrown.step, message: `validate threw during the match: ${thrown.message}` };
+    const thrown = run.faults.find((fault) => fault.fn === 'validate' || fault.fn === 'defaultAction');
+    if (thrown !== undefined) return { step: thrown.step, message: `${thrown.fn} threw during the match: ${thrown.message}` };
     for (const value of AWKWARD) {
       try {
         const result: unknown = def.optionsSchema['~standard'].validate(value);
@@ -359,6 +414,11 @@ async function validate<G extends GameTypes>(c: Case<G>): Promise<Problem | null
     }) : []));
     for (let step = 0; step < run.states.length; step++) {
       c.cursor.step = step;
+      const open = def.decision(run.states[step]);
+      for (const seat of open === null ? [] : open.seats) {
+        const found = defaultOf(step, seat);
+        if (found !== null) return found;
+      }
       for (const { seat } of c.seats) {
         for (const value of [...AWKWARD, ...known, ...partial]) {
           const found = tryAction(step, seat, value);
@@ -394,9 +454,17 @@ async function validate<G extends GameTypes>(c: Case<G>): Promise<Problem | null
   return null;
 }
 
-/** No bot of the entry fails or is refused: the host counts either as an incident (spec FR-026). */
+/**
+ * No bot of the entry fails or is refused: the host counts either as an incident (spec FR-026). A
+ * bot answers with an action or with null; `undefined` is neither. That every bot of the entry sat
+ * in some match of the run is checked once for the whole run, in `checkGameProperties`.
+ */
 function bots<G extends GameTypes>(c: Case<G>): Problem | null {
   const { def, baseline: run } = c;
+  const silent = run.botCalls.find((call) => call.action === undefined && call.error === undefined);
+  if (silent !== undefined) {
+    return { step: silent.step, message: `bot "${silent.bot}" in seat ${silent.seat} answered undefined to the decision after step ${silent.step}; a bot answers with an action, or null to pass` };
+  }
   const told = (step: number, seat: Seat): Problem | null => {
     const call = run.botCalls.find((made) => made.step === step && made.seat === seat);
     if (call === undefined) return { step, message: `the bot in seat ${seat} gave no usable answer to the decision after step ${step}` };
@@ -437,10 +505,18 @@ function frozenArguments<G extends GameTypes>(c: Case<G>): Problem | null {
 
 /**
  * Non-interference (engine contract, section 6, rule 2). On every state of the match, for every
- * seat and the spectator, the game gives a state that viewer must not be able to tell from the real
- * one. Its view and the decision must be the same for both. When the game says the difference stays
- * hidden through the next step, and the batch the match resolved next is legal in both, the events
- * addressed to the viewer, its view after the step and the decision after it must be the same too.
+ * seat and the spectator, the game gives states that viewer must not be able to tell from the real
+ * one, three for each. Its view and the decision must be the same for both. When the game says the
+ * difference stays hidden through the next step, and the batch the match resolved next is legal in
+ * both, the events addressed to the viewer, its view after the step and the decision after it must
+ * be the same too.
+ *
+ * What this does not catch: the same batch is resolved on both states, so the two differ in hidden
+ * state only, never in a hidden action of the step itself. An event that gives away an action of its
+ * own step to someone who must not learn it (a face-down bid sent to everyone) is the same on both
+ * sides and passes. The hook that varies the batch is a later addition to the contract (tasks T051
+ * and T052). Until then a game whose actions stay hidden after they resolve needs a test of its own
+ * with a scripted seat, which reads what that seat and the others were sent (`messagesFor`).
  */
 function nonInterference<G extends GameTypes>(c: Case<G>): Problem | null {
   const { def, testing, baseline: run } = c;
@@ -451,30 +527,33 @@ function nonInterference<G extends GameTypes>(c: Case<G>): Problem | null {
     const record = run.steps[step];
     for (const [index, viewer] of c.viewers.entries()) {
       const who = nameOf(viewer);
-      const variant = testing.hiddenVariant(state, viewer, createRng(deriveSeed(c.seed, D_VARIANT, step, index)));
-      if (variant === null) continue;
-      c.stats.variants++;
-      if (difference(state, variant.state) === null) {
-        return { step, message: `hiddenVariant gave ${who} the state itself after step ${step}; a variant differs in something that viewer must not see` };
-      }
-      const view = difference(def.view(state, viewer), def.view(variant.state, viewer));
-      if (view !== null) return { step, message: `${who} can tell the state after step ${step} from its hidden variant: its view differs at ${view}` };
-      const decision = difference(def.decision(state), def.decision(variant.state));
-      if (decision !== null) return { step, message: `the decision after step ${step} tells the state from the hidden variant of ${who}: it differs at ${decision}` };
+      for (let draw = 0; draw < VARIANT_DRAWS; draw++) {
+        const variant = testing.hiddenVariant(state, viewer, createRng(deriveSeed(c.seed, D_VARIANT, step, index * VARIANT_DRAWS + draw)));
+        if (variant === null) continue;
+        c.stats.variants++;
+        if (difference(state, variant.state) === null) {
+          return { step, message: `hiddenVariant gave ${who} the state itself after step ${step}; a variant differs in something that viewer must not see` };
+        }
+        const view = difference(def.view(state, viewer), def.view(variant.state, viewer));
+        if (view !== null) return { step, message: `${who} can tell the state after step ${step} from its hidden variant: its view differs at ${view}` };
+        const decision = difference(def.decision(state), def.decision(variant.state));
+        if (decision !== null) return { step, message: `the decision after step ${step} tells the state from the hidden variant of ${who}: it differs at ${decision}` };
 
-      if (!variant.throughNextStep || record === undefined) continue;
-      if (!record.batch.every((move) => legal(state, move.seat, move.action) && legal(variant.state, move.seat, move.action))) continue;
-      c.cursor.step = step + 1;
-      const real = applyStep(def, run.config, state, record);
-      const other = applyStep(def, run.config, variant.state, record);
-      const through = `the variant said to stay hidden from ${who} through step ${step + 1}`;
-      const events = difference(eventsFor(real.events, viewer), eventsFor(other.events, viewer));
-      if (events !== null) return { step: step + 1, message: `${through}, but the events of that step sent to ${who} differ at ${events}` };
-      const after = difference(def.view(real.state, viewer), def.view(other.state, viewer));
-      if (after !== null) return { step: step + 1, message: `${through}, but its view after that step differs at ${after}` };
-      const next = difference(def.decision(real.state), def.decision(other.state));
-      if (next !== null) return { step: step + 1, message: `${through}, but the decision after that step differs at ${next}` };
-      c.cursor.step = step;
+        if (!variant.throughNextStep || record === undefined) continue;
+        if (!record.batch.every((move) => legal(state, move.seat, move.action) && legal(variant.state, move.seat, move.action))) continue;
+        c.cursor.step = step + 1;
+        c.stats.through++;
+        const real = applyStep(def, run.config, state, record);
+        const other = applyStep(def, run.config, variant.state, record);
+        const through = `the variant said to stay hidden from ${who} through step ${step + 1}`;
+        const events = difference(eventsFor(real.events, viewer), eventsFor(other.events, viewer));
+        if (events !== null) return { step: step + 1, message: `${through}, but the events of that step sent to ${who} differ at ${events}` };
+        const after = difference(def.view(real.state, viewer), def.view(other.state, viewer));
+        if (after !== null) return { step: step + 1, message: `${through}, but its view after that step differs at ${after}` };
+        const next = difference(def.decision(real.state), def.decision(other.state));
+        if (next !== null) return { step: step + 1, message: `${through}, but the decision after that step differs at ${next}` };
+        c.cursor.step = step;
+      }
     }
   }
   return null;
@@ -542,30 +621,51 @@ export async function checkGameProperties<G extends GameTypes>(
   const matches = config.matches ?? 2;
   if (!Number.isInteger(matches) || matches < 1) throw new KitError('The kit plays at least one match per table.');
   const replay = config.replay ?? null;
+  const command = config.command ?? 'bun run test';
   if (replay !== null && config.tables[replay.table] === undefined) throw new KitError(`The case to replay names table ${replay.table}, which this run does not have.`);
 
   const def = entry.definition;
   const game = { id: def.id, rulesVersion: def.rulesVersion };
   const wanted = PROPERTIES.filter((name) => (config.only ?? PROPERTIES).includes(name) && (replay === null || replay.property === name));
   const checked = Object.fromEntries(PROPERTIES.map((name) => [name, 0])) as Record<PropertyName, number>;
-  const stats = { variants: 0, publicParts: 0 };
+  const stats = { variants: 0, through: 0, publicParts: 0, defaults: 0 };
   const failures: KitFailure[] = [];
   const botIds = Object.keys(entry.bots);
+  if (botIds.length === 0) throw new KitError('The entry has no bot to seat.');
+  const sat: Record<string, number> = Object.fromEntries(botIds.map((id) => [id, 0]));
+  // Every bot of the entry gets to play. The bots are dealt to the seats in turn, and each match
+  // goes on where the one before it stopped, from a start the run seed picks. So a run with at least
+  // as many seats as the entry has bots seats every one of them. Where a match's turn begins depends
+  // on the tables and matches before it, not on what they found.
+  const dealFrom = createRng(deriveSeed(config.seed, D_BOTS)).int(botIds.length);
+  const seatsBefore = (tableIndex: number, match: number): number =>
+    config.tables.slice(0, tableIndex).reduce((sum, earlier) => sum + earlier.teams.length * matches, 0) + match * config.tables[tableIndex]!.teams.length;
+  let complete = true;
 
   for (const [tableIndex, table] of config.tables.entries()) {
     if (replay !== null && replay.table !== tableIndex) continue;
     for (let match = 0; match < (replay === null ? matches : 1); match++) {
       const open = wanted.filter((name) => !failures.some((failure) => failure.property === name));
-      if (open.length === 0) break;
+      if (open.length === 0) {
+        complete = false;
+        break;
+      }
       const seed = replay === null ? deriveSeed(config.seed, D_MATCH, tableIndex, match) : replay.seed;
-      // Every bot of the entry gets to play: they are dealt to the seats from a start the seed picks.
-      const first = createRng(deriveSeed(seed, D_BOTS)).int(botIds.length);
+      // A replayed case is dealt as the run dealt it: its place in the run is found from its seed.
+      // A seed the run would not have played gets a start of its own.
+      let first = (dealFrom + seatsBefore(tableIndex, match)) % botIds.length;
+      if (replay !== null) {
+        const played = Array.from({ length: matches }, (_, index) => index).find((index) => deriveSeed(config.seed, D_MATCH, tableIndex, index) === seed);
+        first = played === undefined ? createRng(deriveSeed(seed, D_BOTS)).int(botIds.length) : (dealFrom + seatsBefore(tableIndex, played)) % botIds.length;
+      }
       const input: PlayInput<G> = {
         table, seed,
         bots: botIds.map((_, index) => botIds[(first + index) % botIds.length]!),
         settings: { snapshotEvery: 5, ...config.settings },
+        ...(config.clock === undefined ? {} : { clock: config.clock }),
       };
       const baseline = withAmbient(PINNED, () => playMatch(entry, input));
+      for (const { occupant } of baseline.config.seats) if (occupant.kind === 'bot') sat[occupant.bot] = (sat[occupant.bot] ?? 0) + 1;
       const seats = baseline.config.seats.map(({ seat, team }) => ({ seat, team }));
       const c: Case<G> = {
         entry, def, testing, config, seed, input, baseline, seats,
@@ -579,12 +679,28 @@ export async function checkGameProperties<G extends GameTypes>(
         failures.push({
           property, game, table: table.label, tableIndex, options: baseline.config.options,
           seats: seats.length, teams: seats.map(({ team }) => team), seed, step: problem.step, message: problem.message,
-          reproduce: reproduceCommand({ property, table: tableIndex, seed }, config.command ?? 'bun run test'),
+          reproduce: reproduceCommand({ property, table: tableIndex, seed }, command),
+          reproducePowerShell: reproducePowerShell({ property, table: tableIndex, seed }, command),
         });
       }
     }
   }
-  return { game, failures, failed: failures.map((failure) => failure.property), checked, variants: stats.variants, publicParts: stats.publicParts, replay };
+
+  // A bot that sat in no match was not checked at all. Said of the whole run, once it was played
+  // through; a replayed case is one match and says nothing about the others.
+  const unseated = botIds.filter((id) => sat[id] === 0);
+  if (replay === null && complete && wanted.includes('bots') && unseated.length > 0 && !failures.some((failure) => failure.property === 'bots')) {
+    const seated = botIds.filter((id) => sat[id]! > 0).map((id) => `"${id}" in ${sat[id]} ${sat[id] === 1 ? 'seat' : 'seats'}`).join(', ');
+    failures.push({
+      property: 'bots', game, table: 'the whole run', tableIndex: -1, options: null, seats: 0, teams: [], seed: config.seed, step: 0,
+      message: `${unseated.map((id) => `bot "${id}"`).join(' and ')} of the entry sat in no match of this run, which seated ${seated}; a run needs at least as many seats as the entry has bots`,
+      reproduce: command, reproducePowerShell: command,
+    });
+  }
+  return {
+    game, failures, failed: failures.map((failure) => failure.property), checked,
+    variants: stats.variants, throughNextStep: stats.through, publicParts: stats.publicParts, defaultActions: stats.defaults, bots: sat, replay,
+  };
 }
 
 /** The whole report as text: every failure with its reproduce line. */
@@ -604,6 +720,8 @@ export async function runGameProperties<G extends GameTypes>(
   let chosen = config;
   const environment = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
   const named = environment?.[REPLAY_VARIABLE];
+  // `replay: null` asks for the whole run whatever the environment says: the kit's own tests use it,
+  // so that the reproduce line of one of them does not narrow the others.
   if (config.replay === undefined && named !== undefined && named !== '') {
     const replay = parseReplay(named);
     if (replay === null) throw new KitError(`${REPLAY_VARIABLE} is "${named}"; it names a case as <property>:<table>:<seed>.`);
