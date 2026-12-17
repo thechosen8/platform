@@ -200,6 +200,17 @@
         "@types/node": "26.6.12",
       },
     },
+    "packages/protocol": {
+      "name": "@chosen8/protocol",
+      "version": "0.1.0",
+      "dependencies": {
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@chosen8/engine": "0.1.0",
+        "@types/node": "26.6.12",
+      },
+    },
     "packages/ui-kit": {
       "name": "@chosen8/ui-kit",
       "version": "0.1.0",
@@ -260,6 +271,8 @@
     "@chosen8/games-registry": ["@chosen8/games-registry@workspace:packages/games-registry"],
 
     "@chosen8/platform": ["@chosen8/platform@workspace:packages/platform"],
+
+    "@chosen8/protocol": ["@chosen8/protocol@workspace:packages/protocol"],
 
     "@chosen8/refbid-bots": ["@chosen8/refbid-bots@workspace:games/refbid/bots"],
 

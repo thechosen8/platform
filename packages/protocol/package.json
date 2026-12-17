@@ -1,0 +1,25 @@
+{
+  "name": "@chosen8/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The match realtime protocol and the room HTTP payloads, version 1, as Zod schemas and generated JSON Schema. Imports nothing of the repository.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./json-schema": "./src/json-schema.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --config ../../packages/config/vitest.config.ts",
+    "test:bun": "bun test",
+    "schema:generate": "node scripts/schema.ts --write",
+    "schema:check": "node scripts/schema.ts --check && bun scripts/schema.ts --check"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@chosen8/engine": "0.1.0",
+    "@types/node": "26.6.12"
+  }
+}
