@@ -12,9 +12,9 @@ Make matches playable live. The server gains a `MatchRoom` shell around 002's pu
 
 **Language/Version**: TypeScript strict on Bun and Node 24 (server); SvelteKit with Svelte 5 (web).
 
-**Primary Dependencies**: Hono WebSocket helpers per runtime (via 001's adapter), Drizzle ORM, `ioredis`, Zod, `ulid` (or an in-house ULID; decide at install), SvelteKit, Playwright (tests). Versions confirmed at install.
+**Primary Dependencies**: Hono WebSocket helpers per runtime (via 001's adapter), Drizzle ORM, `ioredis`, Zod 4 (with its JSON Schema export), SvelteKit, Playwright (tests). No new library: match ids are made in-house (R16). Versions as installed by 001 and 003.
 
-**Storage**: PostgreSQL (`matches`, `match_seats`, `match_steps`, `match_leaves`, `match_snapshots`); Redis (room lease, pending submissions, rate-limit buckets).
+**Storage**: PostgreSQL (`matches`, `match_seats`, `match_steps`, `match_leaves`, `match_snapshots`); Redis (room lease, pending submissions, connect tickets, rate-limit buckets).
 
 **Testing**: Vitest (Node, two workers) for lobby reducer, room shell with fake I/O, protocol schemas; integration tests on Bun and Node with scripted WebSocket clients against PostgreSQL and Redis (8 clients play, kill a client and resync, kill the server and resume); a leak inspector that records every outgoing frame over 100 matches; Playwright with one browser, 8 contexts, one worker.
 
@@ -45,6 +45,8 @@ Make matches playable live. The server gains a `MatchRoom` shell around 002's pu
 
 Post-design re-check (after Phase 1): unchanged. Chat content is gated on the spec's open question; until answered, only quick phrases ship, which keeps principle VIII satisfied either way.
 
+Re-check when the feature was tasked (2026-12-17, lead): unchanged, against 002 as built. The protocol contract is now version 1 and carries the host's messages unchanged, so principle II rests on the host's own tests plus the leak inspector here. Principle III gained a rule: a room is made only for an entry offered to players, or for a tool entry when `ROOM_TOOL_GAMES` is set (R15), and a game's interface is reached through its own entry point of the registry (R17). Principle VI: the reference game stays a fixture and is not offered on the live site unless the owner decides otherwise.
+
 ## Project Structure
 
 ### Documentation (this feature)
@@ -65,12 +67,14 @@ specs/004-live-play/
 
 ```text
 packages/
-  protocol/src/{match,errors,index}.ts      # Zod schemas for envelopes and messages
+  protocol/src/{match,http,errors,phrases,index}.ts   # Zod schemas for envelopes, messages and HTTP payloads
+  protocol/schema/{match,http}.json         # generated JSON Schema, committed and checked (FR-014b)
   db/src/schema/matches.ts                  # matches, match_seats, match_steps, match_leaves, match_snapshots
   db/drizzle/                               # new migration
   platform/src/lobby.ts                     # pure lobby reducer
   platform/src/room-codes.ts                # code alphabet, generation
-  games-registry/src/index.ts               # refbid already registered (002); adds UI lookup
+  platform/src/ids.ts                       # ULID for match ids (R16)
+  games-registry/src/ui.ts                  # entry point `./ui`: game id and version to a lazy import of its interface (R17)
   ui-kit/src/match/{MatchShell,SeatBar,Clock,ChatPanel}.svelte
   ui-kit/src/match/socket.ts                # client connection: ids, resend, backoff, clock offset
 games/
@@ -80,9 +84,12 @@ apps/
   server/src/match/directory.ts             # Redis lease, connect URL
   server/src/match/recovery.ts              # boot recovery of running matches
   server/src/match/persistence.ts           # step, leave, snapshot, seats, pending submissions
-  server/src/match/spectators.ts            # delay buffer
+  server/src/match/spectators.ts            # held spectator messages and the released picture (R18)
+  server/src/match/bots.ts                  # carries out `runBot` (R19)
+  server/src/match/tickets.ts               # connect tickets in Redis (R14)
+  server/src/match/manager.ts               # the rooms this process holds; creation, lookup, shutdown
   server/src/routes/rooms.ts                # POST /api/rooms, GET /api/rooms/:code
-  server/src/routes/matches.ts              # connect, replay
+  server/src/routes/matches.ts              # connect (ticket), replay, schema documents
   server/src/ws/match-gateway.ts            # upgrade, auth, origin, frame cap, heartbeat, backpressure
   server/test/live/                         # scripted-client integration tests (both runtimes)
   web/src/routes/play/new/

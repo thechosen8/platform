@@ -6,7 +6,15 @@
 
   let session: MatchSession | null = $state(null);
 
-  function start(mode: Mode, seed: number = newSeed()): void {
+  /** A sky can be asked for by its seed: `?seed=<number>` (used by the browser check to repeat a run). */
+  function seedFromUrl(): number | null {
+    const raw = new URLSearchParams(window.location.search).get('seed');
+    if (raw === null || !/^\d{1,10}$/.test(raw)) return null;
+    const n = Number(raw);
+    return n <= 0xffffffff ? n : null;
+  }
+
+  function start(mode: Mode, seed: number = seedFromUrl() ?? newSeed()): void {
     session?.dispose();
     session = new MatchSession(mode, seed);
     window.scrollTo(0, 0);

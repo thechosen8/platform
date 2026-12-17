@@ -116,14 +116,21 @@ export interface GameEntry<G extends GameTypes> {
   readonly definition: GameDefinition<G>;
   readonly bots: Readonly<Record<string, BotDefinition<G>>>;   // at least one
   readonly standInBot: string;   // key of `bots`: plays for an absent player and takes over a seat that was left
+  // Who the entry is for. Absent means `'players'`. An entry for `'tools'` (a prototype, a reference
+  // game) is registered for the simulator and the property kit: a shell offers, matches and lists
+  // only entries for players. `checkConfig`, the host, the kit and the simulator ignore the member,
+  // so a tool can start a match of any entry.
+  readonly audience?: 'players' | 'tools';
 }
 
 /** Hooks for the property kit. Exported from the rules package next to the definition; never registered. */
 export interface GameTesting<G extends GameTypes> {
   // A different state that `viewer` must not be able to tell from `state`, or null when the state
   // hides nothing from that viewer. `throughNextStep` says whether the difference also stays hidden
-  // from that viewer in everything the next step sends it.
-  hiddenVariant(state: G['state'], viewer: Seat | 'spectator', rng: Rng):
+  // from that viewer in everything the next step sends it. A game whose state hides nothing from
+  // anyone (every view is the whole state) leaves the hook out; that is the same as answering null
+  // for every state and viewer.
+  hiddenVariant?(state: G['state'], viewer: Seat | 'spectator', rng: Rng):
     { state: G['state']; throughNextStep: boolean } | null;
   // The parts of a view that setup generated from public randomness.
   publicParts?(view: G['view']): unknown;
@@ -285,7 +292,7 @@ Rules that keep it that way:
 
 - **`outcome(state)` works on every state.** It returns the ranking the match would have if it stopped now. The host uses it when `decision` returns `null`, when the match cap is reached, and when no human is left. This replaces v0's `outcome` that returned `null` until the end and the separate `adjudicate`. `decision(state) === null` is the only sign that a match is over.
 - **A valid outcome** has exactly one placement per seat. Places are 1-based and tied seats share a place: a seat's place is 1 plus the number of seats placed strictly better, which gives 1, 2, 2, 4. Teammates always share a place, so two teams of four finish 1, 1, 1, 1, 5, 5, 5, 5. `checkOutcome` tests this; the host runs it on every outcome it uses. It never throws, accepts the placements in any order, and refuses with one of four codes, checked in this order: `OUTCOME_SHAPE` (not `{ placements, reason }` with whole-number places from 1), `OUTCOME_SEATS` (a seat missing, repeated or unknown), `OUTCOME_TEAMS` (teammates with different places), `OUTCOME_PLACES` (a place that is not 1 plus the number of seats placed strictly better).
-- **`reason`** is a short code chosen by the game (`'complete'`, `'deck-empty'`). How the host ended the match (played to the end, cap, everyone left) is recorded separately by the host.
+- **`reason`** is a short code chosen by the game (`'complete'`, `'deck-empty'`). For a state whose decision is not `null`, it is the game's code for a match that stopped before its end (both registered games answer `'unfinished'`). How the host ended the match (played to the end, cap, everyone left) is recorded separately by the host.
 - **Leavers are the host's business.** A game ranks every seat by its position in the game. The host then moves the seats whose players left below the others (host contract, "Final placements"). A game has no hook for a player leaving: the stand-in bot plays the seat on, so the game's state is the same whether or not someone left. v0's `seatLeft` is removed (section 12).
 - **Facts.** `facts(state, outcome)` returns one plain-JSON entry per seat, indexed by seat, from the final state and the final outcome (after the host's leaver rule). It is called once when the match ends. A game that wants a fact about the course of the match (a longest streak, the most spaces held at once) keeps what it needs in its state as it goes. Facts describe the seat; who controlled the seat at the end is in the host's result.
 - **Recomputable.** The final state follows from `MatchConfig` and the stored steps through `initialState` and `applyStep`, and outcome and facts follow from the final state and the stored leave records. So the same stored match always gives the same result, on any day.
@@ -295,7 +302,7 @@ Rules that keep it that way:
 
 - **Identity.** A game at one rules version is `(id, rulesVersion)`. `MatchConfig` carries both, so every stored match names the exact rules it was played under.
 - **Frozen.** A published version never changes its behaviour: for the same config and steps, `setup`, `decision`, `resolve`, `view`, `outcome`, `facts` and `maxSteps` give the same results forever, and `validate` accepts and rejects the same actions. A change to a rule, a number or the shape of state, view or events is a new version. Refactoring that changes no result is allowed.
-- **How freezing is checked.** Each published version ships golden replays made by the simulator: a config, its steps, and the expected hash of the state after every step, of the events, and the expected outcome and facts. A check replays them on every change and nightly, on both runtimes. Any difference fails.
+- **How freezing is checked.** Each published version ships golden replays made by the simulator: a config, the version's `maxSteps` for it, its steps, and what the rules must give again. Before the first step and after every step that is the hash of the state, one hash over every viewer's view (each seat in order, then the spectator) and the hash of the decision; for every step the hash of its events; at the end the outcome and the facts. A check replays them on every change and nightly, on both runtimes. Any difference fails, and the first one is named with its step. So a golden replay holds `setup`, `resolve`, `view`, `decision`, `maxSteps`, `outcome` and `facts` for the matches it records. It does not hold `validate` or `defaultAction`: a replay hands the rules the actions that were accepted and never asks which others would have been; those two stay with the property kit and the review of a change.
 - **A replay** is `{ config, steps }`, where a step is `{ step, batch }`. `initialState` and `applyStep` rebuild every state and every event. They are the same functions the host uses, so a replay cannot drift from live play. A stored match is `{ config, steps, leaves }`: the play needs only the config and the steps, and the final placements also need the leave records (section 8). Stored options are passed to `setup` as stored and stored actions to `resolve` as stored; neither is parsed again.
 - **Drafts.** Before a game's first publication its rules may change freely and carry no version history. Publication makes the current rules version 1.
 - **Which version a match uses.** A new match takes the newest published version. A running match keeps its version through restarts and deploys; the host looks the definition up by `(gameId, rulesVersion)` from the config. A version stays in the registry as long as any stored match names it.
@@ -308,7 +315,7 @@ Rules that keep it that way:
 | Property | Needs from the game |
 |---|---|
 | Determinism, round trip with reordered keys, resume from a snapshot, termination, valid outcome, robust `validate`, bots never rejected | Only the `GameEntry` |
-| Non-interference | `GameTesting.hiddenVariant` (return `null` if the state hides nothing); `GameTesting.hiddenBatch` when an action stays hidden after it resolves |
+| Non-interference | `GameTesting.hiddenVariant` (return `null` for a state that hides nothing from that viewer; a game whose state never hides anything leaves the hook out, and the kit then counts 0 variants); `GameTesting.hiddenBatch` when an action stays hidden after it resolves |
 | Public-seed independence | `GameTesting.publicParts`, when setup uses `publicRng` |
 
 That submissions stay hidden until they resolve is a property of the host, tested once on the host, for every game at the same time.
@@ -319,11 +326,12 @@ None of the three needs anything from the engine beyond the types above.
 
 ### Lanternreach: eight seats, hidden simultaneous orders
 
-The rules core in `games/conquest/rules` predates the contract. The wrapper `games/conquest/rules/src/game.ts` maps it like this:
+The rules core in `games/conquest/rules` predates the contract. The wrapper `games/conquest/rules/src/game.ts` maps it like this. It was built as the prototype `('conquest-prototype', 1)` in wave 6 (#39), registered with `audience: 'tools'`; the finished game is 008's own entry `('conquest', 1)`. What had to be adapted, and the gaps found, are in [contract-fit-lanternreach.md](../contract-fit-lanternreach.md).
 
 | Member | Lanternreach |
 |---|---|
-| Types | state and view `MatchState`, action `Orders`, event `TideEvent`, options `{}`, facts as 008 defines them |
+| Types | state and view `MatchState`, action `Orders`, event `TideEvent`, options `{}`, facts as 008 defines them (the prototype has no `facts` member; they are 008's T059) |
+| `actionSchema`, `optionsSchema` | Written by hand in the wrapper. The action schema hands on a new value with the four members of `Orders` and only whole numbers (a missing list is the empty list, a missing rekindle is `null`, `-0` becomes `0`, unknown keys are dropped) and leaves every range to `validate`. The options schema takes the empty object and nothing else. |
 | `seats`, `teams` | `{ min: 8, max: 8 }`, `'ffa'`; the lobby fills empty seats with bots |
 | `setup` | `createMatch(input.publicRng.int(2 ** 32))`. The map is public, so its seed comes from the public source. `secretRng` is not used: the base game has no hidden draws. |
 | `decision` | `null` when `isOver(state)`, otherwise `{ seats: [0..7], resolveWhen: 'all', revisable: true }` |
@@ -331,8 +339,8 @@ The rules core in `games/conquest/rules` predates the contract. The wrapper `gam
 | `validate` | `validateOrders(view, seat, orders)`; its `order` and `message` go into `detail` |
 | `defaultAction` | `null`: a guild whose bot fails does nothing this Tide. A player who runs out of time is played by the stand-in (008 FR-007) |
 | `resolve` | `resolveTide(state, ordersBySeat)` with a missing seat as no orders; every event `to: 'all'`; `rng` unused |
-| `outcome` | `ranking(state)`, which already works mid-match |
-| `maxSteps` | `matchTides(params)`, 16 in the base game |
+| `outcome` | `ranking(state)`, which already works mid-match, as seat and place; reason `'tides-complete'` for a finished match and `'unfinished'` before |
+| `maxSteps` | `matchTides(params)`, 16 in the base game (the prototype plays `DEFAULT_PARAMS` only) |
 | `clockPresets` | `standard: { turnMs: 75000, firstTurnMs: 90000, bankMs: 0, incrementMs: 0 }` from RULES.md's Plan times |
 | Entry | bots `expander`, `balanced`, `cautious` calling `decideOrders(view, seat, name, rng)`; `standInBot: 'balanced'` |
 
@@ -342,9 +350,9 @@ Fit points found while writing this, for the wrapper and for 008 (no rule change
 
 1. The core's `resolveTide` validates again and throws on an illegal order. It cannot throw under the host, because every order was validated against the same state.
 2. `MatchState.seed` is the map seed. Under this contract it is drawn from `publicRng`, so it is public by construction, and the match seed is nowhere in the state.
-3. `createMap` computes shard positions with `Math.cos` and `Math.sin`, which rule 5 of section 3 does not allow into state unrounded. If the Bun and Node hashes ever differ for Lanternreach, this is the first place to look. 008 should snap the positions to a grid in `createMap` or leave them out of the state before version 1 is published.
+3. `createMap` computes shard positions with `Math.cos` and `Math.sin`, which rule 5 of section 3 does not allow into state unrounded. Closed by 008's T087: `createMap` rounds them to four decimals, and the prototype's hash files are identical on Bun and Node.
 4. The core's own bot runner seeds bots from `state.seed`. On the platform bots get the engine's `rng`; the old helper stays a simulator and demo tool.
-5. Spec Story 5's check "the same seed gives the same final scores through the wrapper and through the old runner" cannot hold as written, because the bots now draw from another generator. The check that can hold: the same map seed and the same recorded orders give the same final state.
+5. Spec Story 5's check "the same seed gives the same final scores through the wrapper and through the old runner" cannot hold as written, because the bots now draw from another generator. The check that can hold, and the one that was built: the same map seed and the same recorded orders give the same state after every Tide, the same events and the same ranking.
 
 ### Refbid: the reference game, two variants
 
@@ -417,6 +425,12 @@ Added from the review of the property kit (PR #32, 2026-12-17, lead, additive):
 - **The host enforces rule 7 of section 3** (host contract, sections 9 and 14): a match that has resolved `maxSteps(setup)` steps and still has a decision is ended as a game fault.
 - **`hostGameState`** and **`DEFAULT_HOST_SETTINGS`** are exported for tools (host contract, sections 12 and 14).
 
+Added when the first real game was fitted to the contract (PR #39, 2026-12-17, lead, additive; the gaps are numbered as in [contract-fit-lanternreach.md](../contract-fit-lanternreach.md)):
+
+- **`GameEntry.audience`** (gap 1). Nothing in an entry said that it must not be offered to players, and the registry holds a reference game and a prototype beside the games to come. Absent means `'players'`, so an entry written before this behaves as before. Both entries registered today say `'tools'`; the registry's `offeredGames()` gives a shell the entries for players.
+- **`GameTesting.hiddenVariant` is optional** (gap 3). A game whose state hides nothing had to write a function that returns `null`. A hook that is given is used as before.
+- **What `Outcome.reason` is for a state that is not final** (gap 4, section 8). Wording only.
+
 ## 13. Left for later, additively
 
 - A decision with one seat on the clock and others able to interrupt at the same moment.
@@ -424,3 +438,5 @@ Added from the review of the property kit (PR #32, 2026-12-17, lead, additive):
 - Schemas for views and events, for clients that generate types in another language.
 - Per-game checks on seat and team layout beyond the seat range and the team mode.
 - `decisionAgreement` for 007. It runs a bot, so it belongs on the `GameEntry`, not on the definition.
+- The action schema's issues in a refusal. Today a submission that the schema refuses is answered `INVALID_ACTION` with nothing else; the host could put the issues (message and path, plain JSON) into the reply's existing optional `detail`. They are computed from the client's own submission, so nothing can leak. For 004's clients that do not run the rules (gap 2 of the fit note).
+- A part of a view that never changes, sent once. Lanternreach sends its 4.8 kB map in every view after every Tide. Whether a separate static view is worth it is for 004 to measure (gap 5).

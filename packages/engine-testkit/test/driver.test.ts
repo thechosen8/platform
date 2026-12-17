@@ -1,11 +1,11 @@
 // The match driver (tasks T029): whole matches through the real host with simulated time.
 // The file runs unchanged under Vitest on Node and under `bun test`.
-import { checkConfig, checkOutcome, hostSync } from '@chosen8/engine';
+import { DEFAULT_HOST_SETTINGS, checkConfig, checkOutcome, hostGameState, hostSync } from '@chosen8/engine';
 import type { GameEntry } from '@chosen8/engine';
 import { refbid, refbidTable } from '@chosen8/refbid-rules';
 import type { RefbidEvent, RefbidTypes, RefbidView } from '@chosen8/refbid-rules';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, DriverError, START_TIME, matchConfig, messagesFor, playMatch, resumeMatch, stateHash } from '../src/index.ts';
+import { DriverError, START_TIME, matchConfig, messagesFor, playMatch, resumeMatch, stateHash } from '../src/index.ts';
 import type { Script } from '../src/index.ts';
 import { neverEnds } from './broken-games/never-ends.ts';
 import { refbidEntry } from './tables.ts';
@@ -29,7 +29,7 @@ describe('matchConfig', () => {
     expect(config.seed).toBe(SEED);
     expect(config.standInBot).toBe('heuristic');
     expect(config.clock).toEqual(refbid.clockPresets['standard']);
-    expect(config.settings).toEqual(DEFAULT_SETTINGS);
+    expect(config.settings).toEqual(DEFAULT_HOST_SETTINGS);
 
     const free = matchConfig(refbidEntry, { table: refbidTable('sealed', 3), seed: SEED });
     expect(free.options).toEqual({ variant: 'sealed', teams: false });
@@ -73,10 +73,10 @@ describe('playMatch', () => {
       expect(run.steps.map((record) => record.step)).toEqual(Array.from({ length: steps }, (_, index) => index + 1));
       expect(run.states).toHaveLength(steps + 1);
       expect(run.events).toHaveLength(steps);
-      expect(run.states[steps]).toBe(run.host.state);
+      expect(run.states[steps]).toBe(hostGameState(run.host));
       expect(refbid.decision(run.states[steps]!)).toBeNull();
       expect(run.snapshots.map((snapshot) => snapshot.step)).toEqual(Array.from({ length: Math.floor(steps / 5) + 1 }, (_, index) => index * 5));
-      for (const snapshot of run.snapshots) expect(snapshot.host.state).toBe(run.states[snapshot.step]);
+      for (const snapshot of run.snapshots) expect(hostGameState(snapshot.host)).toBe(run.states[snapshot.step]);
       expect(run.faults).toEqual([]);
       expect(run.leaves).toEqual([]);
     }
@@ -84,7 +84,7 @@ describe('playMatch', () => {
 
   it('keeps time still while bots think: only the countdown moves the clock', () => {
     const run = playMatch(refbidEntry, { table: refbidTable('sequential', 3), seed: SEED });
-    const opened = START_TIME + DEFAULT_SETTINGS.countdownMs;
+    const opened = START_TIME + DEFAULT_HOST_SETTINGS.countdownMs;
     expect(run.steps.every((record) => record.at === opened)).toBe(true);
     expect(run.now).toBe(opened);
     expect(run.end.how === 'finished' && run.end.result.at).toBe(opened);
@@ -227,6 +227,32 @@ describe('playMatch', () => {
     expect(short.end).toEqual({ how: 'step-limit' });
     expect(short.steps).toHaveLength(5);
     expect(hostSync(short.host, neverEnds.entry.definition, 'spectator').phase).toBe('running');
+  });
+
+  it('notes a validate and a defaultAction that threw, which the host absorbs without a word', () => {
+    // `validate` throws on every bot answer: the host counts each as an incident and plays on, so
+    // only the driver's note says that the game threw (two bots, thirteen rounds, asked twice each).
+    const noVerdict: GameEntry<RefbidTypes> = { ...refbidEntry, definition: { ...refbid, validate: () => { throw new Error('no verdict'); } } };
+    const refused = playMatch(noVerdict, { table: refbidTable('sealed', 2), seed: SEED });
+    expect(refused.end.how).toBe('finished');
+    expect(refused.end.how === 'finished' && refused.end.result.seats.map((seat) => seat.incidents)).toEqual([13, 13]);
+    expect(refused.faults).toHaveLength(52);
+    expect(refused.faults[0]).toEqual({ fn: 'validate', step: 0, message: 'Error: no verdict' });
+    expect(refused.faults.every((fault) => fault.fn === 'validate')).toBe(true);
+    expect(refused.faults[51]!.step).toBe(12);
+
+    // `defaultAction` throws whenever the host asks it for the seat of a bot that failed: the seat
+    // passes, the match plays on, and the note names every step at which it happened.
+    const failing = { label: 'Failing', strength: 0, decide: () => { throw new Error('bot down'); } };
+    const noDefault: GameEntry<RefbidTypes> = {
+      ...refbidEntry, bots: { ...refbidEntry.bots, failing }, definition: { ...refbid, defaultAction: () => { throw new Error('no default'); } },
+    };
+    const passed = playMatch(noDefault, { table: refbidTable('sealed', 2), seed: SEED, bots: ['failing', 'random'] });
+    expect(passed.end.how).toBe('finished');
+    expect(passed.steps[0]!.batch.map((move) => move.seat)).toEqual([1]);
+    expect(passed.faults).toEqual(Array.from({ length: 13 }, (_, step) => ({ fn: 'defaultAction', step, message: 'Error: no default' })));
+    // A game that throws nowhere has no note.
+    expect(playMatch(refbidEntry, { table: refbidTable('sealed', 2), seed: SEED }).faults).toEqual([]);
   });
 
   it('reports a rules function that fails, with what it said', () => {

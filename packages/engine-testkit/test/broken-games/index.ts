@@ -2,12 +2,16 @@
 // names and no other. The first eleven are the ones tasks.md T026 lists. The twelfth gives the
 // resume property a copy of its own, and the thirteenth is one that only generated actions find.
 // The rest each stand for one check of the kit that no other copy reaches: with that check taken
-// out of the kit, the copy passes and its test fails.
+// out of the kit, the copy passes and its test fails. The last eight are for the hidden batches
+// (tasks T052): a `card` event sent to all, which only a varied batch shows, and seven more checks.
 import type { BrokenGame } from './base.ts';
 import { changesArgument } from './changes-argument.ts';
 import { clockInEvent, clockInView } from './clock-outside-state.ts';
 import { defaultActionIllegal, defaultActionThrows } from './default-action.ts';
 import { duplicatePlaces } from './duplicate-places.ts';
+import {
+  batchIsIllegal, batchIsTheBatch, batchOffSchema, batchOfOtherSeats, cardToAll, decisionShowsBids, spectatorViewShowsBids, viewShowsBids,
+} from './hidden-batch.ts';
 import { illegalBot } from './illegal-bot.ts';
 import { keyOrder } from './key-order.ts';
 import { decisionShowsDeck, eventShowsNextPrize, leaksToSpectator, nextDecisionShowsDeck, variantIsTheState } from './leaks-in-other-ways.ts';
@@ -31,4 +35,5 @@ export const brokenGames: readonly BrokenGame[] = [
   defaultActionIllegal, defaultActionThrows, clockInEvent, clockInView, leaksToSpectator, decisionShowsDeck, nextDecisionShowsDeck,
   eventShowsNextPrize, variantIsTheState, resolveKeyOrder, factsKeyOrder, omniscientKeyOrder, mapInView, omniscientMap, optionsKeyOrder,
   actionKeyOrder, silentBot, maxStepsShort,
+  cardToAll, viewShowsBids, spectatorViewShowsBids, decisionShowsBids, batchIsTheBatch, batchIsIllegal, batchOffSchema, batchOfOtherSeats,
 ];

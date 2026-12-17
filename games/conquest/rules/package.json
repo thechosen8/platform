@@ -9,5 +9,8 @@
   },
   "scripts": {
     "test": "node --test --test-concurrency=2 \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@chosen8/engine": "0.1.0"
   }
 }

@@ -6,13 +6,14 @@ Validation guide for milestone M3. Sections B, C and D are the acceptance check 
 
 ## A. Prerequisites
 
-- 001, 002 and 003 complete; development stack running (`docker compose -f deploy/compose.yaml -f deploy/compose.dev.yaml up -d`).
+- 001 and 002 complete, 003 at least through its guest wave; development stack running (`docker compose -f deploy/compose.yaml -f deploy/compose.dev.yaml up -d`), which sets `ROOM_TOOL_GAMES=1` so a room can be made for the reference game (research R15).
+- Commands below run from `apps/web` with the repository's own script; never `bunx` or `npx`.
 - Check free RAM before Playwright (8 contexts in one browser need roughly 2-3 GB); run with `--workers=1`; stop the stack and remove its volumes afterwards.
 
 ## B. Eight sessions finish a match (acceptance, part 1)
 
 ```bash
-bunx playwright test apps/web/tests/live/eight-players.spec.ts --workers=1
+bun run test:e2e tests/live/eight-players.spec.ts --workers=1
 ```
 
 Expected: one context creates a room for refbid (sealed, 8 seats), seven join by code, the host starts, all play scripted legal bids to the end, and all 8 pages show the same final ranking. Repeat with `--grep sequential` for the sequential variant.
@@ -22,7 +23,7 @@ Manual version: open 8 private windows (or 8 profiles), create a room in one, jo
 ## C. Reopened tab resumes within 2 s (acceptance, part 2)
 
 ```bash
-bunx playwright test apps/web/tests/live/reopen-tab.spec.ts --workers=1
+bun run test:e2e tests/live/reopen-tab.spec.ts --workers=1
 ```
 
 Expected: after one player submits a bid, their page is closed and the match URL reopened; the test measures from navigation start to the board showing the current step and the player's submitted bid. Pass: under 2,000 ms.
@@ -30,7 +31,7 @@ Expected: after one player submits a bid, their page is closed and the match URL
 ## D. Server restart mid-match (acceptance, part 3)
 
 ```bash
-bunx playwright test apps/web/tests/live/server-restart.spec.ts --workers=1
+bun run test:e2e tests/live/server-restart.spec.ts --workers=1
 # or manually, during a running match:
 docker compose restart server
 ```
@@ -39,8 +40,9 @@ Expected: all pages show "reconnecting", then continue from the same step; bids 
 
 ## E. Further checks
 
-- Integration suite on both runtimes: `bun run test --filter @chosen8/server -- live` (8 scripted clients, client kill and resync, server kill and resume, duplicate command ids, stale steps).
-- Leak inspection: `bun run test --filter @chosen8/server -- live/no-leak` records every outgoing frame over 100 matches and checks no frame to a seat or spectator contains another seat's hand, any pending bid, or the seed before `match.end`.
+- Integration suite on both runtimes, from `apps/server` with `REQUIRE_DB_TESTS=1`, `DATABASE_URL`, `REDIS_URL` and `TEST_RUNTIME=bun` then `node`: `bun run test test/live --maxWorkers=2` (8 scripted clients, client kill and resync, server kill and resume, duplicate command ids, stale steps).
+- Leak inspection: `bun run test test/live/no-leak.int.test.ts --maxWorkers=2` in `apps/server` records every outgoing frame over 100 matches and checks no frame to a seat or spectator contains another seat's hand, any pending bid, or the seed before `match.end`.
+- Schemas: `bun run schema:check` in `packages/protocol` fails when the committed JSON Schema documents differ from what the definitions generate.
 - Absence: in a 4-seat room, close one player's tab for two decisions → seat shows autopilot, then bot; the returning player sees "forfeited".
 - Spectators: open the match link in a context with no seat → live spectator view; set `spectator_delay_steps = 2` on a test match → spectator lags by 2 steps.
 - Clocks: set one context's clock offset with Playwright's clock API; the displayed remaining time still matches the others within 0.5 s.

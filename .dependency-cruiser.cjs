@@ -2,6 +2,17 @@
 module.exports = {
   forbidden: [
     {
+      name: 'engine-imports-nothing',
+      comment: 'SC-008: the engine has no dependencies. Its source imports only its own modules: no npm package, no Node or Bun built-in, no other workspace package.',
+      severity: 'error',
+      from: {
+        path: '^packages/engine/src/',
+      },
+      to: {
+        pathNot: '^packages/engine/src/',
+      },
+    },
+    {
       name: 'game-rules-only-engine',
       comment: 'FR-009: game rules may import only the engine contract package and their own internal modules.',
       severity: 'error',
@@ -79,6 +90,21 @@ module.exports = {
       to: {
         path: '^(games/|@chosen8/[^/]+-(rules|bots|ui)($|/))',
         pathNot: '^(games/refbid/|@chosen8/refbid-(rules|bots)($|/))',
+      },
+    },
+    {
+      name: 'registry-testing-only-tools-and-tests',
+      comment: 'FR-009: the registry\'s testing hooks (@chosen8/games-registry/testing) are for tools and for tests. Nothing under apps/ and no package\'s or game\'s source may import them, so no server loads a game\'s testing hooks.',
+      severity: 'error',
+      from: {
+        pathNot: [
+          '^tools/',
+          '^(packages/[^/]+|games/[^/]+/[^/]+)/test/',
+          '^packages/games-registry/src/testing\\.ts$',
+        ],
+      },
+      to: {
+        path: '^(packages/games-registry/src/testing(\\.ts)?$|@chosen8/games-registry/testing($|/))',
       },
     },
     {

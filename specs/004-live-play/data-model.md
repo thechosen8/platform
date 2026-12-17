@@ -8,9 +8,9 @@ PostgreSQL tables in `packages/db/src/schema/matches.ts`, created by migrations 
 
 | Column | Type | Rules |
 |---|---|---|
-| `id` | text (ULID), PK | |
+| `id` | text (ULID), PK | Made by `packages/platform/src/ids.ts` (research R16). |
 | `game_id` | text, not null | Registered game. |
-| `rules_version` | integer, not null | Frozen version the match runs under. |
+| `rules_version` | integer, not null | Frozen version the match runs under: the newest of the game when the room is made. |
 | `rated` | boolean, not null, default false | Always false in this milestone (FR-007). |
 | `options` | jsonb, not null | Passes the game's options schema. |
 | `clock` | jsonb, not null | Full `ClockSpec` copied from the preset. |
@@ -22,12 +22,14 @@ PostgreSQL tables in `packages/db/src/schema/matches.ts`, created by migrations 
 | `spectators_allowed` | boolean, not null, default true | |
 | `spectator_delay_steps` | smallint, not null | 0 private unrated, 2 rated (FR-025). |
 | `removed_user_ids` | text[], not null, default `{}` | Players removed from the lobby (FR-004). |
+| `lobby_changed_at` | timestamptz, not null | Last lobby change; a waiting room closes 30 minutes after it (FR-006), also across a restart. |
 | `node_id` | text, nullable | Process running the room (mirrors the Redis lease for inspection). |
 | `next_deadline_at` | timestamptz, nullable | Indexed; used by recovery and later slow-pace play. |
 | `step` | integer, not null, default 0 | Last resolved step. |
 | `created_at`, `started_at`, `ended_at` | timestamptz | |
 | `end_reason` | text, nullable | For a finished match the host's end kind (`complete`, `cap`, `all-left`); for an aborted one the abort reason (`never-started`, `game-fault`, or the reason given with `cancel`). |
 | `outcome` | jsonb, nullable | 002 `Outcome` with the final placements; its `reason` is the game's own code. |
+| `result` | jsonb, nullable | 002 `MatchResult` as the host's `finish` handed it over (outcome, facts, seat ledgers with leaves, seed). Written once, with the status, before the end is announced; 005 settles from it. Server-only: the replay route reads `outcome` and `seed`, not this. |
 
 ## match_seats
 
@@ -66,6 +68,7 @@ Inserted before the step is sent to anyone (FR-013). Compaction into replays is 
 | `how` | text, not null | `resigned`, `forfeited`, `noShow`. |
 | `step` | integer, not null | Steps resolved when the player left. |
 | `left_at` | timestamptz, not null | |
+| `acted` | boolean, not null | 002 `Leave.acted`: the player had had a submission of their own accepted by then. It decides between `all-left` and `never-started`. |
 
 002 `LeaveRecord`, written by the `persistLeave` effect at once, before the seat message and any `finish` (002 host contract, section 10). An insert that finds the row already there changes nothing. Recovery passes every row to `resumeHost`.
 
@@ -84,13 +87,17 @@ Inserted before the step is sent to anyone (FR-013). Compaction into replays is 
 |---|---|---|---|
 | `room:{matchId}` | string | 15 s, renewed every 5 s | `nodeId` holding the room (FR-023). |
 | `m:{matchId}:pending` | hash seat → JSON `{action, cmdId, step, at}` | deadline + 10 min | Accepted, unresolved submissions (FR-022), fed again as `submit` inputs after `resumeHost`. |
-| `rl:code:{userId}` / `rl:code:ip:{ip}` | token bucket | 1 min | Code lookups (FR-003). |
+| `rl:code:{userId}` / `rl:code:ip:{ip}` | token bucket | 1 min | Code lookups (FR-003), through 003's rate limiter (keys hashed as it does). |
+| the limiter's bucket for room creation | token bucket | 1 h | 10 rooms an hour per identity. |
+| `ticket:{sha256 of the ticket}` | string | 30 s | `{ userId, matchId }` for one upgrade; deleted when used (protocol contract, section 2). The ticket itself is never stored. |
 
 ## In-memory only
 
 - The 002 `HostState`, including its reply memory for repeated command ids (current step and the one before; rebuilt on recovery by feeding the pending submissions again).
-- Spectator ring buffer of `spectator_delay_steps` entries.
-- Chat messages (not stored at this milestone).
+- The spectator buffer: every held `'spectator'` message with the number of steps resolved when it was sent (protocol contract, section 7).
+- Chat messages (not stored at this milestone), and each sender's chat and command limits.
+- The spectator buffer's released picture (the last released step message, the seats and the locked seats as released), from which a joining delayed spectator is answered.
+- The last 32 lobby command ids of each identity with their answers.
 
 ## Status transitions
 

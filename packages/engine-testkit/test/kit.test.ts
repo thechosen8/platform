@@ -11,6 +11,7 @@ import type { RefbidState, RefbidTypes } from '@chosen8/refbid-rules';
 import { describe, expect, it } from 'vitest';
 import { PROPERTIES, REPLAY_VARIABLE, checkGameProperties, formatFailure, formatReport, parseReplay, runGameProperties } from '../src/index.ts';
 import { brokenGames } from './broken-games/index.ts';
+import { leaksNextPrize } from './broken-games/leaks-next-prize.ts';
 import { readsClock } from './broken-games/reads-clock.ts';
 import { RUN_SEED, refbidEntry, smallConfig } from './tables.ts';
 
@@ -32,11 +33,38 @@ describe('the property kit', () => {
     expect(report.variants).toBeGreaterThan(1000);
     expect(report.throughNextStep).toBeGreaterThan(500);
     expect(report.throughNextStep).toBeLessThan(report.variants);
+    // Refbid gives other batches for the steps of its sequential tables, two of the three tables here
+    // (four and five seats): the first n - 1 bids of twelve rounds, for the n viewers who are not
+    // the bidder (the spectator among them), three times, in two matches.
+    expect(report.hiddenBatches).toBe(12 * (3 * 4 + 4 * 5) * 3 * 2);
     expect(report.publicParts).toBeGreaterThan(0);
     expect(report.defaultActions).toBeGreaterThan(100);
     // Both bots of the entry played, in turn: 24 seats in all.
     expect(report.bots).toEqual({ random: 12, heuristic: 12 });
     await expect(runGameProperties(refbidEntry, refbidTesting, { ...smallConfig, replay: null })).resolves.toEqual(report);
+  }, LONG);
+
+  it('takes a game that gives no hiddenVariant as one whose hook answers null everywhere', async () => {
+    // The hook is optional (engine contract, GameTesting): a game whose state hides nothing leaves it out.
+    const { hiddenVariant: _variant, hiddenBatch: _batch, ...without } = refbidTesting;
+    expect('hiddenVariant' in without).toBe(false);
+    const report = await checkGameProperties(refbidEntry, without, smallConfig);
+    expect(report.failures.map(formatFailure)).toEqual([]);
+    // Every property still looked at every match; non-interference had nothing to compare.
+    for (const property of PROPERTIES) expect(report.checked[property]).toBe(smallConfig.tables.length * smallConfig.matches!);
+    expect(report.variants).toBe(0);
+    expect(report.throughNextStep).toBe(0);
+    expect(report.hiddenBatches).toBe(0);
+    expect(report.publicParts).toBeGreaterThan(0);
+    // Exactly as with a hook that answers null, also for a game that leaks: with nothing offered,
+    // nothing is compared, and the leak that the real hook finds goes unseen.
+    const answersNull: GameTesting<RefbidTypes> = { ...without, hiddenVariant: () => null };
+    expect(await checkGameProperties(refbidEntry, answersNull, smallConfig)).toEqual(report);
+    const only = { ...smallConfig, only: ['nonInterference' as const] };
+    const leaking = await checkGameProperties(leaksNextPrize.entry, without, only);
+    expect(leaking.failed).toEqual([]);
+    expect(await checkGameProperties(leaksNextPrize.entry, answersNull, only)).toEqual(leaking);
+    expect((await checkGameProperties(leaksNextPrize.entry, leaksNextPrize.testing, only)).failed).toEqual(['nonInterference']);
   }, LONG);
 
   for (const game of brokenGames) {
@@ -141,19 +169,34 @@ describe('the property kit', () => {
       expect(enough.failures).toEqual([]);
       expect(Object.values(enough.bots).sort()).toEqual([1, 1, 2]);
     }
+  }, LONG);
 
-    // A replayed case is one match of that run, dealt as the run dealt it: the two matches of this
-    // run, replayed one by one from their seeds, seat between them what the whole run seated.
-    const whole = await checkGameProperties(entry, refbidTesting, { ...pair, matches: 2 });
-    const seated: Record<string, number> = { random: 0, heuristic: 0, third: 0 };
-    for (const match of [0, 1]) {
-      const seed = deriveSeed(RUN_SEED, 110, 0, match);   // the kit's domain for match seeds (research R13)
-      const replayed = await checkGameProperties(entry, refbidTesting, { ...pair, matches: 2, replay: { property: 'bots', table: 0, seed } });
-      expect(replayed.failures).toEqual([]);   // one match seats two of three bots, and that is no failure of the case
-      expect(Object.values(replayed.bots).sort()).toEqual([0, 1, 1]);
-      for (const id of Object.keys(replayed.bots)) seated[id]! += replayed.bots[id]!;
+  it('deals a replayed case as the run dealt it, not from its own seed', async () => {
+    // Three bots at a table of two: which two sit in a match depends on where the run's deal had
+    // got to. A replayed case finds its place in the run from its seed, so it seats exactly the bots
+    // the run seated in that match. For eight run seeds: a replay dealt from its match seed alone
+    // would agree with the run in a match here and there, and never in all sixteen.
+    const entry: GameEntry<RefbidTypes> = { ...refbidEntry, bots: { ...refbidEntry.bots, third: { ...refbidEntry.bots['random']!, label: 'Third' } } };
+    const pair = { ...smallConfig, tables: [refbidTable('sealed', 2)], only: ['bots'] as const };
+    const starts = new Set<string>();
+    for (const digit of ['0', '1', '2', '3', '4', '5', '6', '7']) {
+      const seed = RUN_SEED.replace(/.$/, digit);
+      // What the run seats in its first match alone, and in both: the second match is the difference.
+      const first = await checkGameProperties(entry, refbidTesting, { ...pair, seed, matches: 1 });
+      const both = await checkGameProperties(entry, refbidTesting, { ...pair, seed, matches: 2 });
+      expect(both.failures).toEqual([]);
+      const dealt = [first.bots, Object.fromEntries(Object.keys(both.bots).map((id) => [id, both.bots[id]! - first.bots[id]!]))];
+      for (const match of [0, 1]) {
+        const matchSeed = deriveSeed(seed, 110, 0, match);   // the kit's domain for match seeds (research R13)
+        const replayed = await checkGameProperties(entry, refbidTesting, { ...pair, seed, matches: 2, replay: { property: 'bots', table: 0, seed: matchSeed } });
+        expect(replayed.failures).toEqual([]);   // one match seats two of three bots, and that is no failure of the case
+        expect(Object.values(replayed.bots).sort()).toEqual([0, 1, 1]);
+        expect(replayed.bots).toEqual(dealt[match]);
+      }
+      starts.add(JSON.stringify(dealt));
     }
-    expect(seated).toEqual(whole.bots);
+    // The run seeds do start the deal at different bots: the comparison above is not of one case eight times.
+    expect(starts.size).toBe(3);
   }, LONG);
 
   it('reports a match that ends by the clock, and a bot that threw although no step counted it', async () => {
@@ -211,6 +254,31 @@ describe('the property kit', () => {
     }
     const all = [...asked.values()].flatMap((viewers) => [...viewers.values()].flat());
     expect(new Set(all).size).toBe(14 * 4 * 3);
+  }, LONG);
+
+  it('asks for three other batches of every step for every viewer, each with a random source of its own', async () => {
+    const asked = new Map<RefbidState, Map<number | 'spectator', number[]>>();
+    const testing: GameTesting<RefbidTypes> = {
+      hiddenVariant: () => null,
+      hiddenBatch(state, viewer, batch, rng) {
+        const mine = asked.get(state) ?? new Map<number | 'spectator', number[]>();
+        asked.set(state, mine);
+        mine.set(viewer, [...(mine.get(viewer) ?? []), rng.next()]);
+        return refbidTesting.hiddenBatch!(state, viewer, batch, rng);
+      },
+    };
+    const report = await checkGameProperties(refbidEntry, testing, { ...smallConfig, tables: [refbidTable('sequential', 3)], matches: 1, only: ['nonInterference'] });
+    expect(report.failures).toEqual([]);
+    expect(asked.size).toBe(39);   // one state before each of 39 steps: thirteen rounds of three bids
+    for (const viewers of asked.values()) {
+      // Every seat and the spectator: a leak to the spectator alone is one too.
+      expect([...viewers.keys()]).toEqual([0, 1, 2, 'spectator']);
+      for (const draws of viewers.values()) expect(new Set(draws).size).toBe(3);
+    }
+    const all = [...asked.values()].flatMap((viewers) => [...viewers.values()].flat());
+    expect(new Set(all).size).toBe(39 * 4 * 3);
+    // What the game gave was counted: the first two bids of twelve rounds, for the three viewers who are not the bidder, three times.
+    expect(report.hiddenBatches).toBe(12 * 2 * 3 * 3);
   }, LONG);
 
   it('refuses a run it cannot repeat: a seed that is not 64 hex characters, or no table', async () => {

@@ -19,7 +19,7 @@ export const PROPERTY_MEANING: Readonly<Record<PropertyName, string>> = Object.f
   validate: 'validate, defaultAction and the schemas answer whatever they are given and never throw, and a default action is one validate accepts',
   bots: 'every bot of the entry plays, and none fails or gives an answer the game refuses',
   frozenArguments: 'no rules function changes an argument: the match is the same with every argument frozen',
-  nonInterference: 'no viewer can tell a state from its hidden variant, by its view, the decision or what the next step sends it',
+  nonInterference: 'no viewer can tell a state from its hidden variant, or the batch of a step from another the game calls hidden, by its view, the decision or what the step sends it',
   publicSeed: 'what setup shows from public randomness depends on the public seed alone',
 });
 

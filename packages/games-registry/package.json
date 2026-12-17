@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Registry of games by id and rules version.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
@@ -13,6 +14,8 @@
     "test:bun": "bun test"
   },
   "dependencies": {
+    "@chosen8/conquest-bots": "0.1.0",
+    "@chosen8/conquest-rules": "0.1.0",
     "@chosen8/engine": "0.1.0",
     "@chosen8/refbid-bots": "0.1.0",
     "@chosen8/refbid-rules": "0.1.0"

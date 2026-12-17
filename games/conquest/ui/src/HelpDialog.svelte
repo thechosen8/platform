@@ -57,7 +57,7 @@
       <dt>Adrift</dt>
       <dd>Lose every shard and you are Adrift, not out: Rekindle your base income on a highlighted shard.</dd>
       <dt>Keyboard</dt>
-      <dd><kbd>Tab</kbd> reaches the map as one stop; <kbd>←</kbd> <kbd>↑</kbd> <kbd>→</kbd> <kbd>↓</kbd> move between shards; <kbd>Enter</kbd> or <kbd>Space</kbd> selects a shard or a drift target; <kbd>Tab</kbd> then moves on to the order controls and Lock in; <kbd>Esc</kbd> deselects or closes a battle note.</dd>
+      <dd><kbd>Tab</kbd> reaches the map as one stop; <kbd>←</kbd> <kbd>↑</kbd> <kbd>→</kbd> <kbd>↓</kbd> move between shards; <kbd>Enter</kbd> or <kbd>Space</kbd> selects a shard or a drift target. On a shard: <kbd>K</kbd> kindles one more spark, <kbd>D</kbd> starts a drift from it or drifts to it, <kbd>B</kbd> braces it or lifts the Brace, and <kbd>R</kbd> rekindles there while you are Adrift. <kbd>Tab</kbd> then moves on to the order controls (the Drift amount, removing an order) and Lock in; <kbd>Esc</kbd> deselects or closes a battle note.</dd>
     </dl>
     <p class="note">This demo has no timer. Online, each Tide will run on a short timer.</p>
   </div>
