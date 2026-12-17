@@ -34,6 +34,10 @@ jobs:
           POSTGRES_PASSWORD: "ci_smoke_password_fixture"
           DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
           REDIS_URL: "redis://redis:6379"
+          AUTH_SECRET: "ci_smoke_auth_secret_fixture_0123456789"
+          ALLOWED_ORIGINS: "http://127.0.0.1"
+          SMTP_HOST: "mail.invalid"
+          MAIL_FROM: "no-reply@chosen8.example.com"
         run: |
           SHORT_SHA="${GITHUB_SHA:0:7}"
           cat > compose.ci-override.yaml <<'EOF'
@@ -62,6 +66,10 @@ jobs:
           POSTGRES_PASSWORD: "ci_smoke_password_fixture"
           DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
           REDIS_URL: "redis://redis:6379"
+          AUTH_SECRET: "ci_smoke_auth_secret_fixture_0123456789"
+          ALLOWED_ORIGINS: "http://127.0.0.1"
+          SMTP_HOST: "mail.invalid"
+          MAIL_FROM: "no-reply@chosen8.example.com"
         run: |
           SHORT_SHA="${GITHUB_SHA:0:7}"
           docker compose -f compose.yaml -f compose.ci-override.yaml up -d --no-build --wait server
@@ -81,6 +89,10 @@ jobs:
           POSTGRES_PASSWORD: "ci_smoke_password_fixture"
           DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
           REDIS_URL: "redis://redis:6379"
+          AUTH_SECRET: "ci_smoke_auth_secret_fixture_0123456789"
+          ALLOWED_ORIGINS: "http://127.0.0.1"
+          SMTP_HOST: "mail.invalid"
+          MAIL_FROM: "no-reply@chosen8.example.com"
         run: |
           docker compose -f compose.yaml -f compose.ci-override.yaml down -v --remove-orphans
           rm -f compose.ci-override.yaml

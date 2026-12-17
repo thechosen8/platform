@@ -1,0 +1,39 @@
+# Development overlay. It is used on top of the stack, never alone and never on the real server:
+#
+#   docker compose -f deploy/compose.yaml -f deploy/compose.dev.yaml up -d
+#
+# It adds Mailpit, a mail server that keeps every message instead of delivering it, and points the
+# server at it, so no development mail leaves the machine whatever deploy/.env says.
+
+services:
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    restart: unless-stopped
+    environment:
+      # Messages are kept in memory and go when the container is removed; cap how many.
+      MP_MAX_MESSAGES: "500"
+    ports:
+      # Both on the loopback address only. 8025: the inbox page and its API, for reading messages
+      # by hand and from tests. 1025: SMTP, for a server run outside the stack and for
+      # integration tests. Inside the stack the server reaches mailpit:1025 on the internal network.
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - internal
+
+  server:
+    environment:
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_SECURE: "false"
+      SMTP_USER: ""
+      SMTP_PASSWORD: ""
+    depends_on:
+      mailpit:
+        condition: service_healthy
