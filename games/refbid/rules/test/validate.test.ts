@@ -72,6 +72,18 @@ describe('validate: refusals with codes', () => {
     expect(codeOf(refbid.view(after, 2), 2, { bid: 5 })).toBe('ok');
   });
 
+  it('checks in a fixed order: NOT_SEATED, MATCH_OVER, NOT_YOUR_TURN, BAD_ACTION, NO_SUCH_CARD, CARD_PLAYED', () => {
+    const waiting: RefbidState = { ...start(SEED_A, table(3), SEQUENTIAL), firstBidder: 1 };
+    const end = playMatch(SEED_A, table(2), SEALED, () => lowest).states[13]!;
+    // A malformed action out of turn is told it is not the seat's turn.
+    expect(codeOf(refbid.view(waiting, 0), 0, 'junk')).toBe('NOT_YOUR_TURN');
+    expect(codeOf(refbid.view(waiting, 0), 0, { bid: 99 })).toBe('NOT_YOUR_TURN');
+    expect(codeOf(refbid.view(waiting, 1), 1, 'junk')).toBe('BAD_ACTION');
+    expect(codeOf(refbid.view(end, 0), 0, 'junk')).toBe('MATCH_OVER');
+    expect(codeOf(refbid.view(end, 'spectator'), 0, 'junk')).toBe('NOT_SEATED');
+    expect(codeOf(refbid.view(waiting, 'spectator'), 0, { bid: 1 })).toBe('NOT_SEATED');
+  });
+
   it('refuses every bid once the match is over: MATCH_OVER', () => {
     const end = playMatch(SEED_A, table(2), SEALED, () => lowest).states[13]!;
     expect(codeOf(refbid.view(end, 0), 0, { bid: 1 })).toBe('MATCH_OVER');

@@ -1,7 +1,8 @@
 // The registry: one entry per (game id, rules version) (spec 002, FR-010).
 // The file runs unchanged under Vitest on Node and under `bun test`.
 import { describe, expect, it } from 'vitest';
-import { findGame, games, newestGame, refbidV1 } from '../src/index.ts';
+import type { AnyGameEntry } from '../src/index.ts';
+import { findGame, games, newestGame, newestOf, refbidV1 } from '../src/index.ts';
 
 describe('the registry', () => {
   it('holds refbid version 1 under (refbid, 1)', () => {
@@ -44,6 +45,32 @@ describe('the registry', () => {
 
   it('gives refbid a random and a heuristic bot, the heuristic one standing in', () => {
     expect(Object.keys(refbidV1.bots).sort()).toEqual(['heuristic', 'random']);
+    expect(refbidV1.standInBot).toBe('heuristic');
+  });
+
+  it('newestOf picks the highest rules version of the game asked for, wherever it stands in the list', () => {
+    // Made-up entries: only the identity matters to the choice.
+    const made = (id: string, rulesVersion: number): AnyGameEntry => ({ ...refbidV1, definition: { ...refbidV1.definition, id, rulesVersion } });
+    const [a1, a2, a3, b1, b5] = [made('alpha', 1), made('alpha', 2), made('alpha', 3), made('beta', 1), made('beta', 5)];
+    expect(newestOf([a1, a2, a3], 'alpha')).toBe(a3);
+    expect(newestOf([a3, a2, a1], 'alpha')).toBe(a3);
+    expect(newestOf([a2, b5, a3, b1, a1], 'alpha')).toBe(a3);
+    expect(newestOf([a2, b5, a3, b1, a1], 'beta')).toBe(b5);
+    expect(newestOf([b1, a2, a1], 'alpha')).toBe(a2);
+    expect(newestOf([a1, a2], 'gamma')).toBeUndefined();
+    expect(newestOf([], 'alpha')).toBeUndefined();
+  });
+
+  it('is read-only: a write to the list, an entry, its bots or its definition throws', () => {
+    const open = (value: unknown): Record<string, unknown> => value as Record<string, unknown>;
+    expect(() => { (games as AnyGameEntry[]).push(refbidV1); }).toThrow(TypeError);
+    expect(() => { open(games)['0'] = null; }).toThrow(TypeError);
+    expect(() => { open(refbidV1)['standInBot'] = 'random'; }).toThrow(TypeError);
+    expect(() => { open(refbidV1.bots)['extra'] = refbidV1.bots['random']; }).toThrow(TypeError);
+    expect(() => { open(refbidV1.bots['random'])['strength'] = 99; }).toThrow(TypeError);
+    expect(() => { open(refbidV1.definition)['id'] = 'other'; }).toThrow(TypeError);
+    expect(() => { open(refbidV1.definition.clockPresets['standard'])['turnMs'] = 1; }).toThrow(TypeError);
+    expect(games).toHaveLength(1);
     expect(refbidV1.standInBot).toBe('heuristic');
   });
 });

@@ -160,6 +160,26 @@ describe('R5. No bid', () => {
     expect(refbid.validate(refbid.view(state, 0), 0, refbid.defaultAction(refbid.view(state, 0), 0)!)).toEqual({ ok: true });
   });
 
+  it('gives nothing out of turn in the sequential variant', () => {
+    const state: RefbidState = { ...start(SEED_A, table(3), SEQUENTIAL), firstBidder: 1 };
+    expect(refbid.defaultAction(refbid.view(state, 1), 1)).toEqual({ bid: 1 });
+    expect(refbid.defaultAction(refbid.view(state, 0), 0)).toBeNull();
+    expect(refbid.defaultAction(refbid.view(state, 2), 2)).toBeNull();
+  });
+
+  it('a card in the batch that the seat does not hold counts as no bid', () => {
+    const afterOne = sealedRound(start(SEED_A, table(3), SEALED), [13, 5, 9]).state;
+    const sealed = sealedRound(afterOne, [13, 6, 99]).state;       // seat 0 has bid its 13; no card is 99
+    expect(sealed.rounds[1]!.bids).toEqual([1, 6, 1]);
+    expect(sealed.hands.map((hand) => hand.length)).toEqual([11, 11, 11]);
+
+    const before: RefbidState = { ...afterOne, options: SEQUENTIAL, firstBidder: 0 };
+    const { state, events } = bidNext(before, 13);
+    expect(state.bids).toEqual([1, null, null]);
+    expect(state.hands[0]).toEqual(ALL_CARDS.filter((card) => card !== 13 && card !== 1));
+    expect(eventsFor(events, 0)).toContainEqual({ type: 'card', seat: 0, card: 1 });
+  });
+
   it('has no default for a viewer without a hand', () => {
     const state = start(SEED_A, table(2), SEALED);
     expect(refbid.defaultAction(refbid.view(state, 'spectator'), 0)).toBeNull();
@@ -376,6 +396,7 @@ describe('R12. End', () => {
     const end = playMatch(SEED_A, table(2), SEALED, () => lowest).states[13]!;
     const view = refbid.view(end, 0);
     expect(view.over).toBe(true);
+    expect(view.round).toBe(14);
     expect(view.prize).toBeNull();
     expect(refbid.defaultAction(view, 0)).toBeNull();
     expect(refbid.validate(view, 0, { bid: 1 })).toMatchObject({ ok: false, code: 'MATCH_OVER' });
@@ -445,6 +466,34 @@ describe('R14. Teams', () => {
     expect(state.rounds[0]!.winner).toBe(2);
     expect(state.scores).toEqual([0, 0, 10, 0]);
     expect(places(state)).toEqual([3, 3, 1, 1]);
+  });
+
+  it('sequential: the card event of a bid goes to the bidder alone, never to a teammate', () => {
+    const seats = table(6, [0, 1, 0, 1, 0, 1]);
+    const match = playMatch(SEED_A, seats, { variant: 'sequential', teams: true }, () => anyCard);
+    let cards = 0;
+    for (const events of match.events) {
+      for (const event of events) {
+        if (event.data.type !== 'card') {
+          expect(event.to).toBe('all');
+          continue;
+        }
+        cards++;
+        expect(event.to).toEqual([event.data.seat]);
+        const bidder = event.data.seat;
+        for (const { seat, team } of seats) {
+          if (seat !== bidder && team === seats[bidder]!.team) expect(eventsFor(events, seat).some((data) => data.type === 'card')).toBe(false);
+        }
+      }
+    }
+    expect(cards).toBe(13 * 6);
+  });
+
+  it('allows a table with every seat in one team: everyone shares place 1', () => {
+    const seats = table(3, [4, 4, 4]);
+    const match = playMatch(SEED_B, seats, { variant: 'sealed', teams: true }, () => anyCard);
+    expect(match.outcome.placements.map((p) => p.place)).toEqual([1, 1, 1]);
+    expect(checkOutcome(match.outcome, seats)).toEqual({ ok: true });
   });
 
   it('shows a teammate\'s hand and face-down bid no more than anyone else\'s', () => {
@@ -622,5 +671,71 @@ describe('R16. Hidden and public', () => {
     expect(view.secrets).toEqual({ hands: state.hands, bids: [12, null, null], deck: state.deck });
     expect(view.hand).toBeNull();
     expect(view.seat).toBeNull();
+  });
+});
+
+describe('Facts', () => {
+  it('gives each seat its score, the prizes it won and the rounds in which its bid was matched', () => {
+    let state = withPrizes(start(SEED_A, table(3), SEALED), [8, 13, 2, 5]);
+    state = sealedRound(state, [9, 9, 4]).state;      // round 1: seats 0 and 1 matched, seat 2 wins 8
+    state = sealedRound(state, [12, 3, 7]).state;     // round 2: seat 0 wins 13
+    state = sealedRound(state, [6, 6, 6]).state;      // round 3: all matched, nobody wins 2
+    const facts = refbid.facts!(state, refbid.outcome(state));
+    expect(facts).toEqual([
+      { score: 13, prizes: [13], matchedRounds: [1, 3] },
+      { score: 0, prizes: [], matchedRounds: [1, 3] },
+      { score: 8, prizes: [8], matchedRounds: [3] },
+    ]);
+  });
+
+  it('works on an unfinished state, from the first one on', () => {
+    const fresh = start(SEED_A, table(4), SEQUENTIAL);
+    const empty = { score: 0, prizes: [], matchedRounds: [] };
+    expect(refbid.facts!(fresh, refbid.outcome(fresh))).toEqual([empty, empty, empty, empty]);
+    // A face-down bid of the round being played is in no fact.
+    const midRound = bidNext(fresh, 12).state;
+    expect(refbid.facts!(midRound, refbid.outcome(midRound))).toEqual([empty, empty, empty, empty]);
+  });
+
+  it('at the end: one plain entry per seat, the prizes adding up to the score, and nothing changed', () => {
+    for (const options of [SEALED, SEQUENTIAL]) {
+      const match = playMatch(SEED_B, table(5), options, () => anyCard);
+      const end = match.states[match.states.length - 1]!;   // frozen by playMatch
+      const facts = refbid.facts!(end, match.outcome);
+      expect(facts).toHaveLength(5);
+      expect(JSON.parse(JSON.stringify(facts))).toEqual(facts);
+      facts.forEach((fact, seat) => {
+        expect(fact.score).toBe(end.scores[seat]);
+        expect(fact.prizes.reduce((sum, prize) => sum + prize, 0)).toBe(fact.score);
+        expect(fact.prizes).toEqual(end.rounds.filter((round) => round.winner === seat).map((round) => round.prize));
+        for (const round of fact.matchedRounds) {
+          const bids = end.rounds[round - 1]!.bids;
+          expect(bids.filter((bid) => bid === bids[seat]).length).toBeGreaterThan(1);
+        }
+      });
+      const matched = end.rounds.reduce((sum, round) => sum + round.bids.filter((bid, seat) => round.bids.some((other, s) => s !== seat && other === bid)).length, 0);
+      expect(facts.reduce((sum, fact) => sum + fact.matchedRounds.length, 0)).toBe(matched);
+    }
+  });
+
+  it('describes the seat, not its side: teammates keep their own facts', () => {
+    const before = withPrizes(start(SEED_A, table(4, [0, 0, 1, 1]), { variant: 'sealed', teams: true }), [10, 1]);
+    const { state } = sealedRound(before, [12, 12, 3, 2]);
+    expect(refbid.facts!(state, refbid.outcome(state)).map((fact) => fact.score)).toEqual([0, 0, 10, 0]);
+  });
+});
+
+describe('The definition is read-only', () => {
+  it('throws on a write to the definition, its seat range, its clock presets and its schemas', () => {
+    const open = refbid as unknown as Record<string, Record<string, unknown>>;
+    expect(() => { (open as Record<string, unknown>)['rulesVersion'] = 2; }).toThrow(TypeError);
+    expect(() => { (open as Record<string, unknown>)['extra'] = 1; }).toThrow(TypeError);
+    expect(() => { open['seats']!['max'] = 9; }).toThrow(TypeError);
+    expect(() => { open['clockPresets']!['fast'] = {}; }).toThrow(TypeError);
+    expect(() => { (open['clockPresets']!['standard'] as Record<string, unknown>)['turnMs'] = 1; }).toThrow(TypeError);
+    expect(() => { (open['actionSchema']!['~standard'] as Record<string, unknown>)['vendor'] = 'x'; }).toThrow(TypeError);
+    expect(() => { (open['optionsSchema']!['~standard'] as Record<string, unknown>)['validate'] = null; }).toThrow(TypeError);
+    expect(refbid.rulesVersion).toBe(1);
+    expect(refbid.seats).toEqual({ min: 2, max: 8 });
   });
 });
