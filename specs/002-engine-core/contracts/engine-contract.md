@@ -127,6 +127,21 @@ export interface GameTesting<G extends GameTypes> {
     { state: G['state']; throughNextStep: boolean } | null;
   // The parts of a view that setup generated from public randomness.
   publicParts?(view: G['view']): unknown;
+  // Another batch for the step about to resolve that `viewer` must not be able to tell from `batch`:
+  // the same seats in the same order, every action legal, at least one action different. null when
+  // that viewer may tell every other batch apart. For a game whose actions stay hidden after they
+  // resolve (a bid laid face down); a game whose steps reveal their actions leaves it out.
+  hiddenBatch?(state: G['state'], viewer: Seat | 'spectator', batch: readonly Move<G['action']>[], rng: Rng):
+    readonly Move<G['action']>[] | null;
+  // The tables the kit and the simulator play when they are given none.
+  tables?: readonly TestTable<G['options']>[];
+}
+
+/** A table for a tool to play: the game's options and each seat's team, by seat (null without teams). */
+export interface TestTable<O> {
+  label: string;
+  options: O;
+  teams: readonly (number | null)[];   // its length is the number of seats
 }
 
 /** Everything that defines a match before its first step. Stored once; server-only until the match ends. */
@@ -169,7 +184,7 @@ These hold for every function in the definition. The property kit checks the one
 
 1. **Pure.** No clock, no `Math.random`, no I/O, no globals, no module-level variables that change. The only randomness is the `Rng` passed in (kit: determinism).
 2. **Arguments are read-only.** A function returns new values and never changes what it was given. The kit freezes every argument deeply, so a write throws (kit).
-3. **Plain JSON everywhere.** State, actions, views, events, options and facts hold only `null`, booleans, finite numbers, strings, arrays and plain objects. No `undefined` inside arrays, no `NaN`, no `Infinity`, no `-0`, no `Date`, `Map`, `Set` or class instances, and integers stay within ±2^53 (kit: round trip).
+3. **Plain JSON everywhere.** State, actions, views, events, options and facts hold only `null`, booleans, finite numbers, strings, arrays and plain objects. No `undefined` anywhere (not inside an array and not as the value of a key: leave the key out), no `NaN`, no `Infinity`, no `-0`, no `Date`, `Map`, `Set` or class instances, and integers stay within ±2^53 (kit: round trip).
 4. **No meaning in key order.** A store may return an object's keys in another order. Where order matters, use an array. The kit's round trip reorders keys before it continues a match (kit).
 5. **Numbers that agree on every runtime.** Use integers where possible. `+ - * /`, `Math.floor`, `ceil`, `round`, `trunc`, `abs`, `min`, `max`, `sqrt` and `imul` give the same result everywhere. `Math.sin`, `cos`, `tan`, `exp`, `log`, `pow` with a fractional exponent and the like may differ in the last digit between runtimes, so their results must not enter state, views or events unless snapped to a fixed grid first (for example `Math.round(x * 1e4) / 1e4`). The simulator's hash comparison between Bun and Node is the judge.
 6. **Total where players can reach it.** `validate` never throws and always returns a `Verdict`, whatever it is given (kit: fuzzing). `defaultAction`, `view`, `decision` and `outcome` never throw on a state the game itself produced.
@@ -251,7 +266,7 @@ Where each secret lives and who can reach it:
 Rules that keep it that way:
 
 1. **Only views leave.** While a match runs, the only game data sent to anyone is `view(state, viewer)` for that viewer, the events addressed to that viewer, and the public decision. The host builds these payloads itself (see the host contract), so a shell has no reason to touch the state.
-2. **Non-interference** (kit). For every viewer and every reachable state, `view` and `decision` are identical between the state and its `hiddenVariant`. When the variant says `throughNextStep` and the next batch is legal in both, the events addressed to that viewer and that viewer's view after the step are identical too. The flag exists because a step may rightly reveal a secret: a variant that differs in the card about to be turned over is hidden now, but not through the next step.
+2. **Non-interference** (kit). For every viewer and every reachable state, `view` and `decision` are identical between the state and its `hiddenVariant`. When the variant says `throughNextStep` and the next batch is legal in both, the events addressed to that viewer and that viewer's view after the step are identical too. The flag exists because a step may rightly reveal a secret: a variant that differs in the card about to be turned over is hidden now, but not through the next step. A variant is resolved with the batch the match really played, so this cannot see what a step's own actions give away. A game whose actions stay hidden after they resolve also gives `hiddenBatch`: for the state and the batch about to resolve, the events addressed to that viewer, its view after the step and the decision after the step are identical between the real batch and the other one.
 3. **Events name their audience.** `to: 'all'` reaches every seat and spectators. `to: [seats]` reaches only those seats. Spectators never get seat-addressed events. After the match, the omniscient replay gets all of them.
 4. **Legality cannot leak.** `validate` sees only the acting seat's own view, so a rejection can never depend on something that seat cannot see (section 7).
 5. **`'omniscient'` is for finished matches.** The host refuses it while a match runs. A game's `view(state, 'omniscient')` shows everything a replay should show.
@@ -293,7 +308,7 @@ Rules that keep it that way:
 | Property | Needs from the game |
 |---|---|
 | Determinism, round trip with reordered keys, resume from a snapshot, termination, valid outcome, robust `validate`, bots never rejected | Only the `GameEntry` |
-| Non-interference | `GameTesting.hiddenVariant` (return `null` if the state hides nothing) |
+| Non-interference | `GameTesting.hiddenVariant` (return `null` if the state hides nothing); `GameTesting.hiddenBatch` when an action stays hidden after it resolves |
 | Public-seed independence | `GameTesting.publicParts`, when setup uses `publicRng` |
 
 That submissions stay hidden until they resolve is a property of the host, tested once on the host, for every game at the same time.
@@ -393,6 +408,14 @@ Changed on the day of publication (2026-12-17, lead), before anything was built 
 Clarified when the first engine code was reviewed (2026-12-17, lead, additive): `deriveSeed` refuses domain 0, and arguments outside the definitions throw (section 5); `checkOutcome` has four refusal codes (section 8); `finalPlacements` is listed among the engine functions (section 2).
 
 Settled when the match host was reviewed (2026-12-17, lead, additive): `checkConfig` never throws and refuses with one of ten codes, checked in this order: `CONFIG_SHAPE`, `CONFIG_VERSION`, `CONFIG_GAME`, `CONFIG_SEATS`, `CONFIG_TEAMS`, `CONFIG_BOTS`, `CONFIG_OPTIONS`, `CONFIG_CLOCK`, `CONFIG_SEED`, `CONFIG_SETTINGS`. It accepts any clock whose values are in range (a preset is what a lobby offers, not a limit of the engine) and any key of the entry's `bots` as `standInBot` (a shell normally copies the entry's). A leave record now also says whether the player had acted (`Leave.acted`, host contract section 2); `finalPlacements` still needs only `seat` and `step`.
+
+Added from the review of the property kit (PR #32, 2026-12-17, lead, additive):
+
+- **`GameTesting.hiddenBatch`** and its half of rule 2 in section 6. Without it the kit could not see an event that shows a viewer an action of the step being resolved (the reference game's `card` event sent to everyone); only a game's own test could.
+- **`GameTesting.tables`** and `TestTable`, so the kit and the simulator need not be told a game's tables one by one.
+- **Rule 3 of section 3 names `undefined` as a value of a key.** The list of what a value may be never had it; the sentence after it named only arrays. A key that holds `undefined` is gone after a store and present before it.
+- **The host enforces rule 7 of section 3** (host contract, sections 9 and 14): a match that has resolved `maxSteps(setup)` steps and still has a decision is ended as a game fault.
+- **`hostGameState`** and **`DEFAULT_HOST_SETTINGS`** are exported for tools (host contract, sections 12 and 14).
 
 ## 13. Left for later, additively
 
