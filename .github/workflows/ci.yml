@@ -125,3 +125,8 @@ jobs:
       - name: Games registry tests on Bun
         if: matrix.runtime == 'bun'
         run: bun run --filter @chosen8/games-registry test:bun
+
+      # The property kit: its pinned state hashes must be the same under Bun as on Node.
+      - name: Property kit tests on Bun
+        if: matrix.runtime == 'bun'
+        run: bun run --filter @chosen8/engine-testkit test:bun
