@@ -1,0 +1,69 @@
+# Terms the game must not use: other games' names and trademarks, their publishers and their distinctive terms (one per line, matched as whole words in any case).
+Risk
+Risk Legacy
+Global Domination
+Hasbro
+Parker Brothers
+Winning Moves
+Avalon Hill
+Diplomacy
+Supply Center
+Supply Centre
+Kamchatka
+Irkutsk
+Yakutsk
+Catan
+Settlers of Catan
+Longest Road
+Largest Army
+Kosmos
+Axis & Allies
+Axis and Allies
+Twilight Imperium
+Twilight Struggle
+Small World
+Smallworld
+Days of Wonder
+Ticket to Ride
+Carcassonne
+Kingdomino
+Blood Rage
+Scythe
+Cyclades
+Kemet
+El Grande
+Dune Imperium
+Stratego
+Monopoly
+Lanterns: The Harvest Festival
+Fantasy Flight
+Asmodee
+Games Workshop
+Warhammer
+Wizards of the Coast
+Ravensburger
+Civilization
+Sid Meier
+Polytopia
+StarCraft
+Warcraft
+Blizzard
+Age of Empires
+Command & Conquer
+Clash of Clans
+Supercell
+Total War
+Europa Universalis
+Hearts of Iron
+Stellaris
+Paradox Interactive
+Advance Wars
+Galcon
+Neptune's Pride
+Lux Delux
+Conquer Club
+Warzone
+Warlight
+Territorial.io
+Hex Empire
+Antiyoy
