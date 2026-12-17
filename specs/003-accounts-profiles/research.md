@@ -164,7 +164,6 @@ The library has one lifetime for all sessions ("Also found", above). It is set t
 
 ### D8. Open with the owner (issue #8)
 
-- Whether a player may take back their own released handle inside the 90-day hold. Built in wave 1: held for everyone.
 - Whether the notice to the old address on an email change shows the new address in full. Built in wave 1: in full.
 - A refused upgrade (FR-019) tells a guest that an address already has an account, which FR-010 forbids for sign-up. Until decided: the refusal stays, as Story 3 scenario 3 asks, and upgrade attempts are limited like sign-in attempts (5 per minute per guest and per address).
 
