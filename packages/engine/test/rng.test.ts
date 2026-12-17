@@ -1,8 +1,10 @@
 // The random source of engine protocol version 1 (engine contract, section 5).
 // The vectors in vectors/rng.json were produced without the engine: the RFC 8439 values are the
 // published ones, the rest come from the contract's definitions applied to another ChaCha20.
-// The file runs unchanged under Vitest on Node and under `bun test`.
-import { createCipheriv } from 'node:crypto';
+// The file runs unchanged under Vitest on Node and under `bun test`. Bun's node:crypto has no plain
+// ChaCha20 cipher, so the comparison with the platform's cipher runs on Node only; the fixed vectors,
+// which came from that cipher, run on both.
+import { createCipheriv, getCiphers } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { chacha20Block, createRng, deriveSeed, publicSeedOf } from '../src/rng.ts';
 import vectors from './vectors/rng.json' with { type: 'json' };
@@ -95,7 +97,14 @@ describe('ChaCha20 block function (RFC 8439)', () => {
   });
 });
 
-describe('agreement with the platform ChaCha20 (node:crypto)', () => {
+const onBun = 'Bun' in globalThis;
+const platformHasChaCha20 = getCiphers().includes('chacha20');
+
+it('the platform ChaCha20 is there to compare with, on Node', () => {
+  if (!onBun) expect(platformHasChaCha20).toBe(true);
+});
+
+describe.skipIf(!platformHasChaCha20)('agreement with the platform ChaCha20 (node:crypto)', () => {
   const keys = [SEED_A, SEED_B, 'ff'.repeat(32), '00'.repeat(32), deriveSeed(SEED_B, 100, 7)];
   const counters = [0, 1, 2, 255, 65536, 2 ** 31 - 1, 2 ** 31, TWO_32 - 1];
   const nonces = ['000000000000000000000000', '010000000200000003000000', 'ffffffffffffffffffffffff', '0001020304050607080a0b0c'];
