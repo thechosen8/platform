@@ -7,7 +7,6 @@ import type {
   BraceOrder,
   DriftOrder,
   KindleOrder,
-  MatchState,
   OrderErrorCode,
   OrderRef,
   Orders,
@@ -15,6 +14,7 @@ import type {
   Seat,
   ValidationResult,
 } from './types.ts';
+import type { LanternreachView } from './view.ts';
 
 /** Orders that do nothing. */
 export function emptyOrders(): Orders {
@@ -57,8 +57,11 @@ export function normaliseOrders(input: unknown): Orders | null {
   };
 }
 
-/** Validate one seat's orders against the current state. Returns ok or the first failing order with a stable code. */
-export function validateOrders(state: MatchState, seat: Seat, input: Orders): ValidationResult {
+/**
+ * Validate one seat's orders against a view of the match (the engine's `validate(view, seat, action)`).
+ * Returns ok or the first failing order with a stable code.
+ */
+export function validateOrders(state: LanternreachView, seat: Seat, input: Orders): ValidationResult {
   if (state.tide >= matchTides(paramsOf(state))) return fail('MATCH_OVER', 'orders', 0, 'The match is over.');
   if (!Number.isInteger(seat) || seat < 0 || seat >= SEATS) {
     return fail('BAD_SEAT', 'orders', 0, `Seat ${String(seat)} does not exist.`);

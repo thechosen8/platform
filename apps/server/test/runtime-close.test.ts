@@ -1,26 +1,31 @@
-import { execFile } from 'node:child_process';
+import { exec, execFile } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { detectRuntime, resolveRuntime } from '../src/runtime/load.ts';
 
+const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
-const probePath = resolve(here, 'helpers', 'ws-close-probe.ts');
+const serverDir = resolve(here, '..');
+const probeRelPath = 'test/helpers/ws-close-probe.ts';
 
 describe('RuntimeAdapter.close() with an open WebSocket client', () => {
   it('resolves promptly on Node while a WebSocket client is still connected', async () => {
-    const { stdout } = await execFileAsync(process.execPath, [probePath], {
+    const { stdout } = await execFileAsync(process.execPath, [probeRelPath], {
+      cwd: serverDir,
       timeout: 5000,
     });
     expect(stdout.trim()).toBe('CLOSED_OK:node');
   });
 
   it('resolves promptly on Bun while a WebSocket client is still connected', async () => {
-    const { stdout } = await execFileAsync('bun', [probePath], {
-      timeout: 5000,
-    });
+    // On Windows, npm-installed Bun exposes a `bun.cmd` shim that execFile cannot spawn directly.
+    const { stdout } =
+      process.platform === 'win32'
+        ? await execAsync(`bun ${probeRelPath}`, { cwd: serverDir, timeout: 5000 })
+        : await execFileAsync('bun', [probeRelPath], { cwd: serverDir, timeout: 5000 });
     expect(stdout.trim()).toBe('CLOSED_OK:bun');
   });
 });

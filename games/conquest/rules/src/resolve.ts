@@ -15,10 +15,42 @@ import type {
   Seat,
   ShardId,
   ShardState,
+  Tally,
   TideEvent,
   TideResult,
   ValidationResult,
 } from './types.ts';
+
+/** A tally with every counter at zero, as a new match starts. */
+export function emptyTally(): Tally {
+  const perSeat = (): number[] => new Array<number>(SEATS).fill(0);
+  return {
+    maxHeartring: perSeat(),
+    wentAdrift: new Array<boolean>(SEATS).fill(false),
+    reentered: new Array<boolean>(SEATS).fill(false),
+    captures: perSeat(),
+    aggression: Array.from({ length: SEATS }, perSeat),
+    battlesWon: Array.from({ length: SEATS }, perSeat),
+  };
+}
+
+function cloneTally(t: Tally): Tally {
+  return {
+    maxHeartring: [...t.maxHeartring],
+    wentAdrift: [...t.wentAdrift],
+    reentered: [...t.reentered],
+    captures: [...t.captures],
+    aggression: t.aggression.map((r) => [...r]),
+    battlesWon: t.battlesWon.map((r) => [...r]),
+  };
+}
+
+/** Add `n` to cell [a][b] of a per-pair matrix; skips neutral sides and a seat against itself. */
+function addPair(m: number[][], a: Seat | null, b: Seat | null, n: number): void {
+  if (a === null || b === null || a === b || n <= 0) return;
+  const r = m[a];
+  if (r) r[b] = (r[b] ?? 0) + n;
+}
 
 /** Thrown by resolveTide when a seat's orders are invalid. Validate with validateOrders first. */
 export class InvalidOrdersError extends Error {
@@ -85,6 +117,8 @@ export function resolveTide(state: MatchState, ordersBySeat: OrdersBySeat): Tide
   const tide = state.tide + 1;
   const params = paramsOf(state);
   const events: TideEvent[] = [];
+  // Facts only: written below, never read by a rule. A state from before the tally starts at zero.
+  const tally = cloneTally(state.tally ?? emptyTally());
   const shards: ShardState[] = state.shards.map((s) => ({ owner: s.owner, sparks: s.sparks }));
   const income: number[] = [];
   const adriftBefore: boolean[] = [];
@@ -125,6 +159,7 @@ export function resolveTide(state: MatchState, ordersBySeat: OrdersBySeat): Tide
       const s = at(d.from);
       s.sparks -= d.count;
       moving.push({ seat, from: d.from, to: d.to, count: d.count });
+      addPair(tally.aggression, seat, at(d.to).owner, d.count);
       events.push({
         type: 'depart',
         step: 'depart',
@@ -153,6 +188,8 @@ export function resolveTide(state: MatchState, ordersBySeat: OrdersBySeat): Tide
     const survB = Math.max(0, sentB - sentA);
     a.count = survA;
     b.count = survB;
+    addPair(tally.aggression, a.seat, b.seat, sentB - survB);
+    addPair(tally.aggression, b.seat, a.seat, sentA - survA);
     events.push({
       type: 'clash',
       step: 'clash',
@@ -269,6 +306,20 @@ export function resolveTide(state: MatchState, ordersBySeat: OrdersBySeat): Tide
         s.sparks = kept;
       }
     }
+    // Tally: the sparks each force lost count for every strongest opposing force (seat order plays no part).
+    forces.forEach((f, i) => {
+      const lost =
+        f.role === 'defender' ? (s.owner === ownerBefore ? garrison - s.sparks : garrison) : i === winner ? f.sparks - s.sparks : f.sparks;
+      let strongest = -1;
+      forces.forEach((g, j) => {
+        if (j !== i) strongest = Math.max(strongest, g.strength);
+      });
+      forces.forEach((g, j) => {
+        if (j !== i && g.strength === strongest) addPair(tally.aggression, g.seat, f.seat, lost);
+      });
+      if (winner !== null && i !== winner) addPair(tally.battlesWon, forces[winner]?.seat ?? null, f.seat, 1);
+    });
+    if (s.owner !== ownerBefore && s.owner !== null) tally.captures[s.owner] = (tally.captures[s.owner] ?? 0) + 1;
     events.push({
       type: 'battle',
       step: 'battle',
@@ -301,6 +352,8 @@ export function resolveTide(state: MatchState, ordersBySeat: OrdersBySeat): Tide
   // Status changes.
   for (let seat = 0; seat < SEATS; seat++) {
     const nowAdrift = shardCount(shards, seat) === 0;
+    if (nowAdrift || adriftBefore[seat]) tally.wentAdrift[seat] = true;
+    if (!nowAdrift && adriftBefore[seat]) tally.reentered[seat] = true;
     if (nowAdrift && !adriftBefore[seat]) events.push({ type: 'adrift', step: 'status', seat });
     if (!nowAdrift && adriftBefore[seat]) events.push({ type: 'reenter', step: 'status', seat });
   }
@@ -315,6 +368,7 @@ export function resolveTide(state: MatchState, ordersBySeat: OrdersBySeat): Tide
       const sc = bellScore(shards, seat, bell, glow[seat] ?? 0, params);
       glow[seat] = sc.total;
       scores.push(sc);
+      tally.maxHeartring[seat] = Math.max(tally.maxHeartring[seat] ?? 0, sc.scoringHeartring);
     }
     const record: BellRecord = { bell, tide, scores };
     bells.push(record);
@@ -332,7 +386,7 @@ export function resolveTide(state: MatchState, ordersBySeat: OrdersBySeat): Tide
     events.push({ type: 'bell', step: 'bell', bell, tide, scores: record.scores.map(cloneScore), toll });
   }
 
-  const next: MatchState = { seed: state.seed, tide, map: state.map, shards, glow, bells, params: { ...params } };
+  const next: MatchState = { seed: state.seed, tide, map: state.map, shards, glow, bells, params: { ...params }, tally };
   if (tide >= matchTides(params)) events.push({ type: 'matchEnd', step: 'end', ranking: ranking(next) });
   return { state: next, events };
 }

@@ -6,7 +6,7 @@ The game stores nothing itself; the platform stores matches, steps, facts and re
 
 | Field | Type | Rules |
 |---|---|---|
-| seed | uint32 | map seed; on the platform drawn from the engine's secret seed in `setup`; public (research R1) |
+| seed | uint32 | map seed; on the platform drawn in `setup` from the engine's public random source (`publicRng`); public (research R1) |
 | tide | int | Tides resolved so far, `0..matchTides(params)` (equal to `TIDES` unless the `tidesPerBell` option is set) |
 | map | MapDef | static, from `createMap(seed)`; `SHARD_COUNT` shards with symmetric links, rotationally symmetric per RULES.md |
 | shards | ShardState[] | indexed by shard id; `owner` seat or null; `sparks` in `0..SPARK_CAP` between Tides; an owned shard with 0 sparks is Dim, with 1 or more Lit |
@@ -82,7 +82,7 @@ Updated only inside `resolveTide` from values it already computes. The Toll is n
 | glow, finalBellGlow | `ranking` | stats |
 | aggression | row `tally.aggression[seat]` (towards every other seat) | 007 pair statistics |
 
-Badge rules award only for matches whose end reason is `tides-complete` (006 `match.settled.endReason`).
+Badge rules award only for matches played to the end: end reason `complete` (006 `match.settled.endReason`, the host's end kind), which for Lanternreach always comes with the game's reason `tides-complete`. Matches ended by the cap or because every human left (`cap`, `all-left`) earn no game badge.
 
 ## DecisionAgreement (**new**, `games/conquest/bots/src/agreement.ts`; for 007's automated-play signal)
 

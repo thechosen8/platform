@@ -64,4 +64,33 @@ for (const dir of sortedDirs) {
   }
 }
 
+// Also run non-workspace game script tests (e.g. games/conquest/scripts/test/*.test.ts)
+// sequentially with the same two-worker cap.
+const gamesDir = join(rootDir, 'games');
+if (existsSync(gamesDir)) {
+  const gameNames = readdirSync(gamesDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+
+  for (const game of gameNames) {
+    const scriptTestDir = join(gamesDir, game, 'scripts', 'test');
+    if (!existsSync(scriptTestDir)) continue;
+    const testFiles = readdirSync(scriptTestDir)
+      .filter((name) => name.endsWith('.test.ts'))
+      .sort()
+      .map((name) => join(scriptTestDir, name));
+    if (testFiles.length === 0) continue;
+
+    console.log(`\n=== games/${game}/scripts ===`);
+    const result = spawnSync('node', ['--test', '--test-concurrency=2', ...testFiles], {
+      cwd: rootDir,
+      stdio: 'inherit',
+    });
+    if (result.status !== 0) {
+      failed = true;
+    }
+  }
+}
+
 process.exit(failed ? 1 : 0);

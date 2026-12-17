@@ -35,16 +35,16 @@ A player creates a private room for a game, picks the variant, the number of sea
 
 ### User Story 2 - Clocks everyone can trust (Priority: P2)
 
-Each player sees how much time they and everyone else have left for the current decision, including any time bank. The countdown on every screen matches the server's deadline. When a player's time runs out, the game's default move is made for them, everyone sees that it happened, and the match moves on.
+Each player sees how much time they and everyone else have left for the current decision, including any time bank. The countdown on every screen matches the server's deadline. When a player's time runs out, the game's stand-in bot moves for them in that decision, everyone sees that it happened, and the match moves on.
 
 **Why this priority**: Simultaneous 8-seat play only works if nobody can stall the table and everyone sees the same deadline.
 
-**Independent Test**: Start a match with a short pace, let one player's time run out, and check that every screen shows the same remaining time and that the default move is applied at the deadline.
+**Independent Test**: Start a match with a short pace, let one player's time run out, and check that every screen shows the same remaining time and that the stand-in's move is applied at the deadline.
 
 **Acceptance Scenarios**:
 
 1. **Given** a running decision, **When** players look at the clocks, **Then** the remaining time shown on each screen is within 0.5 seconds of the server's deadline.
-2. **Given** a player's turn time and bank run out, **When** the deadline passes, **Then** the default move is applied, and all players see a "timed out" mark on that seat.
+2. **Given** a player's turn time and bank run out, **When** the deadline passes, **Then** the stand-in bot moves for that seat in this decision, and all players see a "timed out" mark on that seat. (Stand-in or the game's default move: open owner question 6 on issue #7; the stand-in applies until decided.)
 3. **Given** a player whose device clock is wrong by minutes, **When** they play, **Then** their clocks are still correct.
 
 ---
@@ -96,7 +96,7 @@ When the game server restarts in the middle of matches (a deployment or a crash)
 **Acceptance Scenarios**:
 
 1. **Given** a running match, **When** the server restarts, **Then** the match continues from its last resolved round after the server is back, and players reconnect without any action.
-2. **Given** a deadline that passed while the server was down, **When** the match resumes, **Then** players get at least 15 more seconds before that deadline is enforced.
+2. **Given** a decision that was open when the server went down, **When** the match resumes, **Then** the decision starts again with its full time, and never with less than 15 seconds.
 3. **Given** a player had submitted a move for the current round before the restart, **When** the match resumes, **Then** that move is still counted.
 
 ---
@@ -188,7 +188,7 @@ Players in a match can send messages to the table, and spectators can talk among
 
 **Recovery after restart**
 
-- **FR-021**: After the game server restarts, every match that was running MUST resume from its last stored round, with its deadlines restored; any deadline that passed during the outage MUST be extended to at least 15 seconds after the match resumes.
+- **FR-021**: After the game server restarts, every match that was running MUST resume from its last stored round. The open decision MUST start again with its full time, and never with less than 15 seconds, so no player loses a decision to the outage.
 - **FR-022**: Moves submitted but not yet resolved MUST survive a server restart, or be recovered from the submitting clients through FR-018.
 - **FR-023**: A room MUST be run by exactly one server process at a time; a running match whose process stops MUST be taken over by a restarted process.
 

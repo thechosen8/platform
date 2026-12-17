@@ -4,6 +4,7 @@
     "types/**/*.d.ts",
     "games/*/*/src/**/*.ts",
     "games/*/*/test/**/*.ts",
+    "games/*/scripts/*.ts",
     "tools/**/*.ts"
   ]
 }

@@ -1,6 +1,11 @@
 <!--
 Sync Impact Report
-- Version change: (template) → 1.0.0
+- Version change: 1.0.1 → 1.0.2 (PATCH, approved by the owner 2026-12-17): Development Workflow
+  lets the lead commit documentation and spec changes directly to main.
+- Version change: 1.0.0 → 1.0.1 (PATCH, approved by the owner 2026-12-17): Development Workflow
+  clarifies that the engine contract and match state machine are owned by the lead and written on
+  its side, rather than by the lead session itself. No principle changed.
+- Earlier: (template) → 1.0.0
 - Principles added: I. Pure, Deterministic Rules; II. Server Authority, Per-Player Views;
   III. The Engine Knows No Game; IV. Proven by Tests and Simulation;
   V. Settled Once, Recomputable Forever; VI. Original Work Only;
@@ -125,11 +130,13 @@ usable and safe.
 - Work follows Spec Kit: constitution, then per feature a specification, a plan and tasks under
   `specs/NNN-name/`. Game rules live in each game's `RULES.md`, which is the source of truth for
   rule numbers; specs refer to it and do not duplicate the numbers.
-- The engine contract and the match state machine are written by the lead session itself. Other
-  work may be delegated to agents, and every delegated result is reviewed before it is used.
+- The engine contract and the match state machine are owned by the lead: written on its side
+  and reviewed by it, never handed to a contributor. Other work may be delegated to agents, and every delegated result is reviewed
+  before it is used.
 - Every plan MUST pass the Constitution Check before implementation starts and again before the
   feature is called done.
-- After the initial commit, changes land through a branch and a pull request. Only code that
+- After the initial commit, changes land through a branch and a pull request, except that the
+  lead may commit documentation and spec changes directly to `main`. Only code that
   passes tests and typecheck is committed. Secrets are never committed.
 
 ## Governance
@@ -140,4 +147,4 @@ semantic: MAJOR for removing or redefining a principle, MINOR for adding a princ
 PATCH for clarifications. Every plan's Constitution Check and every review MUST verify compliance,
 and any deviation MUST be recorded and justified in the plan.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-17 | **Last Amended**: 2026-12-17
+**Version**: 1.0.2 | **Ratified**: 2026-12-17 | **Last Amended**: 2026-12-17

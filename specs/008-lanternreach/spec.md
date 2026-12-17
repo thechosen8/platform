@@ -173,7 +173,7 @@ The owner invites a group of testers who play rated and casual Lanternreach matc
 - **FR-004**: Every table MUST have a guild in every seat RULES.md defines; seats without a human are played by bots.
 - **FR-005**: Orders MUST be secret until the Tide resolves; players, spectators and bots MUST see only whether another seat has locked in, never what it ordered.
 - **FR-006**: The planning time, the longer first planning time and early resolution when every human has locked in MUST follow RULES.md.
-- **FR-007**: A player who misses the planning time MUST have their guild played by the platform's stand-in for that Tide, with control returned when they act again (004).
+- **FR-007**: A player who misses the planning time MUST have their guild played by the platform's stand-in for that Tide, with control returned from the next Tide once they take the seat back (004). (002 and 004 first said the timed-out Tide gets the game's default, a pass: open owner question 6 on issue #7; the stand-in applies until decided.)
 - **FR-008**: The match's secret randomness MUST stay hidden from everyone until the match ends.
 - **FR-009**: Every published rules version MUST stay loadable so its matches replay forever; tuning changes MUST be published as new rules versions. RULES.md drafts are not rules versions: the draft current when the game is first published on the platform (draft 3 today, or a later draft if tuning continues) becomes rules version 1 at that moment, and from then on every change to a rule or number creates a new version.
 - **FR-010**: The final places MUST follow RULES.md's ranking, including shared places for full ties.

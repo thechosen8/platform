@@ -65,9 +65,9 @@ Active exclusions (`removed_at IS NULL`) are applied by every recompute (FR-023a
 
 ## Match settlement columns (added to 004's tables)
 
-`matches`: `pool_id` (null for private rooms), `queue` (`ranked` | `casual` | `private`), `rated` (boolean, fixed at start), `seed` (revealed through the API only when `status = 'finished'`), `status` (`waiting` → `countdown` → `running` → `finished` | `aborted`), `ended_at`, `end_reason` (the game's reason, or `all-humans-left` when the host ended the match because no human controlled any seat; such a match is `finished`, never `aborted`), `settled_at`.
+`matches`: `pool_id` (null for private rooms), `queue` (`ranked` | `casual` | `private`), `rated` (boolean, fixed at start), `seed` (revealed through the API only when `status = 'finished'`), `status` (`waiting` → `countdown` → `running` → `finished` | `aborted`), `ended_at`, `end_reason` (as in 004: the host's end kind `complete`, `cap` or `all-left` for a finished match, where `all-left` means the host ended the match because no human controlled any seat after some human had acted, and such a match is `finished`, never `aborted`; the abort reason for an aborted match; the game's own reason stays in `outcome.reason`), `settled_at`.
 
-`match_seats`: `placement` (1-based, ties share; set at settlement), `left_at_step` (null if the human stayed), `controller_final` (`human` | `autopilot` | `bot` | `gone`), `facts` (jsonb from the game's `facts`), `rated` (true only for verified humans in a rated match).
+`match_seats`: `placement` (1-based, ties share; set at settlement), `left_at_step` (null if the human stayed), `controller_final` (`human` | `autopilot` | `bot`), `facts` (jsonb from the game's `facts`), `rated` (true only for verified humans in a rated match).
 
 State transitions of `matches.status` owned here: `running → finished` only inside the settlement transaction, guarded by `WHERE status = 'running'`.
 
@@ -78,10 +78,10 @@ State transitions of `matches.status` owned here: `running → finished` only in
 | match_id | ULID PK | |
 | format | smallint | replay format version, starts at 1 |
 | game_id, rules_version | text, int | copied from the match; the frozen rules module to load |
-| blob | bytea | gzip of `{ seed, options, seats, steps: [{ step, batch }] }` |
+| blob | bytea | gzip of `{ config, steps: [{ step, batch }], leaves }`: the 002 `MatchConfig` (with the seed), the step batches, and the leave records, which the final placements need (002 engine contract, section 8) |
 | step_count | int | |
 
-Written by the worker from `match_steps` after `match.settled`; `match_steps` rows may be deleted only after the replay is verified to reach the stored placements.
+Written by the worker from `match_steps` and `match_leaves` (004) after `match.settled`; `match_steps` rows may be deleted only after the replay is verified to reach the stored placements.
 
 ## LeaderboardSnapshot (`leaderboard_snapshots`)
 

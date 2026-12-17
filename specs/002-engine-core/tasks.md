@@ -13,7 +13,7 @@ description: "Task list for 002-engine-core"
 
 **Organization**: Tasks are grouped by user story so each story can be implemented and tested on its own.
 
-**Ownership**: T004-T009 and T019-T025 (the contract and the match state machine) are written by the project lead, not delegated (constitution, Development Workflow). Other tasks may be delegated and are reviewed before use.
+**Ownership**: T004-T009, T019-T025, T042 and T048 (the contract, the match state machine and replay) are written by the project lead, not delegated (constitution, Development Workflow). Other tasks may be delegated and are reviewed before use.
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -36,12 +36,12 @@ description: "Task list for 002-engine-core"
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete
 
-- [ ] T004 Lead: finalise the contract types (`GameDefinition`, `Decision`, `Outcome`, `GameEvent`, `Viewer`, `ClockSpec`, `LeaveHow`) in `packages/engine/src/contract.ts`, starting from contracts/engine-contract.md and deciding each review note
-- [ ] T005 [P] Lead: copy the Standard Schema interface (types only) into `packages/engine/src/standard-schema.ts` (contract review note 1)
-- [ ] T006 Lead: RNG test vectors (published ChaCha20 vectors; same seed and step give the same sequence; different steps differ; `publicSeedFor` differs from the match seed and from every `rngFor` stream; `int(n)` unbiased over 10^6 draws) in `packages/engine/test/rng.test.ts`
-- [ ] T007 Lead: implement `rngFor(matchSeed, step)` with `next`, `int`, `shuffle`, and `publicSeedFor(matchSeed)` (spec FR-005a) in `packages/engine/src/rng.ts` (research R3; data-model.md `MatchConfig.seed`)
-- [ ] T008 [P] Lead: placement helpers (tie places 1,2,2,4; team places; leaver ordering) with tests in `packages/engine/src/placements.ts` and `packages/engine/test/placements.test.ts` (data-model.md `Outcome.placements`)
-- [ ] T009 Update `specs/002-engine-core/contracts/engine-contract.md` to record which review notes were adopted and mark the contract "v1"
+- [ ] T004 Lead: write the contract types as published in contracts/engine-contract.md version 1 (`Seat`, `Viewer`, `Rng`, `GameTypes`, `SeatSetup`, `SetupInput`, `Decision`, `Move`, `GameEvent`, `Verdict`, `Placement`, `Outcome`, `ClockSpec`, `GameDefinition`, `BotDefinition`, `GameEntry`, `GameTesting`, `MatchConfig`) in `packages/engine/src/contract.ts`
+- [ ] T005 [P] Lead: copy the Standard Schema interface (types only) into `packages/engine/src/standard-schema.ts`; a schema that returns a promise counts as a failed check (engine contract, section 2)
+- [ ] T006 Lead: RNG test vectors (published ChaCha20 vectors; vectors for `deriveSeed`, `int` and `shuffle`; the same seed gives the same sequence; different domains, step numbers and seats give different streams; `publicSeedOf(seed)` equals `deriveSeed(seed, 1)` and differs from the seed; `int(n)` unbiased over 10^6 draws) in `packages/engine/test/rng.test.ts`
+- [ ] T007 Lead: implement `createRng(seed)` with `next`, `int`, `shuffle`, `deriveSeed(seed, domain, a, b)` and `publicSeedOf(matchSeed)` (spec FR-005a) in `packages/engine/src/rng.ts`, exactly as engine contract section 5 defines them (research R3; data-model.md `MatchConfig.seed`)
+- [ ] T008 [P] Lead: placement helpers with tests: `checkOutcome` (one placement per seat, place = 1 + seats placed strictly better, so 1, 2, 2, 4; teammates share a place) and the final placements by sides (sides whose human seats all left go below the sides still in, ordered by leave step; host contract section 9) in `packages/engine/src/placements.ts` and `packages/engine/test/placements.test.ts` (data-model.md `Outcome.placements`, `MatchResult.outcome`)
+- [x] T009 Update `specs/002-engine-core/contracts/engine-contract.md` to record which review notes were adopted and mark the contract "v1" (published 2026-12-17)
 
 **Checkpoint**: The contract compiles and the random source passes its vectors.
 
@@ -62,11 +62,11 @@ description: "Task list for 002-engine-core"
 ### Implementation for User Story 1
 
 - [ ] T013 [P] [US1] State, options and action schemas in `games/refbid/rules/src/state.ts`
-- [ ] T014 [US1] `setup` (shuffle prizes with the secret engine RNG; choose the sequential variant's first bidder with `publicRng`, so refbid has one public random part for the kit to check) and `decision` (sealed: all live seats, revisable; sequential: one seat in rotating order) in `games/refbid/rules/src/setup.ts` and `games/refbid/rules/src/decision.ts`
-- [ ] T015 [US1] `validate` on the seat's view, `resolve` with audience-filtered events, `seatLeft`, `defaultAction` in `games/refbid/rules/src/validate.ts` and `games/refbid/rules/src/resolve.ts`
-- [ ] T016 [US1] `view` (own hand only; others' hand sizes; revealed prizes; bids hidden until resolution), `outcome` with ties and teams, `maxSteps` in `games/refbid/rules/src/view.ts` and `games/refbid/rules/src/outcome.ts`
-- [ ] T017 [P] [US1] Random-legal bot and heuristic bot (bid proportional to prize value) in `games/refbid/bots/src/random.ts` and `games/refbid/bots/src/heuristic.ts`
-- [ ] T018 [US1] Register refbid version 1 in `packages/games-registry/src/index.ts` keyed by `(gameId, rulesVersion)` (FR-010)
+- [ ] T014 [US1] `setup` (shuffle prizes with `input.secretRng`; choose the sequential variant's first bidder with `input.publicRng`, so refbid has one public random part for the kit to check) and `decision` (sealed: every seat, revisable; sequential: one seat in rotating order, not revisable) in `games/refbid/rules/src/setup.ts` and `games/refbid/rules/src/decision.ts`
+- [ ] T015 [US1] `validate` on the seat's view (with `detail` where useful), `resolve` with audience-filtered events, `defaultAction` (the lowest card in hand, read from the view) in `games/refbid/rules/src/validate.ts` and `games/refbid/rules/src/resolve.ts`. There is no hook for a seat that was left (engine contract, section 8).
+- [ ] T016 [US1] `view` (own hand only; others' hand sizes; revealed prizes; bids hidden until resolution), `outcome` on any state with ties and teams, `maxSteps` in `games/refbid/rules/src/view.ts` and `games/refbid/rules/src/outcome.ts`
+- [ ] T017 [P] [US1] Random-legal bot and heuristic bot (bid proportional to prize value), each a `BotDefinition` (`label`, `strength`, `decide` returning an action or `null`), in `games/refbid/bots/src/random.ts` and `games/refbid/bots/src/heuristic.ts`
+- [ ] T018 [US1] Register refbid version 1 in `packages/games-registry/src/index.ts` as a `GameEntry` (`definition`, `bots`, `standInBot` naming one of them) keyed by `(gameId, rulesVersion)` (FR-010)
 
 **Checkpoint**: Refbid passes its rule tests and can be played by a simple loop calling the contract directly.
 
@@ -74,22 +74,23 @@ description: "Task list for 002-engine-core"
 
 ## Phase 4: User Story 2 - The match host handles time, absence and leaving (Priority: P2)
 
-**Goal**: `reduceHost` implements every path in contracts/match-state-machine.md, purely, with time as an input.
+**Goal**: `startHost`, `reduceHost`, `resumeHost` and `hostSync` implement every path in contracts/match-state-machine.md, purely, with time as an input.
 
 **Independent Test**: Scripted input sequences produce the expected effects and state (spec SC-002).
 
 ### Tests for User Story 2
 
-- [ ] T019 [US2] Lead: scripted lifecycle tests, one per path (bank time, timeout default and missed count, autopilot acts immediately, reclaim, forfeit after 2 missed while disconnected, forfeit after 3 minutes, no-show at first deadline, resign, all humans gone after someone acted → immediate `finish` from leave order (same-moment leavers share a place, start-bots above leavers, rated flag unchanged), every human a no-show → `abort` `never-started`, match cap → adjudicate, stale step, repeated command id, `'any'` window first-wins and not counted as missed) in `packages/engine/test/match-core.lifecycle.test.ts`
-- [ ] T020 [P] [US2] Lead: invariant tests (a `schedule` effect after every return while running; `persistStep` precedes `broadcast`; snapshot at step 0 and every 25; placement invariant for leavers; no seed or pending submission in broadcast payloads) in `packages/engine/test/match-core.invariants.test.ts`
+- [ ] T019 [US2] Lead: scripted tests for the 28 cases of contracts/match-state-machine.md section 13, on its fixture (in time, on the bank, timeout, late tick, one millisecond late, no-show, autopilot does not wait, reclaim, forfeit by missed decisions, forfeit by time, back in time, a blip is not a forfeit, window closes, window race, a bot in a window, late bot, illegal bot action, match cap, everyone left, left in the same step, never started, repeated command, stale step, revision, restart, restart after the end, clock steps back, game fault) in `packages/engine/test/match-core.lifecycle.test.ts`
+- [ ] T020 [P] [US2] Lead: tests for the 7 invariants of contracts/match-state-machine.md section 13 on every result of scripted and generated input sequences (exactly one `schedule` while the match goes on and none after; `persistStep` before every `send` of its step and `persistLeave` before that seat's `send seat` and any `finish`; gap-free steps and snapshots at step 0 and every `snapshotEvery`; no seed, state or other seat's unresolved answer in any `send` or `reply`, checked also by comparing every effect addressed to anyone else for two host states that differ only in one seat's pending submission; every `finish` passes `checkOutcome` and the leaver ordering; at most one `finish` or `abort`; the same inputs give the same states and effects) in `packages/engine/test/match-core.invariants.test.ts`
 
 ### Implementation for User Story 2
 
-- [ ] T021 [US2] Lead: clock arithmetic (deadlines, bank draw-down, increments, `firstTurnMs`, match cap) in `packages/engine/src/clock.ts` (data-model.md `ClockSpec.turnMs`, `ClockSpec.bankMs`, `ClockSpec.incrementMs`, `ClockSpec.matchCapMs`, `ClockSpec.firstTurnMs`)
-- [ ] T022 [US2] Lead: `HostState`, `SeatState`, inputs and effects types in `packages/engine/src/match-core.ts` (data-model.md `HostState`, `SeatState.controller`, `SeatState.missed`, `SeatState.hasActed`, `SeatState.left`)
-- [ ] T023 [US2] Lead: `reduceHost` for `start`, `submit`, resolve, `tick`, `botAction` and `reply` effects in `packages/engine/src/match-core.ts`
-- [ ] T024 [US2] Lead: connection, autopilot, reclaim, forfeit, no-show and resign handling; all-humans-gone settlement from leave order (spec FR-025) and the never-started abort (spec FR-025a) in `packages/engine/src/match-core.ts`
-- [ ] T025 [US2] Lead: update `specs/002-engine-core/contracts/match-state-machine.md` to match the final implementation and mark it "v1"
+- [ ] T021 [US2] Lead: clock arithmetic (`turnEndsAt` and `dueAt` per slot, bank charged at resolution by the time of the last submission, increments, `firstTurnMs` per seat, match cap from `runningSince`) in `packages/engine/src/clock.ts` (data-model.md `ClockSpec.turnMs`, `ClockSpec.bankMs`, `ClockSpec.incrementMs`, `ClockSpec.matchCapMs`, `ClockSpec.firstTurnMs`)
+- [ ] T022 [US2] Lead: `HostState`, `HostSettings`, `SeatLedger`, `SeatState`, `LeaveHow`, `Slot`, `OpenDecision`, inputs (with `cancel`), `ReplyCode`, effects (with `persistLeave`, `send`, `reply`), `HostMessage`, `StepRecord`, `LeaveRecord`, `Snapshot`, `SyncInfo` and `MatchResult` types in `packages/engine/src/match-core.ts` (data-model.md `HostState`, `SeatState.controller`, `SeatState.missed`, `SeatState.hasActed`, `SeatState.left`)
+- [ ] T023 [US2] Lead: `startHost` (rejects a config that fails `checkConfig`), `reduceHost` for `submit`, resolve, `tick`, `botAction` and `cancel` with the `reply`, `send` and `runBot` effects, abort with `game-fault` when a rules function fails, and `hostSync` in `packages/engine/src/match-core.ts`
+- [ ] T024 [US2] Lead: connection, autopilot, reclaim, forfeit, no-show and resign handling, each leave written at once with `persistLeave`; final placements and the all-left ending (spec FR-025) and the never-started abort (spec FR-025a); `resumeHost` from a snapshot, the later step records and every leave record (host contract, section 11) in `packages/engine/src/match-core.ts`
+- [x] T025 [US2] Lead: update `specs/002-engine-core/contracts/match-state-machine.md` to match the final implementation and mark it "v1" (published 2026-12-17, before implementation; any change found while building is additive)
+- [ ] T048 [US2] Lead: `checkConfig`, `initialState` and `applyStep` (engine contract, sections 2 and 9) in `packages/engine/src/replay.ts`, with a "replay equals live" test: a match played through the host and the same match rebuilt from its `MatchConfig` and step records give the same state and events after every step, in `packages/engine/test/replay.test.ts`. Needed by T023, which resolves steps through `applyStep`.
 
 **Checkpoint**: Every lifecycle test passes; the state machine plus refbid can run a full match with scripted time.
 
@@ -97,20 +98,20 @@ description: "Task list for 002-engine-core"
 
 ## Phase 5: User Story 3 - Every game gets the same safety net (Priority: P3)
 
-**Goal**: `runGameProperties(def, config)` checks all eight properties for any game.
+**Goal**: `runGameProperties(entry, testing, config)` checks every property of spec FR-029 for any game.
 
 **Independent Test**: Refbid passes; each broken copy fails its property (spec SC-003).
 
 ### Tests for User Story 3
 
-- [ ] T026 [P] [US3] Broken refbid copies, one per property (leaks next prize in view; reads `Date.now`; uses `Math.random`; stores a `Map` in state; never terminates; returns duplicate places; `validate` throws on `null`; bot returns an illegal bid; first bidder drawn from the secret RNG instead of `publicRng`) in `packages/engine-testkit/test/broken-games/`
+- [ ] T026 [P] [US3] Broken refbid copies, one per property (leaks next prize in view; reads `Date.now`; uses `Math.random`; stores a `Map` in state; never terminates; returns duplicate places; `validate` throws on `null`; bot returns an illegal bid; first bidder drawn from `secretRng` instead of `publicRng`; `resolve` changes its argument; a result that depends on the order of an object's keys) in `packages/engine-testkit/test/broken-games/`
 - [ ] T027 [US3] Test that each broken copy fails exactly its property and that refbid passes all, in `packages/engine-testkit/test/kit.test.ts`
 
 ### Implementation for User Story 3
 
 - [ ] T028 [P] [US3] Canonical JSON and SHA-256 state hash in `packages/engine-testkit/src/canonical-hash.ts` (research R5)
-- [ ] T029 [US3] Match driver that plays one match through `reduceHost` with bots and simulated time, recording steps and snapshots, in `packages/engine-testkit/src/driver.ts`
-- [ ] T030 [US3] Properties: determinism, round-trip, snapshot-resume, termination within `maxSteps`, valid placements, `validate` robustness with fast-check generated actions, bot validity, non-interference (vary only seat B's secrets via a game-supplied `perturbSecrets(state, seat, rng)` helper, compare seat A's views and events byte for byte), public-seed independence (same public seed, different match seeds, identical `publicParts(view)` for games that export `publicParts`; contracts/engine-contract.md note 14) in `packages/engine-testkit/src/properties.ts`
+- [ ] T029 [US3] Match driver that plays one match through `startHost` and `reduceHost` with bots from the `GameEntry` and simulated time (time stands still while a bot thinks), recording step records, leave records and snapshots, in `packages/engine-testkit/src/driver.ts`
+- [ ] T030 [US3] Properties: determinism, round trip with the object keys reordered before the match continues, snapshot-resume through `resumeHost`, termination within `maxSteps`, valid placements, `validate` robustness with fast-check generated actions, bot validity, arguments of every rules call frozen deeply so a write throws, non-interference through `GameTesting.hiddenVariant` (for every viewer, views and decisions identical between the state and its variant; when the variant says `throughNextStep` and the next batch is legal in both, that viewer's events and next view identical too), public-seed independence (same public seed, different match seeds, identical `publicParts(view)` for games that export `publicParts`; engine contract, section 5) in `packages/engine-testkit/src/properties.ts`
 - [ ] T031 [US3] Failure reports with game, options, seat count, seed, step and a reproduce command in `packages/engine-testkit/src/report.ts` (FR-030)
 - [ ] T032 [US3] Run the kit on refbid from its own test suite in `games/refbid/rules/test/properties.test.ts`
 
@@ -134,6 +135,7 @@ description: "Task list for 002-engine-core"
 - [ ] T035 [US4] Summary statistics (finish rate, places per seat, steps, rejected bot actions, autopilot uses) in `tools/sim/stats.ts`
 - [ ] T036 [US4] CI job: 100 matches per seat count per variant per registered game on `bun` and `node`, compare hash files, in `.github/workflows/ci.yml` (FR-033)
 - [ ] T037 [US4] Nightly job: 10,000 matches on both runtimes, compare hash files, upload summaries, in `.github/workflows/nightly.yml`
+- [ ] T049 [US4] Golden replays for refbid version 1, made by the simulator with made-up seeds and bots (config, steps, the expected hash of the state and events after every step, the expected outcome and facts) in `games/refbid/rules/test/golden/`, and their check, which replays them through `initialState` and `applyStep` on every change and nightly on both runtimes and fails on any difference, in `games/refbid/rules/test/golden.test.ts` (engine contract, section 9)
 
 **Checkpoint**: The acceptance check can be run.
 
@@ -149,11 +151,11 @@ description: "Task list for 002-engine-core"
 
 ### Tests for User Story 5
 
-- [ ] T038 [US5] Test that the wrapper and the existing core give the same final scores for 20 seeds, in `games/conquest/rules/test/game.test.ts`
+- [ ] T038 [US5] Test that, for 20 map seeds and the same recorded orders, the wrapper and the existing core reach the same final state (spec Story 5, scenario 2), in `games/conquest/rules/test/game.test.ts`
 
 ### Implementation for User Story 5
 
-- [ ] T039 [US5] Prototype wrapper exposing the rules core as a `GameDefinition` (8 seats, one simultaneous revisable decision per tide, engine RNG, public view, `maxSteps`) in `games/conquest/rules/src/game.ts`, registered as `conquest-prototype` in `packages/games-registry/src/index.ts`
+- [ ] T039 [US5] Prototype wrapper exposing the rules core as a `GameDefinition` (8 seats, one simultaneous revisable decision per tide, map seed from `publicRng`, public view, `maxSteps`; engine contract, section 11) in `games/conquest/rules/src/game.ts`, registered as the `GameEntry` `conquest-prototype` with its bots and stand-in in `packages/games-registry/src/index.ts`
 - [ ] T040 [US5] Run 100 matches through `tools/sim/match.ts` with the property kit and fix only wrapper issues
 - [ ] T041 [US5] Write `specs/002-engine-core/contract-fit-lanternreach.md`: each adaptation, each contract gap and the additive change that closes it (or why none is needed)
 - [ ] T042 [US5] Lead: apply any additive contract change from T041 to `packages/engine/src/contract.ts` and re-run the refbid kit
@@ -189,6 +191,7 @@ description: "Task list for 002-engine-core"
 
 - Tests first and failing before implementation.
 - `games/refbid/rules/src/*.ts` files are separate, but `resolve` depends on `state`; follow the listed order.
+- In US2, T048's functions come before T023, which resolves steps through `applyStep`; T048's "replay equals live" test passes once T023 and T024 work. In US4, T049 needs the simulator (T034).
 
 ### Parallel Opportunities
 
@@ -212,7 +215,7 @@ Task: "Random-legal bot and heuristic bot in games/refbid/bots/src/"
 
 ### MVP First (User Story 1 Only)
 
-1. Phases 1-2 (lead writes the contract).
+1. Phases 1-2 (lead writes the contract code from the published version 1).
 2. Phase 3: refbid plays headless.
 3. Stop and validate: bots-only matches end with valid rankings.
 
@@ -222,7 +225,7 @@ Task: "Random-legal bot and heuristic bot in games/refbid/bots/src/"
 2. US2 → the host is safe for live play; 004 can start once US2 is done.
 3. US3 → every game is checked the same way.
 4. US4 → acceptance check (T043).
-5. US5 → contract checked against Lanternreach; contract becomes v1 for real.
+5. US5 → contract checked against Lanternreach; any gap found is closed additively in version 1.
 
 ---
 

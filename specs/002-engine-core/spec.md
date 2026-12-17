@@ -16,7 +16,7 @@ Depends on 001 (workspaces, checks on both runtimes, boundary rules).
 
 ### User Story 1 - A game author plugs a game in and plays it headless (Priority: P1)
 
-A game author writes a game as one definition that follows the engine contract: how a match is set up, who must act now, whether an action is allowed, how a batch of actions resolves, what each seat or a spectator may see, how the match ends and who placed where, what happens on a timeout, and which bots can play it. The reference game, a small sealed-bid card game for 2-8 seats, is written this way in two variants: everyone bids at once (simultaneous) and bids one at a time in rotating order (sequential). The author runs it headless with bots in every seat and it plays to a valid final ranking.
+A game author writes a game as one definition that follows the engine contract: how a match is set up, who must act now, whether an action is allowed, how a batch of actions resolves, what each seat or a spectator may see, how the match ends and who placed where, and what happens on a timeout. The game's registry entry adds the bots that can play it. The reference game, a small sealed-bid card game for 2-8 seats, is written this way in two variants: everyone bids at once (simultaneous) and bids one at a time in rotating order (sequential). The author runs it headless with bots in every seat and it plays to a valid final ranking.
 
 **Why this priority**: The contract is the reusable core of the whole platform (constitution III). Nothing else in this feature, or in 004 onward, can exist without it.
 
@@ -34,7 +34,7 @@ A game author writes a game as one definition that follows the engine contract: 
 
 ### User Story 2 - The match host handles time, absence and leaving correctly (Priority: P2)
 
-The platform hosts a match through a pure state machine that receives inputs (a seat submits, time passes, a connection drops or returns, a player resigns or reclaims a seat) and returns the new match state plus the effects to carry out (save this step, broadcast, schedule the next wake-up, ask a bot to move, finish). Time arrives as an input, never read from a clock, so every timeout path can be tested exactly. It runs clocks (per-turn time, a time bank, an increment, an optional match cap), applies the game's default action on timeout, hands a disconnected seat to autopilot, gives control back when the player reclaims it, turns a long-absent seat over to a bot, replaces a seat whose player never makes a first move with a bot, and keeps the final ranking consistent when players leave.
+The platform hosts a match through a pure state machine that receives inputs (a seat submits, time passes, a connection drops or returns, a player resigns or reclaims a seat) and returns the new match state plus the effects to carry out (save this step, send each audience its message, schedule the next wake-up, ask a bot to move, finish). Time arrives as an input, never read from a clock, so every timeout path can be tested exactly. It runs clocks (per-turn time, a time bank, an increment, an optional match cap), applies the game's default action on timeout, hands a disconnected seat to autopilot, gives control back when the player reclaims it, turns a long-absent seat over to a bot, replaces a seat whose player never makes a first move with a bot, and keeps the final ranking consistent when players leave.
 
 **Why this priority**: Live play (004) is unsafe without it: one absent player in an 8-seat simultaneous match would stall seven others. It is second because it needs the contract from Story 1.
 
@@ -43,14 +43,14 @@ The platform hosts a match through a pure state machine that receives inputs (a 
 **Acceptance Scenarios**:
 
 1. **Given** a seat's turn time runs out and it has bank time left, **When** time passes, **Then** the seat keeps acting on bank time and its bank shrinks by the time used.
-2. **Given** a seat's turn time and bank are both used up, **When** time passes, **Then** the game's default action is applied for that seat (or a pass if the game gives none) and the seat's missed-decision count goes up by one.
+2. **Given** a seat's turn time and bank are both used up, **When** time passes, **Then** the game's stand-in bot answers that decision for the seat and the seat's missed-decision count goes up by one.
 3. **Given** a seat has missed a decision, **When** its next decision arrives, **Then** the seat is on autopilot and autopilot acts for it immediately, so the other seats do not wait.
 4. **Given** a seat is on autopilot, **When** the player reconnects and reclaims the seat, **Then** the player controls the seat from the next decision on.
 5. **Given** a disconnected seat misses 2 decisions in a row, or has been disconnected for 3 minutes, **When** either limit is reached, **Then** the seat is handed to a bot for the rest of the match, the player is recorded as having forfeited, and the player cannot reclaim the seat.
 6. **Given** a seat whose player has not submitted anything by the end of that seat's first decision, **When** that deadline passes, **Then** a bot takes the seat for the rest of the match, the player is recorded as a no-show, and the match continues for everyone else.
 7. **Given** a player resigns or forfeits while others are still playing, **When** the match ends, **Then** that player is placed below every player who was still in the match when they left, and players who left earlier are placed below players who left later.
 8. **Given** every decision has a deadline, **When** the state machine returns, **Then** it always includes a wake-up effect for the earliest pending deadline, so no match can stall.
-9. **Given** a step resolves, **When** the state machine returns its effects, **Then** the effect that saves the step comes before the effect that broadcasts it.
+9. **Given** a step resolves, **When** the state machine returns its effects, **Then** the effect that saves the step comes before every message that sends it.
 10. **Given** a match where at least one human submitted an action of their own, **When** the last human still in control of a seat resigns or forfeits, **Then** the match ends at once with a result ordered by leave time (the last to leave placed highest among the humans), bots do not play on, and a rated match stays rated.
 11. **Given** a match in which every human seat was a no-show (no human submitted a single action of their own), **When** the last human seat is handed to a bot, **Then** the match ends without a result.
 
@@ -100,7 +100,7 @@ The Lanternreach rules core in `games/conquest/rules` was written before the con
 **Acceptance Scenarios**:
 
 1. **Given** the prototype wrapper, **When** 100 seeded 8-bot matches run through the simulator, **Then** every match ends with a valid ranking and passes the property kit.
-2. **Given** the same seed, **When** a match runs through the wrapper and directly through the existing rules core's own simulator path, **Then** both produce the same final scores.
+2. **Given** the same map seed and the same recorded orders, **When** a match runs through the wrapper and directly through the existing rules core, **Then** both reach the same final state. (The same match seed cannot give the same scores on both paths: on the platform the bots draw from the engine's generator, not from the core's own.)
 3. **Given** the wrapper needed something the contract lacks, **When** the note is written, **Then** it states the gap and the additive contract change that closes it (or why none is needed).
 
 ---
@@ -113,9 +113,9 @@ The Lanternreach rules core in `games/conquest/rules` was written before the con
 - An action for an earlier step arrives late: it is rejected as stale and never applied to the current step.
 - The same command is delivered twice: it is applied once (commands carry an id).
 - No human is in control of any seat any more (everyone resigned, forfeited or no-showed): the match ends at once and is not played out by bots; it is settled from the leave order (FR-025). It ends without a result only in the "never started properly" case (FR-025a).
-- Several players leave in the same input (for example two forfeits detected at one wake-up): they left at the same moment and share a place.
-- The match cap (if the game uses one) is reached: the game decides the final ranking from the current state.
-- A bot takes longer than its thinking budget: the default action is used for that decision.
+- Several players leave in the same step, that is between the same two resolutions (for example two forfeits detected at one wake-up, or two resignations a few seconds apart): they share a place.
+- The match cap (if the game uses one) is reached: the game ranks the seats from the current state.
+- A bot takes longer than its thinking budget: the game's default action is used for that decision (a pass if the game gives none).
 - Seat count at the extremes (2 and 8) and team play with uneven teams if the game allows it.
 - A game state that contains a value JSON cannot represent exactly (for example an object with a class prototype, a `Map`, `undefined` in an array, `NaN`): the round-trip property fails.
 
@@ -125,12 +125,12 @@ The Lanternreach rules core in `games/conquest/rules` was written before the con
 
 **Game contract**
 
-- **FR-001**: A game MUST be describable as one definition that provides: identity and rules version; allowed seat counts (2-8 at most) and whether it supports free-for-all, teams or both; option and action shapes that can be checked; clock presets; match setup from seats, teams, options and a random source; the current decision (which seats must act, whether the decision resolves when all of them have acted or when any one has, whether submissions may be revised before resolution, and an optional time override), or none when the match is over; an action check judged only on the acting seat's own view; resolution of a batch of actions into a new state and per-audience events; handling of a seat that resigned or forfeited; a default action for timeouts; the view of a seat or a spectator; the final outcome; optional per-seat facts for badges; and one or more bots.
+- **FR-001**: A game MUST be describable as one definition that provides: identity and rules version; allowed seat counts (2-8 at most) and whether it supports free-for-all, teams or both; option and action shapes that can be checked; clock presets; a declared maximum number of steps for given seats and options; match setup from seats, teams, options and random sources; the current decision (which seats must act, whether the decision resolves when all of them have acted or when any one has, whether submissions may be revised before resolution, and an optional time override), or none when the match is over; an action check judged only on the acting seat's own view; resolution of a batch of actions into a new state and per-audience events; a default action for timeouts; the view of a seat or a spectator; a ranking for any state (the outcome if the match stopped there); and optional per-seat facts for badges. Bots are not part of the definition: the game's registry entry joins the definition with one or more bots and names the stand-in bot.
 - **FR-002**: The contract MUST support from its first version: sequential turns, simultaneous turns, reaction windows where any eligible seat may act first, hidden information, clocks, 2-8 seats, teams and free-for-all, ranked placements with ties, bots and spectators (constitution III).
 - **FR-003**: Game state MUST be plain JSON data; a game that reads a clock, an unseeded random source, global state, or performs I/O MUST be detected by the property kit (constitution I).
 - **FR-004**: All randomness MUST come from a seeded random source given to the game; the random source for each resolution step MUST be derived from the match seed and the step number, so resuming from a snapshot uses the same random values as continuous play.
 - **FR-005**: The random source MUST NOT let a player who observes some random outcomes predict unrevealed ones (for example the rest of a shuffled deck) faster than by guessing the match seed, and the match seed MUST be long enough that guessing it is infeasible.
-- **FR-005a**: Nothing a game shows to players or spectators MAY be derivable back to the match seed. When a game needs public randomness (for example a map or a starting layout), the engine MUST hand it a separate public seed derived one-way from the match seed, and the game MUST generate public content only from that public value; games MUST NOT derive public content from the secret random source directly. The public seed MAY be shown to players.
+- **FR-005a**: Nothing a game shows to players or spectators MAY be derivable back to the match seed. For public content generated at setup (for example a map, a starting layout or who goes first), the engine MUST hand the game a separate public seed derived one-way from the match seed and a random source built from it, and the game MUST generate that content only from this public source, never from the secret one. Values drawn later from the secret sources (a die rolled during a step, a card turned over) may be shown once the rules reveal them. The public seed MAY be shown to players.
 - **FR-006**: The action check MUST never throw for any input and MUST return either acceptance or a rejection with a reason code.
 - **FR-007**: Outcomes MUST give every seat a 1-based place; tied seats share a place and the following place numbers are skipped; teammates share their team's place.
 - **FR-008**: Events produced by resolution MUST each name their audience (everyone, or a list of seats), and only events addressed to a viewer may reach that viewer.
@@ -140,21 +140,21 @@ The Lanternreach rules core in `games/conquest/rules` was written before the con
 **Match state machine**
 
 - **FR-011**: The match state machine MUST be a pure function from (match state, one input, game definition) to (new match state, ordered list of effects), with no I/O and no clock reads; time MUST arrive inside inputs.
-- **FR-012**: Inputs MUST cover: start of the match, a seat's submission (with step number and command id), the passage of time, a seat's connection going down or up, resignation, and reclaiming a seat.
-- **FR-013**: Effects MUST cover: save a resolved step, save a snapshot, broadcast to viewers, schedule a wake-up at an absolute time, ask a bot to act for a seat, finish with an outcome, and end without a result.
-- **FR-014**: For every resolved step the save effect MUST precede the broadcast effect in the returned list (constitution V, write-ahead).
-- **FR-015**: A snapshot effect MUST be emitted at the start of the match and every 25 resolved steps.
+- **FR-012**: Inputs MUST cover: start of the match, a seat's submission (with step number and command id), a bot's answer for a seat, the passage of time, a seat's connection going down or up, resignation, reclaiming a seat, and cancelling the match.
+- **FR-013**: Effects MUST cover: save a resolved step, save a leave, save a snapshot, send a message to one audience (a seat, the spectators or everyone), reply to a command, schedule a wake-up at an absolute time, ask a bot to act for a seat, finish with an outcome, and end without a result.
+- **FR-014**: For every resolved step the save effect MUST precede every message sent for that step in the returned list (constitution V, write-ahead).
+- **FR-015**: A snapshot effect MUST be emitted at the start of the match and every 25 resolved steps. A snapshot holds no open decision and no unresolved submission. Every saved step MUST carry each seat's durable record after the step (controller, bank, missed decisions, whether the player has acted, bot incidents), and every leave MUST be saved at once in its own record, so a restart loses nothing that decides placements.
 - **FR-016**: Submissions MUST be rejected when they are for a step other than the current one (stale), from a seat not asked to act, from a seat not controlled by the submitting player, or after a reaction window has closed. A repeated command id MUST be acknowledged without being applied twice.
 - **FR-017**: For simultaneous decisions, submissions MUST stay hidden from other seats until resolution; other seats may learn only which seats have submitted. Revisable decisions MUST accept replacement submissions until resolution.
 - **FR-018**: A decision MUST resolve as soon as all required seats have acted (resolve-when-all) or the first valid action arrives (resolve-when-any), or at its deadline.
-- **FR-019**: Clocks MUST support per-decision turn time, a time bank drawn on after turn time runs out, an increment added per decision, an optional per-decision override from the game, and an optional match cap after which the game adjudicates the result. All deadlines MUST be absolute times.
-- **FR-020**: When a seat's turn time and bank are exhausted, the game's default action MUST be applied for it (a pass when the game gives none) and the seat's missed-decision count MUST increase.
-- **FR-021**: A seat that misses a decision MUST be put on autopilot, which then acts for the seat as soon as each later decision arrives, using the game's default action or the game's easiest bot. The player MUST be able to reclaim control (while connected) from the next decision on.
-- **FR-022**: A seat MUST be handed to a bot permanently, and its player recorded as forfeited, after 2 consecutive missed decisions while disconnected (decisions acted on by autopilot count as missed) or after 3 continuous minutes disconnected; the game's seat-left handling MUST run.
+- **FR-019**: Clocks MUST support per-decision turn time, a time bank drawn on after turn time runs out, an increment added per decision, an optional per-decision override from the game, and an optional match cap after which the match stops and the game ranks the seats from the current state. All deadlines MUST be absolute times.
+- **FR-020**: When a seat's turn time and bank are exhausted, the game's stand-in bot MUST answer that decision for the seat and the seat's missed-decision count MUST increase. The game's default action (a pass when the game gives none) is used only when a bot gives no usable answer (FR-026). (Stand-in or default action for the decision in which time ran out: open owner question 6 on issue #7; the stand-in applies until decided.)
+- **FR-021**: A seat that misses a decision MUST be put on autopilot, which then acts for the seat as soon as each later decision arrives, using the game's stand-in bot. The player MUST be able to reclaim control (while connected) from the next decision on.
+- **FR-022**: A seat MUST be handed to a bot permanently, and its player recorded as forfeited, after 2 consecutive missed decisions while disconnected (decisions acted on by autopilot count as missed) or after 3 continuous minutes disconnected. The missed-decision limit is checked when a miss is counted, not when a connection drops, so a short drop alone never forfeits a seat.
 - **FR-023**: A seat whose player has submitted nothing by the deadline of that seat's first decision MUST be handed to a bot permanently, and the player recorded as a no-show; the match MUST continue.
-- **FR-024**: A player who resigns, forfeits or no-shows MUST be placed below every player still in the match at that moment; among leavers, earlier leavers MUST be placed below later leavers. The state machine MUST check this before emitting the finish effect.
-- **FR-025**: When no human player remains in control of any seat (every human seat resigned, forfeited or no-showed), the match MUST end at once, without bots playing it out, and MUST finish with a result settled from the leave order: human seats are placed by leave time as in FR-024 (later leavers above earlier ones; seats that left at the same moment share a place); seats that were bots from the start are placed above all leavers, ordered among themselves by the game's adjudication if it has one, otherwise sharing one place. The match keeps its rated or unrated status, so leaving together cannot avoid a rating change.
-- **FR-025a**: A match MUST end without a result only if it never started properly, defined as: the match was cancelled before its first step, or no human player submitted a single action of their own during the whole match (every human seat was a no-show; actions by autopilot or bots do not count). The reason MUST be recorded.
+- **FR-024**: A player who resigns, forfeits or no-shows MUST be placed below every player still in the match at that step; among leavers, earlier leavers MUST be placed below later leavers, and players who left in the same step (between the same two resolutions) share a place. With teams the rule applies to a team once all its human players have left; a player who leaves while a human teammate plays on keeps the team's place. The state machine MUST check this before emitting the finish effect. Sharing a place within a step and the team rule follow the recommendation of open owner questions on issue #7 until Mihailo answers them.
+- **FR-025**: When no human player remains in control of any seat (every human seat resigned, forfeited or no-showed), the match MUST end at once, without bots playing it out, and MUST finish with a result settled from the leave order: human seats are placed by leave step as in FR-024 (later leavers above earlier ones; seats that left in the same step share a place); seats that were bots from the start are placed above all leavers, in the game's order (its ranking of the current state). The match keeps its rated or unrated status, so leaving together cannot avoid a rating change.
+- **FR-025a**: A match MUST end without a result only in these cases: it never started properly, defined as: the match was cancelled before its first step, or no human player submitted a single action of their own during the whole match (every human seat was a no-show; actions by autopilot or bots do not count); it was cancelled by an operator or by a server that cannot go on; or a rules function of the game failed (game fault). The reason MUST be recorded. The operator cancel and the game fault follow the recommendation of an open owner question on issue #7 until Mihailo answers it.
 - **FR-026**: Bots MUST receive only their seat's view and a time budget; a bot that exceeds its budget or returns a rejected action MUST be replaced for that decision by the default action, and the incident counted.
 - **FR-027**: Players' views MUST never include the match seed or the full state while the match runs; a full ("omniscient") view MUST be available only after the match has ended.
 
@@ -164,7 +164,7 @@ The Lanternreach rules core in `games/conquest/rules` was written before the con
 
 **Property kit and simulator**
 
-- **FR-029**: The property kit MUST check, for any game: determinism (same seed and actions give the same final-state hash), lossless JSON round trip of every state, snapshot-resume equals continuous play, termination within a game-declared maximum number of steps, valid placements, action-check robustness against generated malformed actions, bot actions never rejected, and non-interference of every seat's view and events. For games that declare which parts of their view are publicly generated, it MUST also check public-seed independence: with the public seed held fixed and the match seed varied, those parts are identical.
+- **FR-029**: The property kit MUST check, for any game: determinism (same seed and actions give the same final-state hash), lossless JSON round trip of every state, with the object keys reordered before the match continues, snapshot-resume equals continuous play, termination within a game-declared maximum number of steps, valid placements, action-check robustness against generated malformed actions, bot actions never rejected, rules functions never changing their arguments (every argument is frozen deeply, so a write fails), and non-interference: for every seat and the spectator, a state and a game-supplied variant of it that differs only in what that viewer must not see give identical views and decisions, and, when the game says the difference stays hidden through the next step, identical events and views after that step. For games that declare which parts of their view are publicly generated, it MUST also check public-seed independence: with the public seed held fixed and the match seed varied, those parts are identical.
 - **FR-030**: Every property failure MUST report the game, options, seat count, seed and step, and MUST be reproducible from that report.
 - **FR-031**: The simulator MUST run any registered game through the same match state machine used in live play, for a chosen seat count, options, match count and starting seed; print summary statistics and per-match final-state hashes; and exit with failure on any property failure.
 - **FR-032**: The simulator MUST run on both supported runtimes and give identical hashes for identical arguments.
@@ -181,12 +181,14 @@ The Lanternreach rules core in `games/conquest/rules` was written before the con
 ### Key Entities *(include if feature involves data)*
 
 - **Game definition**: one game at one rules version; the contract a game implements.
-- **Match configuration**: game and rules version, seats (with teams), options, clock preset, match seed.
+- **Game entry**: what the registry holds for one game at one rules version: the definition, its bots and the name of the stand-in bot.
+- **Match configuration**: engine protocol version, game and rules version, seats (with teams, and whether each is a human or which bot), options, clock preset, match seed, stand-in bot and host settings.
 - **Decision**: which seats must act now, how the decision resolves (all or any), whether submissions may be revised, and its time limit.
-- **Match host state**: lifecycle phase, current step, game state, per-seat controller (human, autopilot, bot, gone), connection, clock bank, missed decisions, pending submissions, leave records.
-- **Step**: one resolved batch of actions with its step number; the replay of a match is its configuration plus its ordered steps.
-- **Snapshot**: the match host state at a step, used to resume.
-- **Outcome**: places for every seat, ties allowed, and a reason.
+- **Match host state**: lifecycle phase, current step, game state, per-seat controller (human, autopilot, bot), connection, clock bank, missed decisions, the open decision with its unresolved submissions, leaves.
+- **Step**: one resolved batch of actions with its step number, who acted how, and every seat's durable record after it; the replay of a match is its configuration plus its ordered steps.
+- **Leave record**: a seat whose player left, how (resigned, forfeited, no-show), the number of steps resolved at that moment, and the time. Saved at once; it decides final placements.
+- **Snapshot**: the match host state at a step, without an open decision, used to resume.
+- **Outcome**: places for every seat, ties allowed, and the game's reason. How the host ended the match (played to the end, match cap, everyone left) is recorded beside it.
 - **Simulation run**: game, options, seat count, match count, seed, runtime, statistics and per-match hashes.
 
 ## Success Criteria *(mandatory)*
@@ -204,7 +206,7 @@ The Lanternreach rules core in `games/conquest/rules` was written before the con
 
 ## Assumptions
 
-- The engine contract and the match state machine are written by the project lead at implementation time; the draft in `contracts/` is the starting point, not a commitment (constitution, Development Workflow).
+- The engine contract and the match state machine are written by the project lead (constitution, Development Workflow). Version 1 of both was published in `contracts/` on 2026-12-17; later changes are additive.
 - The lobby before a match starts (who sits where, bot choices, start button) is handled by 004, which hands the state machine a full seat list at start; the state machine starts at the countdown.
 - The no-show rule uses the seat's first decision deadline. Live play (004) may give the first decision a longer deadline than later ones; the state machine takes that from the clock preset.
 - A no-show or forfeit is recorded on the seat; whether and how it affects ratings is decided by 005 (competitive play).

@@ -26,8 +26,8 @@ PostgreSQL tables in `packages/db/src/schema/matches.ts`, created by migrations 
 | `next_deadline_at` | timestamptz, nullable | Indexed; used by recovery and later slow-pace play. |
 | `step` | integer, not null, default 0 | Last resolved step. |
 | `created_at`, `started_at`, `ended_at` | timestamptz | |
-| `end_reason` | text, nullable | From the outcome or abort. |
-| `outcome` | jsonb, nullable | 002 `Outcome`. |
+| `end_reason` | text, nullable | For a finished match the host's end kind (`complete`, `cap`, `all-left`); for an aborted one the abort reason (`never-started`, `game-fault`, or the reason given with `cancel`). |
+| `outcome` | jsonb, nullable | 002 `Outcome` with the final placements; its `reason` is the game's own code. |
 
 ## match_seats
 
@@ -40,9 +40,9 @@ PostgreSQL tables in `packages/db/src/schema/matches.ts`, created by migrations 
 | `team` | smallint, nullable | |
 | `joined_at` | timestamptz | Used to pass hosting to the earliest joiner (FR-006). |
 | `controller_final` | text, nullable | `human`, `autopilot`, `bot`. |
-| `left_how` | text, nullable | `resigned`, `forfeited`, `noShow`. |
-| `left_at_step` | integer, nullable | |
-| `missed_total` | integer, not null, default 0 | |
+| `left_how` | text, nullable | `resigned`, `forfeited`, `noShow`. Copied from `match_leaves` at finish. |
+| `left_at_step` | integer, nullable | Copied from `match_leaves` at finish. |
+| `missed_total` | integer, not null, default 0 | From the final seat ledger. |
 | `placement` | smallint, nullable | Set at finish. |
 
 ## match_steps
@@ -51,10 +51,23 @@ PostgreSQL tables in `packages/db/src/schema/matches.ts`, created by migrations 
 |---|---|---|
 | `match_id` | text, FK → matches | PK `(match_id, step)`. |
 | `step` | integer | Gap-free from 1. |
-| `batch` | jsonb | 002 `StepRecord.batch`. |
-| `resolved_at` | timestamptz | |
+| `batch` | jsonb | 002 `StepRecord.batch`: `{ seat, action, by }` in ascending seat order. |
+| `seats` | jsonb | 002 `StepRecord.seats`: every seat's ledger after the step (controller, bank, missed counts, whether the player has acted, bot incidents). Recovery takes seat state from here. |
+| `resolved_at` | timestamptz | 002 `StepRecord.at`. |
 
-Inserted before the step is broadcast (FR-013). Compaction into replays is 005.
+Inserted before the step is sent to anyone (FR-013). Compaction into replays is 005.
+
+## match_leaves
+
+| Column | Type | Rules |
+|---|---|---|
+| `match_id` | text, FK → matches | PK `(match_id, seat)`: a seat is left at most once. |
+| `seat` | smallint | 0..7. |
+| `how` | text, not null | `resigned`, `forfeited`, `noShow`. |
+| `step` | integer, not null | Steps resolved when the player left. |
+| `left_at` | timestamptz, not null | |
+
+002 `LeaveRecord`, written by the `persistLeave` effect at once, before the seat message and any `finish` (002 host contract, section 10). An insert that finds the row already there changes nothing. Recovery passes every row to `resumeHost`.
 
 ## match_snapshots
 
@@ -62,7 +75,7 @@ Inserted before the step is broadcast (FR-013). Compaction into replays is 005.
 |---|---|---|
 | `match_id` | text, FK → matches | PK `(match_id, step)`. |
 | `step` | integer | 0 and every 25. |
-| `host_state` | jsonb | 002 `HostState`; contains the seed and hidden state, so this table is never read by any client-facing query while the match runs. |
+| `host_state` | jsonb | 002 `HostState` with no open decision; contains the seed and hidden state, so this table is never read by any client-facing query while the match runs. jsonb does not keep key order, which the engine contract allows for (section 3, rule 4). |
 | `created_at` | timestamptz | |
 
 ## Redis keys
@@ -70,20 +83,25 @@ Inserted before the step is broadcast (FR-013). Compaction into replays is 005.
 | Key | Type | TTL | Content |
 |---|---|---|---|
 | `room:{matchId}` | string | 15 s, renewed every 5 s | `nodeId` holding the room (FR-023). |
-| `m:{matchId}:pending` | hash seat → JSON `{action, cmdId, at}` | deadline + 10 min | Unresolved submissions (FR-022). |
+| `m:{matchId}:pending` | hash seat → JSON `{action, cmdId, step, at}` | deadline + 10 min | Accepted, unresolved submissions (FR-022), fed again as `submit` inputs after `resumeHost`. |
 | `rl:code:{userId}` / `rl:code:ip:{ip}` | token bucket | 1 min | Code lookups (FR-003). |
 
 ## In-memory only
 
-- Per-match seen command ids (cleared on step change; rebuilt from pending on recovery).
+- The 002 `HostState`, including its reply memory for repeated command ids (current step and the one before; rebuilt on recovery by feeding the pending submissions again).
 - Spectator ring buffer of `spectator_delay_steps` entries.
 - Chat messages (not stored at this milestone).
 
 ## Status transitions
 
+`waiting` belongs to the lobby, before the 002 host exists; the other statuses follow the host's phases.
+
 ```text
-waiting --host starts--> countdown --countdown ends--> running --outcome--> finished
+waiting --host starts (startHost)--> countdown --countdown ends--> running --decision is null--> finished (end_reason complete)
 waiting --empty or idle 30 min--> aborted
-running --no humans left, someone had acted--> finished (end_reason all-left, ranked by leave order)
-running --no humans left, every human a no-show--> aborted (end_reason never-started)
+running --match cap--> finished (end_reason cap)
+countdown|running --no humans left, someone had acted--> finished (end_reason all-left, ranked by leave step)
+countdown|running --no humans left, every human a no-show--> aborted (end_reason never-started)
+countdown|running --cancel--> aborted (end_reason the cancel reason)
+countdown|running --a rules function fails--> aborted (end_reason game-fault)
 ```
