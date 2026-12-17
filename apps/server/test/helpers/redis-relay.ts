@@ -36,3 +36,19 @@ export async function relayTo(target: string): Promise<{ url: string; close(): P
     },
   };
 }
+
+/**
+ * Waits until `ask`, a request to a route the limiter counts, is answered 200: the server's first
+ * connection through the relay is up. Until then the limiter cannot count and refuses (it fails
+ * closed), so a test that makes an account or a guest first and only then closes the relay would
+ * otherwise get a 503 before the relay was ever closed (seen on Bun in CI).
+ */
+export async function untilCounting(ask: () => Promise<Response>, timeoutMs = 15_000): Promise<void> {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const answer = await ask();
+    if (answer.status === 200) return;
+    if (Date.now() > until) throw new Error(`the server could not reach Redis through the relay: ${answer.status}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}

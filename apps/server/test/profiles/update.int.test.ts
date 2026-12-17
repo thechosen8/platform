@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { freshAddress, freshHandle, OTHER_CLIENT_ORIGIN, selectedRuntimes, skipAccountsTests, startAccountsServer, type AccountsServer, type SignedIn } from '../helpers/accounts-server.ts';
-import { relayTo } from '../helpers/redis-relay.ts';
+import { relayTo, untilCounting } from '../helpers/redis-relay.ts';
 
 // T046 and T049 (spec FR-020, FR-021, FR-022; contracts/http-api.md section 2,
 // `PATCH /api/me/profile`): an account changes its own handle at most once every 30 days and its
@@ -298,14 +298,8 @@ for (const runtime of selectedRuntimes()) {
     beforeAll(async () => {
       redis = await relayTo(process.env['REDIS_URL'] ?? '');
       app = await startAccountsServer(runtime, { REDIS_URL: redis.url });
-      // Until its first connection through the relay is up the server cannot count; wait for it.
-      const until = Date.now() + 15_000;
-      for (;;) {
-        const probe = await app.request('/api/handles/warm-up/available', { headers: { 'x-forwarded-for': freshAddress() } });
-        if (probe.status === 200) break;
-        if (Date.now() > until) throw new Error(`the server could not reach Redis through the relay: ${probe.status}`);
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
+      // Wait for the server's first connection through the relay, so a 503 below comes from the relay being closed.
+      await untilCounting(() => app.request('/api/handles/warm-up/available', { headers: { 'x-forwarded-for': freshAddress() } }));
     }, 60_000);
 
     afterAll(async () => {

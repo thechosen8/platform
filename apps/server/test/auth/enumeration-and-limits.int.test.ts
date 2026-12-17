@@ -14,7 +14,7 @@ import {
   waitForMails,
   type AccountsServer,
 } from '../helpers/accounts-server.ts';
-import { relayTo } from '../helpers/redis-relay.ts';
+import { relayTo, untilCounting } from '../helpers/redis-relay.ts';
 
 // T031: what must not be learned and what must not be tried without end (spec FR-010, FR-011).
 // Sign-up and reset requests answer the same for an address with an account and one without; the
@@ -618,6 +618,8 @@ for (const runtime of selectedRuntimes()) {
       // The server reaches Redis through a relay in this process, which the test can close.
       redis = await relayTo(process.env['REDIS_URL'] ?? '');
       app = await startAccountsServer(runtime, { REDIS_URL: redis.url });
+      // Wait for the server's first connection through the relay, so a 503 below comes from the relay being closed.
+      await untilCounting(() => app.request('/api/handles/warm-up/available', { headers: { 'x-forwarded-for': freshAddress() } }));
     }, 60_000);
 
     afterAll(async () => {

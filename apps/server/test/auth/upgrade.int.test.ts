@@ -18,7 +18,7 @@ import {
   type AccountsServer,
   type SignedIn,
 } from '../helpers/accounts-server.ts';
-import { relayTo } from '../helpers/redis-relay.ts';
+import { relayTo, untilCounting } from '../helpers/redis-relay.ts';
 
 // T041 and T042 through the server (acceptance SC-001; spec FR-018, FR-019; contracts/http-api.md
 // section 2, `POST /api/me/upgrade`): a guest becomes an account with the same `userId`, keeping
@@ -158,8 +158,9 @@ for (const runtime of selectedRuntimes()) {
 
     it('answers only the new session when the guest\'s was due for its daily refresh', async () => {
       const guest = await app.newGuest();
-      // Last refreshed two days ago: the server would renew it on this request.
-      await app.sql`update session set updated_at = now() - interval '2 days' where user_id = ${guest.userId}`;
+      // Last refreshed two days ago: the server renews it on this request (the library goes by
+      // `expires_at`, the platform by `updated_at`; both are moved back).
+      await app.sql`update session set updated_at = now() - interval '2 days', expires_at = expires_at - interval '2 days' where user_id = ${guest.userId}`;
       const response = await upgrade(guest, upgradeBody(freshEmail('refresh-due')));
       expect(response.status).toBe(200);
       const renewed = sessionCookieOf(response) ?? '';
@@ -329,16 +330,8 @@ for (const runtime of selectedRuntimes()) {
     beforeAll(async () => {
       redis = await relayTo(process.env['REDIS_URL'] ?? '');
       app = await startAccountsServer(runtime, { REDIS_URL: redis.url });
-      // Until its first connection through the relay is up, the server cannot count and refuses
-      // every limited request (it fails closed). Wait for a limited route to answer before the
-      // guest is made, so the 503 below comes from the relay being closed and nothing else.
-      const until = Date.now() + 15_000;
-      for (;;) {
-        const probe = await app.request('/api/handles/warm-up/available', { headers: { 'x-forwarded-for': freshAddress() } });
-        if (probe.status === 200) break;
-        if (Date.now() > until) throw new Error(`the server could not reach Redis through the relay: ${probe.status}`);
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
+      // Wait for the server's first connection through the relay, so a 503 below comes from the relay being closed.
+      await untilCounting(() => app.request('/api/handles/warm-up/available', { headers: { 'x-forwarded-for': freshAddress() } }));
     }, 60_000);
 
     afterAll(async () => {
