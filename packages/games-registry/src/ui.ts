@@ -15,6 +15,11 @@ export interface GameInterface {
   // `any`: the registry knows no game's view, and the shell's props are the kit's. The page that
   // mounts the board gives it the type.
   readonly Board: Component<any>;
+  /**
+   * The bot levels a lobby of this game offers, in the order to show them: `id` is a key of the game's
+   * bots in the registry (what `lobby.bot` sends), `label` the interface's own name for the level.
+   */
+  readonly botLevels: readonly { readonly id: string; readonly label: string }[];
 }
 
 /** Loads a game's interface when it is first needed, as its own chunk of the page. */

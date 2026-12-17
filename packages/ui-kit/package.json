@@ -18,6 +18,9 @@
   "dependencies": {
     "@chosen8/protocol": "0.1.0"
   },
+  "peerDependencies": {
+    "svelte": "^5.20.0"
+  },
   "devDependencies": {
     "svelte": "5.61.1",
     "svelte-check": "4.8.1",

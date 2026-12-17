@@ -139,6 +139,9 @@
         "svelte-check": "4.8.1",
         "typescript": "6.0.3",
       },
+      "peerDependencies": {
+        "svelte": "^5.20.0",
+      },
     },
     "packages/api-client": {
       "name": "@chosen8/api-client",
@@ -244,6 +247,9 @@
         "svelte": "5.61.1",
         "svelte-check": "4.8.1",
         "typescript": "6.0.3",
+      },
+      "peerDependencies": {
+        "svelte": "^5.20.0",
       },
     },
     "tools/sim": {
