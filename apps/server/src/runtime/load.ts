@@ -1,4 +1,4 @@
-import type { RuntimeAdapter, RuntimeName } from './adapter.ts';
+import type { RuntimeAdapter, RuntimeName, SocketLimits } from './adapter.ts';
 
 export function detectRuntime(): RuntimeName {
   return typeof (process.versions as Record<string, string | undefined>).bun === 'string'
@@ -16,11 +16,12 @@ export function resolveRuntime(configured: RuntimeName | undefined): RuntimeName
   return detected;
 }
 
-export async function loadAdapter(runtime: RuntimeName): Promise<RuntimeAdapter> {
+/** The adapter of `runtime`; `limits` apply to every socket it upgrades. */
+export async function loadAdapter(runtime: RuntimeName, limits?: SocketLimits): Promise<RuntimeAdapter> {
   if (runtime === 'bun') {
     const { createBunAdapter } = await import('./bun.ts');
-    return createBunAdapter();
+    return createBunAdapter(limits);
   }
   const { createNodeAdapter } = await import('./node.ts');
-  return createNodeAdapter();
+  return createNodeAdapter(limits);
 }

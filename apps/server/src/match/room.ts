@@ -43,7 +43,7 @@ import { reduceLobby } from '@chosen8/platform/lobby';
 import type { Lobby, LobbyClosed, LobbyInput } from '@chosen8/platform/lobby';
 import type { ClientMessage, ErrorInfo, MatchEnd, ServerMessage, SocketErrorCode, You } from '@chosen8/protocol';
 import { carryOutBot, type RunBotEffect } from './bots.ts';
-import type { MatchPersistence } from './persistence.ts';
+import type { MatchPersistence, StoredMatch } from './persistence.ts';
 import { SpectatorFeed, type SpectatorPicture } from './spectators.ts';
 
 type G = GameTypes;
@@ -208,18 +208,40 @@ export class MatchRoom {
   #joining: RoomConnection | null = null;
   /** Set by `dispose()`, for good: no input is taken and no timer armed after it. */
   #disposed = false;
+  /** The stored end as `match.end` carried it; sent after the picture of an ended match (section 5). */
+  #endMessage: MatchEnd | null = null;
 
-  /** A room for a waiting lobby, as `createLobby` made it and persistence stored it. */
-  constructor(deps: RoomDeps, lobby: Lobby) {
+  /**
+   * A room for a waiting lobby, as `createLobby` made it and persistence stored it. With `'resumed'`,
+   * a room for a started lobby, which `resume` then rebuilds from storage before anything else.
+   */
+  constructor(deps: RoomDeps, lobby: Lobby, resumed: 'resumed' | null = null) {
     const { definition } = deps.entry;
     if (definition.id !== lobby.gameId || definition.rulesVersion !== lobby.rulesVersion) {
       throw new Error('MatchRoom: the entry is not the game and rules version of the lobby.');
     }
-    if (lobby.status !== 'waiting') throw new Error('MatchRoom: a room is made for a waiting lobby.');
+    if (resumed === null && lobby.status !== 'waiting') throw new Error('MatchRoom: a room is made for a waiting lobby.');
+    if (resumed !== null && lobby.status !== 'started') throw new Error('MatchRoom: a room is resumed for a started match.');
     this.#deps = deps;
     this.#def = definition;
     this.#lobby = lobby;
     this.matchId = lobby.matchId;
+  }
+
+  /**
+   * Rebuilds a started match from storage, by the path the room's own rebuild takes (`resumeHost`
+   * over the newest snapshot, the later steps and every leave; host contract, section 11): for a
+   * room that failed and was dropped, and for recovery. Only for a room made with `'resumed'`, once.
+   * The lobby it was made with is the room as stored (`RoomQueries.loadLobby`); `stored` is what
+   * `MatchPersistence.load` gave. The room has no connection yet: each seat is reported up when its
+   * first connection joins. The room's status is `failed` afterwards when the match could not be
+   * rebuilt or a write of its effects failed.
+   */
+  resume(stored: StoredMatch): Promise<void> {
+    if (this.#lobby.status !== 'started' || this.#status !== 'waiting' || this.#h !== null) {
+      return Promise.reject(new Error('MatchRoom: only a room made for a started match is resumed, once.'));
+    }
+    return this.#resumeFrom(stored);
   }
 
   get status(): RoomStatus {
@@ -246,7 +268,7 @@ export class MatchRoom {
         }
         this.#conns.set(conn.id, conn);
       }
-      this.#deliver(conn, this.#picture(conn));
+      this.#deliverPicture(conn);
       return { ok: true, role: this.#roleOf(seat) };
     }, { ok: false, code: 'ROOM_CLOSED' });
   }
@@ -269,7 +291,7 @@ export class MatchRoom {
       switch (msg.t) {
         case 'sync':
           this.#sendAnswer(conn, msg.id, OK);
-          if (this.#conns.has(conn.id)) this.#deliver(conn, this.#picture(conn));
+          if (this.#conns.has(conn.id)) this.#deliverPicture(conn);
           return;
         case 'act':
         case 'resign':
@@ -377,6 +399,17 @@ export class MatchRoom {
     } catch (error) {
       this.#drop(conn, error);
     }
+  }
+
+  /**
+   * The whole picture for one connection; for a match that has ended, followed by the stored
+   * `match.end`, so a connection that arrives late can show the result (contracts/realtime-protocol.md,
+   * section 5; ruling on PR #45).
+   */
+  #deliverPicture(conn: RoomConnection): void {
+    this.#deliver(conn, this.#picture(conn));
+    const end = this.#endMessage;
+    if (this.#status === 'ended' && end !== null && this.#conns.has(conn.id)) this.#deliver(conn, { t: 'match.end', now: this.#now(), d: end });
   }
 
   #closeConn(conn: RoomConnection, code: number): void {
@@ -667,6 +700,52 @@ export class MatchRoom {
     };
   }
 
+  /**
+   * Rebuilds a started match from storage (`MatchRoom.resume`). The open decision starts again as
+   * new (host contract, section 11). A match whose stored steps end it is ended here as stored, the
+   * repeated `finish` writing nothing.
+   *
+   * The spectator feed never starts ahead of what spectators were allowed to see: with a delay of 0
+   * it starts from the live picture; with a delay `d`, from the match as it stood `d` steps back
+   * (`resumeHost` over the stored steps up to there; ruling on PR #46) or, when the newest snapshot
+   * is later than that, from a picture with the seats only, and what is sent from now on is held at
+   * the stored step. Feeding the pending submissions again (T038) is recovery's (T047).
+   */
+  #resumeFrom(stored: StoredMatch): Promise<void> {
+    return this.#enqueue(async () => {
+      const run = stored.run?.reveal();
+      if (run === undefined) throw new Error('Nothing is stored to resume the match from.');
+      if (stored.status !== 'countdown' && stored.status !== 'running') throw new Error('Only an open match is resumed.');
+      const now = this.#now();
+      const resumed = resumeHost(this.#def, { snapshot: run.snapshot, steps: run.steps, leaves: run.leaves, now });
+      this.#resolved = run.steps.at(-1)?.step ?? run.snapshot.step;
+      this.#status = 'live';
+      const delay = this.#lobby.spectatorDelaySteps;
+      let picture: SpectatorPicture;
+      if (delay === 0) {
+        picture = hostSync(resumed.h, this.#def, 'spectator');
+      } else {
+        const upTo = this.#resolved - delay;
+        picture = this.#emptyPicture(run.snapshot.host.config);
+        if (upTo >= run.snapshot.step) {
+          const behind = resumeHost(this.#def, {
+            snapshot: run.snapshot,
+            steps: run.steps.filter((record) => record.step <= upTo),
+            leaves: run.leaves.filter((leave) => leave.step <= upTo),
+            now,
+          });
+          picture = hostSync(behind.h, this.#def, 'spectator');
+        }
+      }
+      this.#feed = new SpectatorFeed(delay, picture);
+      this.#feed.advance(this.#resolved);
+      this.#log('info', 'room_resumed', { step: this.#resolved });
+      await this.#carryOut(resumed.effects, { origin: null, input: null, answered: false });
+      // `#carryOut` may have ended the match (stored steps that finish it); a failed write throws.
+      this.#h = resumed.h;
+    }, undefined);
+  }
+
   // ---------------------------------------------------------------------------------------------
   // The host
   // ---------------------------------------------------------------------------------------------
@@ -882,6 +961,7 @@ export class MatchRoom {
   /** The end is stored: held spectator messages go out, then `match.end` to everyone. */
   #end(message: MatchEnd, end: NonNullable<SpectatorPicture['end']>): void {
     this.#status = 'ended';
+    this.#endMessage = message;
     this.#disarm();
     this.#answers.clear();
     this.#toSpectators(this.#feed!.end(end));

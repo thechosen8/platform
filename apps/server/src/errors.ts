@@ -37,6 +37,17 @@ export const ERRORS = {
   INTERNAL: { status: 500, message: 'Something went wrong. Try again.' },
   /** A limit could not be counted (the store is down), so the request is refused (research.md D8). */
   UNAVAILABLE: { status: 503, message: 'This is not available right now. Try again in a moment.' },
+
+  // The room routes (004, contracts/realtime-protocol.md section 1).
+  /** A room request the game refuses; `detail.field` names the field. */
+  ROOM_INVALID: { status: 422, message: 'The room cannot be made with these settings.' },
+  /** One answer for a code that is unknown, malformed or of a room that has closed. */
+  ROOM_NOT_FOUND: { status: 404, message: 'There is no open room with that code.' },
+  MATCH_NOT_FOUND: { status: 404, message: 'There is no such match.' },
+  SPECTATORS_OFF: { status: 403, message: 'This match is not open to spectators.' },
+  /** The match has ended: there is nothing to connect to. */
+  MATCH_OVER: { status: 409, message: 'This match has ended.' },
+  MATCH_RUNNING: { status: 403, message: 'The match is still running.' },
 } as const;
 
 export type ErrorCode = keyof typeof ERRORS;
@@ -44,6 +55,15 @@ export type ErrorCode = keyof typeof ERRORS;
 /** Answers with `{ code, message }` and the status that belongs to the code. `message` replaces the code's usual text. */
 export function errorResponse<Code extends ErrorCode>(c: Context, code: Code, message?: string) {
   const body: ErrorBody = { code, message: message ?? ERRORS[code].message };
+  return c.json(body, ERRORS[code].status as (typeof ERRORS)[Code]['status']);
+}
+
+/**
+ * `errorResponse` with a `detail`: what the refusal says beyond its code (the room routes' `ROOM_INVALID`
+ * names the failing field). A separate function, so the routes without a detail keep their body type.
+ */
+export function errorResponseWithDetail<Code extends ErrorCode, Detail>(c: Context, code: Code, detail: Detail, message?: string) {
+  const body: ErrorBody & { detail: Detail } = { code, message: message ?? ERRORS[code].message, detail };
   return c.json(body, ERRORS[code].status as (typeof ERRORS)[Code]['status']);
 }
 

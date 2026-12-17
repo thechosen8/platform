@@ -151,7 +151,11 @@ export interface AccountsServer {
   stop(): Promise<void>;
 }
 
-export async function startAccountsServer(runtime: RuntimeName, env: Record<string, string | undefined> = {}): Promise<AccountsServer> {
+export async function startAccountsServer(
+  runtime: RuntimeName,
+  env: Record<string, string | undefined> = {},
+  options: { readonly entry?: string } = {},
+): Promise<AccountsServer> {
   if (!baseDatabaseUrl) throw new Error('DATABASE_URL must be set in CI for the accounts tests');
   const scratch: ScratchDatabase = await createScratchDatabase(baseDatabaseUrl);
   let sql: ReturnType<typeof postgres> | undefined;
@@ -183,6 +187,7 @@ export async function startAccountsServer(runtime: RuntimeName, env: Record<stri
         ...env,
       },
       readyTimeoutMs: 20_000,
+      ...(options.entry === undefined ? {} : { entry: options.entry }),
     });
     return build(scratch, sql, server, webOrigin);
   } catch (error) {

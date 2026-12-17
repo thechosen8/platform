@@ -1,0 +1,270 @@
+import { DEFAULT_HOST_SETTINGS } from '@chosen8/engine';
+import { refbidV1, type AnyGameEntry } from '@chosen8/games-registry';
+import { createLobby, type Lobby } from '@chosen8/platform/lobby';
+import type { ServerMessage } from '@chosen8/protocol';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { AcquireResult, RoomDirectory } from '../../src/match/directory.ts';
+import { RoomManager } from '../../src/match/manager.ts';
+import type { RoomQueries } from '../../src/match/queries.ts';
+import type { MatchRoom, RoomCommand } from '../../src/match/room.ts';
+import { FakeConnection, FakePersistence, T0, type Event } from './fakes.ts';
+
+// T019: the rooms a process holds, over fake storage, a fake lease directory and real timers.
+// Identities and handles are made up.
+
+const entry = refbidV1 as AnyGameEntry;
+const MATCH = '01FIXTUREMANAGER000000001';
+
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+class FakeDirectory implements RoomDirectory {
+  readonly nodeId = 'a';
+  readonly leases = new Map<string, string>();
+  renewals = 0;
+  lost = false;
+
+  async acquire(matchId: string): Promise<AcquireResult> {
+    const holder = this.leases.get(matchId);
+    if (holder !== undefined && holder !== this.nodeId) return { ok: false, holder };
+    this.leases.set(matchId, this.nodeId);
+    return { ok: true };
+  }
+
+  async renew(matchId: string): Promise<boolean> {
+    this.renewals += 1;
+    return !this.lost && this.leases.get(matchId) === this.nodeId;
+  }
+
+  async release(matchId: string): Promise<void> {
+    if (this.leases.get(matchId) === this.nodeId) this.leases.delete(matchId);
+  }
+
+  async holder(matchId: string): Promise<string | null> {
+    return this.leases.get(matchId) ?? null;
+  }
+
+  socketUrl(matchId: string, node: string): string {
+    return `wss://web.fixture.example/ws/m/${node}/${matchId}`;
+  }
+}
+
+function fakeQueries(persistence: FakePersistence, counts: { basics: number }, nodes: (string | null)[]): RoomQueries {
+  const status = () => (persistence.status === 'closed' ? 'aborted' : persistence.status);
+  return {
+    findOpenByCode: () => Promise.reject(new Error('not used')),
+    access: () => Promise.reject(new Error('not used')),
+    handleOf: () => Promise.reject(new Error('not used')),
+    async basics(matchId) {
+      counts.basics += 1;
+      await new Promise((resolve) => setImmediate(resolve));
+      if (matchId !== MATCH || persistence.lobby === null) return null;
+      return { gameId: persistence.lobby.gameId, rulesVersion: persistence.lobby.rulesVersion, status: status() };
+    },
+    async loadLobby(matchId) {
+      const s = status();
+      if (matchId !== MATCH || persistence.lobby === null || s === 'finished' || s === 'aborted') return null;
+      return clone(persistence.lobby);
+    },
+    async setNode(_matchId, nodeId) {
+      nodes.push(nodeId);
+    },
+  };
+}
+
+function lobby(): Lobby {
+  const made = createLobby(entry, {
+    matchId: MATCH,
+    code: 'MGTEST',
+    host: { userId: 'u0', handle: 'player-zero' },
+    options: { variant: 'sealed', teams: false },
+    seatCount: 2,
+    clockPreset: 'standard',
+    now: T0,
+  });
+  if (!made.ok) throw new Error('fixture lobby refused');
+  return made.lobby;
+}
+
+const managers: RoomManager[] = [];
+
+function setup(options: { endedGraceMs?: number; renewEveryMs?: number } = {}) {
+  const events: Event[] = [];
+  const persistence = new FakePersistence(events);
+  const directory = new FakeDirectory();
+  const counts = { basics: 0 };
+  const nodes: (string | null)[] = [];
+  const lines: string[] = [];
+  const manager = new RoomManager({
+    entries: [entry],
+    persistence,
+    queries: fakeQueries(persistence, counts, nodes),
+    directory,
+    hostSettings: { ...DEFAULT_HOST_SETTINGS, countdownMs: 0 },
+    log: (line) => lines.push(line),
+    ...options,
+  });
+  managers.push(manager);
+  let id = 0;
+  const command = async (room: MatchRoom, conn: FakeConnection, t: RoomCommand['t'], d: unknown = {}) => {
+    id += 1;
+    await room.command(conn, { id: `m${id}`, t, d } as RoomCommand);
+    await room.settled();
+  };
+  const conn = (name: string, userId: string) => new FakeConnection(events, name, userId, `handle-${userId}`);
+  return { manager, persistence, directory, counts, nodes, lines, events, command, conn };
+}
+
+const hand = (conn: FakeConnection): number[] => {
+  const picture = conn.inbox.filter((msg) => msg.t === 'match.step' || msg.t === 'match.sync').at(-1)!;
+  return (picture.d as { view: { hand: number[] } }).view.hand;
+};
+
+/** A running match of u0 and u1 with one resolved step. */
+async function runningMatch(t: ReturnType<typeof setup>) {
+  const created = await t.manager.create(lobby());
+  if (!created.ok) throw new Error('not created');
+  const room = created.room;
+  const a = t.conn('a', 'u0');
+  const b = t.conn('b', 'u1');
+  await room.join(a);
+  await room.join(b);
+  await t.command(room, b, 'lobby.seat', { seat: 1 });
+  await t.command(room, a, 'start');
+  for (const conn of [a, b]) await t.command(room, conn, 'act', { step: 0, action: { bid: hand(conn)[0] } });
+  expect(t.persistence.steps.map((step) => step.step)).toEqual([1]);
+  return { room, a, b };
+}
+
+const until = async (test: () => boolean, what: string): Promise<void> => {
+  const deadline = Date.now() + 5000;
+  while (!test()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+};
+
+afterEach(async () => {
+  for (const manager of managers.splice(0)) await manager.stop();
+});
+
+describe('the room manager (T019)', () => {
+  it('makes a room: stored, leased, held and mirrored; a code another room holds is CODE_TAKEN and takes nothing', async () => {
+    const t = setup();
+    const created = await t.manager.create(lobby());
+    expect(created.ok).toBe(true);
+    expect(t.persistence.count('createRoom')).toBe(1);
+    expect(t.directory.leases.get(MATCH)).toBe('a');
+    expect(t.nodes).toEqual(['a']);
+    expect(t.manager.find(MATCH)).toBe(created.ok ? created.room : undefined);
+    expect(t.manager.list()).toHaveLength(1);
+    expect((await t.manager.obtain(MATCH)).ok).toBe(true);
+    expect(t.counts.basics).toBe(0);
+
+    const taken = setup();
+    (taken.persistence as { createRoom: unknown }).createRoom = async () => ({ ok: false as const, reason: 'CODE_TAKEN' as const });
+    expect(await taken.manager.create(lobby())).toEqual({ ok: false, reason: 'CODE_TAKEN' });
+    expect(taken.directory.leases.size).toBe(0);
+    expect(taken.manager.list()).toEqual([]);
+  });
+
+  it('answers an unknown match, one held elsewhere and one that has ended without taking anything up', async () => {
+    const t = setup();
+    expect(await t.manager.obtain('no-such-match')).toEqual({ ok: false, reason: 'not-found' });
+    t.persistence.lobby = lobby();
+    t.directory.leases.set(MATCH, 'b');
+    expect(await t.manager.obtain(MATCH)).toEqual({ ok: false, reason: 'elsewhere', node: 'b' });
+    t.directory.leases.clear();
+    t.persistence.status = 'finished';
+    expect(await t.manager.obtain(MATCH)).toEqual({ ok: false, reason: 'over' });
+    expect(t.directory.leases.size).toBe(0);
+    expect(t.manager.list()).toEqual([]);
+  });
+
+  it('takes a waiting room up from storage once for callers at the same time', async () => {
+    const t = setup();
+    t.persistence.lobby = lobby();
+    const [first, second] = await Promise.all([t.manager.obtain(MATCH), t.manager.obtain(MATCH)]);
+    expect(first.ok && second.ok && first.room === second.room).toBe(true);
+    expect(t.counts.basics).toBe(1);
+    expect(t.directory.leases.get(MATCH)).toBe('a');
+    const a = t.conn('a', 'u0');
+    if (!first.ok) throw new Error('not obtained');
+    await first.room.join(a);
+    expect(a.last('lobby.state')!.d.you).toMatchObject({ seat: 0, host: true });
+  });
+
+  it('drops a room that failed, releasing its lease, and the next connection rebuilds it from storage', async () => {
+    const t = setup();
+    const { room, a, b } = await runningMatch(t);
+    // The step's write fails, and so does the rebuild's read: the room fails.
+    t.persistence.failNext('persistStep');
+    t.persistence.failNext('load');
+    for (const conn of [a, b]) await t.command(room, conn, 'act', { step: 1, action: { bid: hand(conn)[0] } });
+    expect(room.status).toBe('failed');
+    expect([a.closed, b.closed]).toEqual([1012, 1012]);
+    await until(() => !t.directory.leases.has(MATCH), 'the lease released');
+    expect(t.manager.find(MATCH)).toBeUndefined();
+    expect(t.manager.list()).toEqual([]);
+    expect(t.nodes.at(-1)).toBeNull();
+
+    // The players come back: the match is taken up again as stored, one step resolved.
+    const obtained = await t.manager.obtain(MATCH);
+    if (!obtained.ok) throw new Error(`not obtained: ${obtained.reason}`);
+    expect(obtained.room).not.toBe(room);
+    expect(obtained.room.status).toBe('live');
+    expect(t.directory.leases.get(MATCH)).toBe('a');
+    expect(t.nodes.at(-1)).toBe('a');
+    const a2 = t.conn('a2', 'u0');
+    const b2 = t.conn('b2', 'u1');
+    await obtained.room.join(a2);
+    await obtained.room.join(b2);
+    const sync = a2.last('match.sync')!;
+    expect(sync.d).toMatchObject({ step: 1, phase: 'running', you: { seat: 0 } });
+    expect(b2.last('match.sync')!.d.seats.map((seat) => seat.connected)).toEqual([true, true]);
+    // And the match goes on.
+    for (const conn of [a2, b2]) await t.command(obtained.room, conn, 'act', { step: 1, action: { bid: hand(conn)[0] } });
+    expect(t.persistence.steps.map((step) => step.step)).toEqual([1, 2]);
+    expect(b2.last('match.step')!.d.step).toBe(2);
+  });
+
+  it('drops a room that closed without a match at once, and one whose match ended after the grace', async () => {
+    const t = setup({ endedGraceMs: 40 });
+    const created = await t.manager.create(lobby());
+    if (!created.ok) throw new Error('not created');
+    const a = t.conn('a', 'u0');
+    await created.room.join(a);
+    await t.command(created.room, a, 'lobby.leave');
+    await until(() => t.manager.list().length === 0, 'the closed room dropped');
+    expect(t.directory.leases.size).toBe(0);
+    expect(await t.manager.obtain(MATCH)).toEqual({ ok: false, reason: 'over' });
+
+    const e = setup({ endedGraceMs: 40 });
+    const { room, a: ea, b: eb } = await runningMatch(e);
+    await e.command(room, ea, 'resign');
+    await e.command(room, eb, 'resign');
+    expect(ea.last('match.end')).toBeDefined();
+    // Still held for late connections, which get the picture and the stored end.
+    expect(e.manager.find(MATCH)).toBe(room);
+    const late = e.conn('late', 'u1');
+    await room.join(late);
+    expect(late.inbox.map((msg: ServerMessage) => msg.t)).toEqual(['match.sync', 'match.end']);
+    await until(() => e.manager.list().length === 0, 'the ended room dropped');
+    expect(e.directory.leases.size).toBe(0);
+  });
+
+  it('renews the leases it holds, logs a lost one, and lets everything go when stopped', async () => {
+    const t = setup({ renewEveryMs: 10 });
+    await t.manager.create(lobby());
+    t.manager.start();
+    await until(() => t.directory.renewals >= 2, 'renewals');
+    t.directory.lost = true;
+    await until(() => t.lines.some((line) => line.includes('"lease_lost"')), 'the lost lease logged');
+    await t.manager.stop();
+    expect(t.manager.list()).toEqual([]);
+    expect(t.directory.leases.size).toBe(0);
+    expect(await t.manager.obtain(MATCH)).toEqual({ ok: false, reason: 'unavailable' });
+    const renewals = t.directory.renewals;
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(t.directory.renewals).toBe(renewals);
+  });
+});

@@ -12,6 +12,8 @@ export interface SpawnServerOptions {
   readonly port?: number;
   readonly env?: Record<string, string | undefined>;
   readonly readyTimeoutMs?: number;
+  /** The file the process runs, from apps/server; `src/main.ts` unless given (a test server's entry). */
+  readonly entry?: string;
 }
 
 export interface SpawnedServer {
@@ -215,10 +217,11 @@ export async function spawnServer(options: SpawnServerOptions): Promise<SpawnedS
 
   const env: NodeJS.ProcessEnv = buildServerEnv(process.env, { runtime: options.runtime, port, env: options.env });
 
+  const entry = options.entry ?? 'src/main.ts';
   const invocation =
     options.runtime === 'bun'
-      ? resolveBunSpawn(['src/main.ts'])
-      : { command: process.execPath, args: ['src/main.ts'] };
+      ? resolveBunSpawn([entry])
+      : { command: process.execPath, args: [entry] };
 
   const child = spawn(invocation.command, invocation.args, {
     cwd: serverDir,
