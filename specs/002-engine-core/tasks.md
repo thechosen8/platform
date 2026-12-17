@@ -55,18 +55,18 @@ description: "Task list for 002-engine-core"
 
 ### Tests for User Story 1
 
-- [ ] T010 [P] [US1] Write the reference game's rules in `games/refbid/RULES.md` (research R8): setup, rounds, unique-highest-bid rule, variants, teams, scoring, ties, rule numbers
-- [ ] T011 [P] [US1] One focused test per numbered rule in RULES.md, including both variants, hidden bids, ties and teams, in `games/refbid/rules/test/rules.test.ts`
-- [ ] T012 [P] [US1] Test that `validate` rejects a card already played and a card not in hand with codes, and never throws on malformed input, in `games/refbid/rules/test/validate.test.ts`
+- [x] T010 [P] [US1] Write the reference game's rules in `games/refbid/RULES.md` (research R8): setup, rounds, unique-highest-bid rule, variants, teams, scoring, ties, rule numbers
+- [x] T011 [P] [US1] One focused test per numbered rule in RULES.md, including both variants, hidden bids, ties and teams, in `games/refbid/rules/test/rules.test.ts`
+- [x] T012 [P] [US1] Test that `validate` rejects a card already played and a card not in hand with codes, and never throws on malformed input, in `games/refbid/rules/test/validate.test.ts`
 
 ### Implementation for User Story 1
 
-- [ ] T013 [P] [US1] State, options and action schemas in `games/refbid/rules/src/state.ts`
-- [ ] T014 [US1] `setup` (shuffle prizes with `input.secretRng`; choose the sequential variant's first bidder with `input.publicRng`, so refbid has one public random part for the kit to check) and `decision` (sealed: every seat, revisable; sequential: one seat in rotating order, not revisable) in `games/refbid/rules/src/setup.ts` and `games/refbid/rules/src/decision.ts`
-- [ ] T015 [US1] `validate` on the seat's view (with `detail` where useful), `resolve` with audience-filtered events, `defaultAction` (the lowest card in hand, read from the view) in `games/refbid/rules/src/validate.ts` and `games/refbid/rules/src/resolve.ts`. There is no hook for a seat that was left (engine contract, section 8).
-- [ ] T016 [US1] `view` (own hand only; others' hand sizes; revealed prizes; bids hidden until resolution), `outcome` on any state with ties and teams, `maxSteps` in `games/refbid/rules/src/view.ts` and `games/refbid/rules/src/outcome.ts`
-- [ ] T017 [P] [US1] Random-legal bot and heuristic bot (bid proportional to prize value), each a `BotDefinition` (`label`, `strength`, `decide` returning an action or `null`), in `games/refbid/bots/src/random.ts` and `games/refbid/bots/src/heuristic.ts`
-- [ ] T018 [US1] Register refbid version 1 in `packages/games-registry/src/index.ts` as a `GameEntry` (`definition`, `bots`, `standInBot` naming one of them) keyed by `(gameId, rulesVersion)` (FR-010)
+- [x] T013 [P] [US1] State, options and action schemas in `games/refbid/rules/src/state.ts`
+- [x] T014 [US1] `setup` (shuffle prizes with `input.secretRng`; choose the sequential variant's first bidder with `input.publicRng`, so refbid has one public random part for the kit to check) and `decision` (sealed: every seat, revisable; sequential: one seat in rotating order, not revisable) in `games/refbid/rules/src/setup.ts` and `games/refbid/rules/src/decision.ts`
+- [x] T015 [US1] `validate` on the seat's view (with `detail` where useful), `resolve` with audience-filtered events, `defaultAction` (the lowest card in hand, read from the view) in `games/refbid/rules/src/validate.ts` and `games/refbid/rules/src/resolve.ts`. There is no hook for a seat that was left (engine contract, section 8).
+- [x] T016 [US1] `view` (own hand only; others' hand sizes; revealed prizes; bids hidden until resolution), `outcome` on any state with ties and teams, `maxSteps` in `games/refbid/rules/src/view.ts` and `games/refbid/rules/src/outcome.ts`
+- [x] T017 [P] [US1] Random-legal bot and heuristic bot (bid proportional to prize value), each a `BotDefinition` (`label`, `strength`, `decide` returning an action or `null`), in `games/refbid/bots/src/random.ts` and `games/refbid/bots/src/heuristic.ts`
+- [x] T018 [US1] Register refbid version 1 in `packages/games-registry/src/index.ts` as a `GameEntry` (`definition`, `bots`, `standInBot` naming one of them) keyed by `(gameId, rulesVersion)` (FR-010)
 
 **Checkpoint**: Refbid passes its rule tests and can be played by a simple loop calling the contract directly.
 
