@@ -93,12 +93,15 @@ This repository is private and all rights are reserved. Never put a secret, a to
 
 ## Checks
 
-Run these locally with Bun (after `bun install --frozen-lockfile`) and paste the commands and results into the PR. There is no CI yet (feature 001 adds it); until then the local run is the evidence.
+Run these locally with Bun (after `bun install --frozen-lockfile`) and paste the commands and results into the PR. CI runs most of them on every PR (typecheck, lint, boundaries, originality, tests, the demo build, and the server's integration test on Bun and on Node) and must be green before a merge. `demo:verify` and the simulator run only locally.
 
 | Command | What it proves |
 |---|---|
 | `bun run test` | Rules, bot and server tests, including property tests over seeded bot-only matches |
 | `bun run typecheck` | TypeScript and Svelte checks |
+| `bun run lint` | The lint rules, including that the `Bun` global and `bun` imports stay in the server's one adapter file |
+| `bun run boundaries` | The import rules (a game's rules import only the engine, nothing imports `apps/*`), then the lint |
+| `bun run originality` | No blocked name or term in the game's files |
 | `bun run demo:build` | The demo builds |
 | `bun run demo:verify` | Full matches through the real page in a headless browser, failing on any console error |
 | `bun run sim -- --matches 10000 --seed <n>` | The balance report; required for any rule or parameter change |
