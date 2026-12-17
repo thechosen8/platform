@@ -11,7 +11,7 @@
   },
   "scripts": {
     "db:generate": "drizzle-kit generate --config ./drizzle.config.ts",
-    "db:migrate": "node src/migrate.ts",
+    "db:migrate": "node src/cli.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --config ../../packages/config/vitest.config.ts"
   },

@@ -100,6 +100,7 @@ jobs:
       - name: Server and DB integration tests (${{ matrix.runtime }})
         env:
           TEST_RUNTIME: ${{ matrix.runtime }}
+          REQUIRE_DB_TESTS: "1"
           DATABASE_URL: postgres://postgres:postgres_ci_fixture@127.0.0.1:5432/chosen8_test
           REDIS_URL: redis://127.0.0.1:6379
         run: |

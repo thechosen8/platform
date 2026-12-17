@@ -7,7 +7,7 @@ COPY packages ./packages
 COPY games ./games
 COPY tools ./tools
 
-RUN bun install --frozen-lockfile --production
+RUN bun install --frozen-lockfile --production --filter @chosen8/db
 
 FROM oven/bun:1.4.5-alpine AS runtime
 WORKDIR /app
@@ -21,4 +21,4 @@ COPY packages/db/src ./packages/db/src
 COPY packages/db/drizzle ./packages/db/drizzle
 
 USER bun
-CMD ["bun", "packages/db/src/migrate.ts"]
+CMD ["bun", "packages/db/src/cli.ts"]
