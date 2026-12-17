@@ -11,9 +11,10 @@ export function createBunAdapter(): RuntimeAdapter {
   return {
     name: 'bun',
     upgradeWebSocket,
-    async serve(app: Hono, port: number): Promise<ServerHandle> {
+    async serve(app: Hono, port: number, host?: string): Promise<ServerHandle> {
       const server = Bun.serve({
         port,
+        ...(host !== undefined ? { hostname: host } : {}),
         fetch: app.fetch,
         websocket,
       });
