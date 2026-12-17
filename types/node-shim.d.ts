@@ -33,6 +33,16 @@ declare module 'node:fs' {
   export function readFileSync(path: string, encoding: 'utf8'): string;
   export function readdirSync(path: string, options: { withFileTypes: true }): Dirent[];
   export function existsSync(path: string): boolean;
+  export function writeFileSync(path: string, data: string): void;
+  export function mkdirSync(path: string, options: { recursive: true }): void;
+}
+
+declare module 'node:crypto' {
+  interface Hash {
+    update(data: string, encoding: 'utf8'): Hash;
+    digest(encoding: 'hex'): string;
+  }
+  export function createHash(algorithm: 'sha256'): Hash;
 }
 
 declare module 'node:path' {

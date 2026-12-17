@@ -50,6 +50,7 @@ Version numbers below are not verified. Every version is confirmed at install ti
 - **Rationale**: The plan fixes Caddy, Compose and one origin. Separate images per runtime make the switch an image change (the draft's M6 check: "a switch to Node by image tag").
 - **Alternatives considered**: One image containing both runtimes (larger image, ambiguous which runs); Traefik or nginx (Caddy issues certificates automatically with less configuration and is the plan's choice).
 - **Check at install time**: Caddy, PostgreSQL and Redis image versions; PostgreSQL major version (pin the major so backups restore into the same major).
+- **Confirmed at install time (2026-12-17)**: Pinned exact Alpine image tags across `deploy/compose.yaml`, `apps/*/Dockerfile`, and `.github/workflows/ci.yml`: `oven/bun:1.4.5-alpine`, `node:24.24.0-alpine`, `caddy:2.11.9-alpine`, `postgres:17.12-alpine`, `redis:7.4.12-alpine`. All application containers run as non-root (`USER bun` / `USER node`).
 
 ## R7. Migrations
 
@@ -57,6 +58,7 @@ Version numbers below are not verified. Every version is confirmed at install ti
 - **Rationale**: Drizzle is the constitution's ORM. Applying committed SQL (rather than pushing the schema) gives reviewable, ordered, idempotent migrations (FR-022 to FR-025). PostgreSQL runs DDL in transactions, so a failed migration rolls back (FR-024).
 - **Alternatives considered**: `drizzle-kit push` (no history, unsafe in production); hand-written SQL with a custom runner (more code).
 - **Check at install time**: the research reported Drizzle 0.45.x as stable and 1.0 in release candidates; confirm, pin the stable line, and confirm the migrator wraps each migration in a transaction (otherwise the migrate script does it).
+- **Confirmed at install time (2026-12-17)**: Pinned `drizzle-orm@0.45.4` and `drizzle-kit@0.31.11` with `postgres@4.3.0`. `packages/db/src/migrate.ts` is the runner that writes Drizzle's `drizzle.__drizzle_migrations` ledger table (`id`, `hash`, `created_at` storing the journal's `when` timestamp so Drizzle tooling stays compatible). Each pending migration acquires `pg_advisory_xact_lock(80080001)` inside its transaction, re-reads and verifies recorded SHA-256 hashes (failing if the DB is ahead of the journal or a hash changed), and runs the SQL and ledger insert atomically — because migrations run in a transaction, `CREATE INDEX CONCURRENTLY` cannot be used inside a migration file.
 
 ## R8. Backups
 

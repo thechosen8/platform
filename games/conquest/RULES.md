@@ -137,15 +137,46 @@ The skill ladder behind the first three rows: four strong bots against four stan
 
 Levers tested and rejected: three Tides per Bell (the leader almost never changes late, and half the owned shards sit at 8 again); keeping the Tailwind with equal Bells (skill stays at 22%); keeping the double Bell 8 without the Tailwind (the leader still changes in the last Tide in 31% of matches). A larger map was not needed.
 
+**Draft 3 acceptance and bot retune (2026-12-17).** No rule or number changed. Reports: `tools/sim/conquest/reports/`, 10,000 matches per configuration, seed 2027. The seat-filling personalities were far apart, so the cautious bot was retuned (guard 1.3 to 1, brace only when outnumbered) and the report was run before and after.
+
+| Measure (mixed bots unless noted; FR-027 target in brackets) | Bots before | Bots evened |
+|---|---|---|
+| Win rate per seat played: expander / balanced / cautious | 17.4% / 14.0% / 6.1% | 13.4% / 11.4% / 12.7% |
+| Win rate per seat (12.5% ± 1.5) | 12.1-13.2% | 12.2-13.1% |
+| Win rate of a bot that only braces (under 5%) | 0.01% | 0% |
+| One strong bot among seven standard: win rate (at least 25%) | 35.7% | 33.5% |
+| One strong bot among seven standard: average place (3.5 or better) | 2.84 | 3.00 |
+| One weak bot among seven standard: average place (6.5 or worse) | 7.73 | 7.92 |
+| Rank correlation, Bell 2 standing to final standing (at least 0.2) | 0.35 | **0.11, fails** |
+| Rank correlation, Bell 4 standing to final standing (0.4 to 0.75) | 0.67 | 0.56 |
+| Leader changes in Tide 16 (at most 25%) | 19.4% | 21.3% |
+| Bottom half at Bell 4 that finishes in the top half (at least 20%) | 22.7% | 28.6% |
+| Average Glow, 1st place : 8th place (at most 3.0) | 2.46 | 2.03 |
+| Shards changing owner per Tide (at least 3) | 4.24 | 4.97 |
+| Owned shards at 0 when a Bell scores, highest Bell (at most 5%) | 1.05% | 0.71% |
+| Owned shards at 8 when a Bell scores, highest Bell (at most 30%) | 24.3% | 15.7% |
+| Matches with any shared place / a shared 1st place | 7.1% / 0.01% | 0.4% / 0% |
+
+The Bell 2 correlation of 0.35 came from the uneven bots: a weak personality is behind at Bell 2 and at the end. Eight identical balanced bots give 0.14 with either set. Among equally strong bots the standing after four Tides says little about the result. In a field of mixed strength (2 strong, 4 standard and 2 weak bots, seats rotated, 10,000 matches, seed 2027) it says a lot: Bell 2 correlation 0.80, Bell 4 correlation 0.89, leader changes in Tide 16 in 11.3% of matches, 12.4% of the bottom half at Bell 4 finish in the top half; average places strong 2.28, standard 4.13, weak 7.45.
+
+Measures for the open questions, with the evened bots:
+
+- Casual options (Tailwind +1 and a double Bell 8): Bell 2 correlation −0.06, Bell 4 correlation 0.34, leader changes in Tide 16 in 37% of matches, the strong bot wins 29% (2,000 matches). A guild last at Bell 4 reaches the top four in 22.6% of matches. The Tailwind is drawn in 36.6% of guild-Tides and the double Bell changes the winner in 22.7% of matches.
+- Falling behind: a guild last at Bell 4 reaches the top four in 11.6% of matches, one of the bottom three in 22.1% (5.4% and 15.2% with the bots before). The strong bot, when in the bottom three at Bell 4, reaches the top four in 34.0%.
+- Dim shards after the toll: 38% of owned shards sit at 0 right after Bell 1's toll, 46% after Bell 3 and 32% after Bell 8, about two per guild. In the Tide after a Bell another guild takes 11.2% of them, against 3.0% of lit shards. With the toll starting at 2 sparks almost none are Dim (under 1%), but owned shards at 8 rise to 31.9% at Bell 8, above the 30% target.
+- Rule 8 saves a shard holding 2 sparks or fewer from two or more attackers 1.6 times a match.
+- Order limit: standard bots use all 4 Drift and Brace orders in 0.1% of guild-Tides in Tides 13-16 and the strong bot in 1.7%. The bots average one order a Tide, so this does not answer the question for people.
+- Adrift: a guild goes Adrift in 0.7% of mixed-bot matches. With hunters on the two nearest seats the hunted guild goes Adrift in 17.9% of matches (four hunters: 38.0%), first around Tide 10; it re-enters in 93% of those and ends the match Adrift in 12.6%. 97% of Rekindle orders take a shard.
+
 ## Open tuning questions
 
 - Draft 3 is tuned for ranked play. Should a casual mode turn the Tailwind and the double Bell 8 back on?
 - Falling behind early now costs more: a guild last at Bell 4 reaches the top four in about 5% of matches. Is that too harsh for human players?
-- The bot personalities are far apart under draft 3 (the expander wins 17%, the cautious one 6%), so bot-only numbers may overstate how much aggression pays.
+- The bot personalities were far apart under draft 3 (the expander won 17%, the cautious one 6%) and are now evened to 11-13% each (tuning record). With even bots the standing at Bell 2 predicts the result much less (0.11). Is that target right for a field of equal strength, or should it be measured in a field of mixed strength (0.80 there)?
 - Right after a Bell's toll many owned shards sit at 0 until the next Kindle: after Bell 1 nearly every guild holds two or three Dim shards. The simulator counts shards at 0 only at the moment a Bell scores, so this is not measured. A Dim shard defends with Footing alone, which rewards a raid in the Tide after a Bell. Measure it, and decide whether that opening is wanted or whether the toll should start later (`bellTollFrom`).
 - How often does rule 8 let a weak shard survive two large attackers (about 1.5 times a match), and does it feel wrong?
 - Is 4 Drift/Brace orders enough late in the match?
-- Nobody goes Adrift in bot-only matches, so the Adrift rules are untested in play.
+- A guild goes Adrift in under 1% of bot-only matches. A simulator scenario with hunters around one guild exercises Rekindle and re-entry (tuning record), but the Adrift rules are untested with people.
 
 ## Not in the base game
 

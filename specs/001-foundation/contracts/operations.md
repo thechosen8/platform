@@ -42,11 +42,25 @@ Listed in `deploy/.env.example`. Missing required values stop the service at sta
 | `ACME_EMAIL` | caddy | yes | Contact address for the certificate authority. |
 | `SERVER_RUNTIME` | compose | yes | `bun` or `node`; selects the server image tag. |
 | `DATABASE_URL` | server, worker, migrate | yes | PostgreSQL connection string (internal network). |
+| `MIGRATIONS_FOLDER` | migrate | no | Another folder of migrations for the migrate command, used by its tests. The stack never sets it; the image runs the migrations it was built with. |
 | `POSTGRES_PASSWORD` | postgres, backup | yes | Database superuser password. |
 | `REDIS_URL` | server, worker | yes | Redis connection string (internal network). |
-| `PORT` | server, web | no | Internal listen port; defaults 3000 (server) and 3001 (web). |
+| `PORT` | server, web | no | Listen port for a run outside the stack; defaults 3000 (server) and 3001 (web). In the stack the Compose file sets these two ports and the proxy routes to them, so `PORT` is not in `.env`. |
 | `HOST` | server | no | Address the server binds to. Unset in the stack, where it listens on every interface of its container; tests set `127.0.0.1`. |
 | `LOG_LEVEL` | server, worker | no | `info` by default. |
+| `AUTH_SECRET` | server | yes | Signs session cookies and tokens: a random value of at least 32 characters. Empty in `.env.example` on purpose; the server refuses a blank or placeholder value. Changing it signs everyone out. |
+| `ALLOWED_ORIGINS` | server | yes | Origins allowed to send requests that change something, comma-separated, the site's own first. Each is exactly what a browser sends as `Origin`; `https` only, plain `http` for this machine alone. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | server | no, both or neither | Google sign-in is offered only when both are set. |
+| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | server | no, both or neither | Discord sign-in is offered only when both are set. |
+| `SMTP_HOST` | server | yes | Mail server for verification, password reset and email-change notices: a host name or an IP address. The development overlay points it at the local Mailpit. |
+| `SMTP_PORT` | server | no | 587 by default. |
+| `SMTP_SECURE` | server | no | `true` for TLS from the first byte (port 465); `false` by default: the connection starts in clear and is upgraded with STARTTLS before anything is sent. |
+| `SMTP_REQUIRE_TLS` | server | no | `true` by default: no mail leaves over a connection that is not encrypted. `false` only for a mail server without TLS on the stack's own network; the development overlay sets it for Mailpit. Refused together with a login, and `deploy/compose.yaml` does not pass it on, so the production stack cannot switch it off. |
+| `SMTP_USER`, `SMTP_PASSWORD` | server | no, both or neither | Login for the mail server. |
+| `MAIL_FROM` | server | yes | Sender of every message: an address, or `Name <address>`. |
+| `NODE_ENV` | server | no | The images set `production`. Only `development` or `test`, with no mail login and without `SMTP_SECURE`, lets the server use the development mailer, which sends without TLS to the local Mailpit. |
+| `MIN_ACCOUNT_AGE` | server | no | Age in years a person confirms at sign-up; 16 by default (003 FR-030, the owner's decision). |
+| `TERMS_VERSION`, `PRIVACY_VERSION` | server | no | Version labels recorded with each acceptance; `draft-1` by default. Change one whenever its text changes. |
 | `BACKUP_TIME_UTC` | backup | no | `02:00` by default. |
 | `BACKUP_OFFSITE_CMD` | backup | no | Command that copies a file off the server; empty means no off-server copy and `backup.state` reports `failing` once a backup exists (FR-027). |
 | `BACKUP_ENCRYPTION_RECIPIENT` | backup | when `BACKUP_OFFSITE_CMD` is set | Public key used to encrypt off-server copies. |

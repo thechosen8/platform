@@ -1,0 +1,20 @@
+{
+  "name": "@chosen8/api-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Typed HTTP client for the platform's server routes. Its only import from an app is type-only.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --config ../../packages/config/vitest.config.ts"
+  },
+  "dependencies": {
+    "hono": "4.13.27"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12"
+  }
+}

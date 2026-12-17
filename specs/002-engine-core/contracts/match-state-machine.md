@@ -2,7 +2,7 @@
 
 **Feature**: 002-engine-core | **Version**: 1 | **Date**: 2026-12-17
 
-**Status: version 1, published by the lead on 2026-12-17.** It replaces draft v0; the differences are listed in [section 14](#14-what-changed-from-draft-v0). Six owner questions (sections 6, 8 and 9) are open on issue #7; until Mihailo answers, the recommended behaviour written here applies. It builds on the types of [engine-contract.md](./engine-contract.md) (`GameDefinition`, `Decision`, `Outcome`, `MatchConfig`, `Rng` and the others).
+**Status: version 1, published by the lead on 2026-12-17.** It replaces draft v0; the differences are listed in [section 15](#15-what-changed-from-draft-v0). What the first implementation settled is in [section 14](#14-settled-when-the-host-was-built). Six owner questions (sections 6, 8 and 9) are open on issue #7; until Mihailo answers, the recommended behaviour written here applies. It builds on the types of [engine-contract.md](./engine-contract.md) (`GameDefinition`, `Decision`, `Outcome`, `MatchConfig`, `Rng` and the others).
 
 The host lives in `packages/engine/src/match-core.ts`. It is pure: no I/O, no clock, no randomness of its own. The live server's match room (004), the simulator and the property kit are **shells**: they feed it inputs and carry out the effects it returns.
 
@@ -68,7 +68,12 @@ export interface SeatLedger {
   hasActed: boolean;      // the player has had a submission of their own accepted
   incidents: number;      // bot answers that were late or illegal
 }
-export interface Leave { how: LeaveHow; step: number; at: number }   // step: steps resolved when the player left
+export interface Leave {
+  how: LeaveHow;
+  step: number;          // steps resolved when the player left
+  at: number;
+  acted: boolean;        // the player had had a submission of their own accepted by then
+}
 export interface SeatState extends SeatLedger {
   connected: boolean;
   offlineSince: number | null;
@@ -92,12 +97,13 @@ export interface HostState<G extends GameTypes> {
   phase: Phase;
   now: number;                    // latest time seen
   startedAt: number;
-  runningSince: number | null;    // when the first decision opened
+  runningSince: number | null;    // when the countdown was due to end: `startedAt + countdownMs`; null before that
   step: number;                   // steps resolved so far; the open decision is "decision `step`"
   state: G['state'];
   seats: SeatState[];
+  written: SeatLedger[];          // every seat's ledger as written with the last step; as started, before the first
   open: OpenDecision<G['action']> | null;
-  replies: Record<string, { step: number; reply: Reply }>;   // by command id, for this step and the one before
+  replies: Record<string, { step: number; reply: Reply }>;   // by seat and command id, for this step and the one before
   end: { how: EndKind | 'aborted'; reason: string; at: number } | null;
 }
 
@@ -152,7 +158,7 @@ export interface MatchResult<G extends GameTypes> {
   step: number;                    // steps resolved
   outcome: Outcome;                // final placements (section 9); `reason` is the game's
   facts: G['facts'][] | null;      // by seat; null when the game has no `facts`
-  seats: (SeatLedger & { left: Leave | null })[];
+  seats: (SeatLedger & { left: Leave | null })[];   // as written with the last step, plus the leaves (section 9)
   seed: string;                    // the match seed, public from now on
 }
 
@@ -164,8 +170,17 @@ export type HostEffect<G extends GameTypes> =
   | { t: 'send'; to: Seat | 'spectator' | 'all'; msg: HostMessage<G> }
   | { t: 'runBot'; seat: Seat; step: number; bot: string; view: G['view']; rngSeed: string; budgetMs: number }
   | { t: 'finish'; result: MatchResult<G> }
-  | { t: 'abort'; reason: string; at: number }
+  | { t: 'abort'; reason: string; at: number; fault?: GameFault }   // `fault` with `game-fault` only
   | { t: 'schedule'; at: number };
+
+/** What failed in the game's code. Server-only (section 14). */
+export interface GameFault {
+  fn: 'setup' | 'decision' | 'resolve' | 'view' | 'outcome' | 'facts' | 'maxSteps';
+  message: string;   // the error's text, or what was wrong with the returned value
+}
+
+export const DEFAULT_HOST_SETTINGS: Readonly<HostSettings>;   // the defaults named above, frozen
+export function hostGameState<G extends GameTypes>(h: HostState<G>): G['state'];   // for server-side tools (section 12)
 ```
 
 ## 3. Time
@@ -214,7 +229,9 @@ With `countdownMs: 0` the first two rows happen in one result, with one `send st
 | `tick` | Nothing beyond settling what is due. |
 | `cancel` | Ends the match without a result, with the given reason. For the lobby's owner cancelling a countdown, for an operator, and for a shell that cannot go on. |
 
-A repeated `cmdId` gets the reply it got the first time and changes nothing (spec FR-016). The host remembers replies for commands of the current step and the one before, so a client that resends right after a step resolved still gets its original answer.
+A repeated `cmdId` gets the reply it got the first time and changes nothing (spec FR-016). The host remembers replies for commands of the current step and the one before, so a client that resends right after a step resolved still gets its original answer. Replies are remembered per seat: a command id is the client's choice, and a reply can carry what the game said about that seat's own action, so a seat that uses another seat's id gets its own answer, never the other's. The host keeps at most the 32 newest replies of a seat and forgets older ones, so a client cannot make a room's memory grow by sending commands.
+
+The shell checks the envelope of an input (the seat exists, `step` and `now` are whole numbers, `cmdId` is a string) before it feeds it; the host checks the action. An input with a malformed envelope is a programming error and throws `HostError`; nothing a player puts into `action` can make the host throw.
 
 ## 6. Decisions
 
@@ -310,7 +327,7 @@ The game is not told. The stand-in plays the seat on, so the game's state is wha
 | `cap` | `runningSince + clock.matchCapMs` reached; unresolved answers are dropped | `finish` |
 | `all-left` | No human seat is left in the match, and a human had acted | `finish`, at once; bots do not play on |
 | `never-started` | No human seat is left in the match, and no human ever acted | `abort` |
-| cancelled, `game-fault` | `cancel`, or a failing rules function | `abort` |
+| cancelled, `game-fault` | `cancel`, or a failing rules function, or a decision still open after `maxSteps` steps (section 14) | `abort` |
 
 For every `finish` the host computes the result the same way:
 
@@ -330,7 +347,11 @@ What follows from this:
 - Only a leave of a seat with a human occupant counts, and a seat leaves once: the engine's `finalPlacements(outcome, seats, leaves)` ignores a leave record for a bot's seat and any second record for a seat.
 - The host does not know whether a match is rated. Ending by `all-left` gives a normal result, so leaving together cannot dodge a rating change; what a result does to ratings is 005's.
 
-**`finish` can arrive more than once and is the same each time.** The host emits it once per run. `resumeHost` emits it again when the stored match had already ended but the match was not yet marked finished. Outcome, facts and seats are computed from the stored steps and leaves alone, so both are equal (only `at` may differ). Settlement must count it once (005).
+**`finish` can arrive more than once and is the same each time.** The host emits it once per run. `resumeHost` emits it again when the stored match had already ended but the match was not yet marked finished. The result is computed from what is written and nothing else, so both are equal (only `at` may differ), and a result can be recomputed from the stored match at any later time. Settlement must count it once (005).
+
+- `outcome` and `facts` come from the state, which the step records rebuild, and from the leave records.
+- `seats` holds each seat's ledger **as written with the last step** (`HostState.written`; as the match started when no step was resolved). For a seat that left, `controller` is `bot`, `left` is its leave, and `hasActed` is true if the ledger or the leave says so. What happened in a decision that never resolved (a bank spent by a timeout, a seat put on autopilot or taken back, a bot incident) is not in the result, like the unresolved answers themselves.
+- Whether the humans "ever acted" (`all-left` against `never-started`) is read the same way: some human seat's written ledger has `hasActed`, or some leave record has `acted`. A player who submitted and then left before that step resolved has acted (spec FR-025a), and the leave record is what keeps that across a restart. An `abort` with `never-started` is therefore also the same after a restart.
 
 ## 10. What is written, and when
 
@@ -343,7 +364,7 @@ What follows from this:
 | The end | `finish` or `abort` | The result, or the reason | The shell announces the end only after it has stored it |
 
 - **The list is the order.** Effects are listed in the order they must be carried out. For each thing that happens (a step, a leave, the end), what must be written comes before the replies, sends and bot requests that depend on it.
-- **Leaves are written at once** because they decide placements. Everything else about a seat (controller, bank, missed count, whether the player has acted) is written with the next step. A restart can therefore undo a `reclaim` made since the last step; the player presses the button again.
+- **Leaves are written at once** because they decide placements, with whether the player had acted, because that decides between `all-left` and `never-started`. Everything else about a seat (controller, bank, missed count, whether the player has acted) is written with the next step. A restart can therefore undo a `reclaim` made since the last step; the player presses the button again.
 - **Not written by the host:** unresolved submissions and connections. A shell may keep accepted `submit` inputs in a server-only store and feed them again after a restart (004 does).
 - A snapshot contains the seed and the full state. Snapshots, step records and the config are server-only until the match has ended.
 
@@ -352,13 +373,13 @@ What follows from this:
 `resumeHost(def, { snapshot, steps, leaves, now })` takes the newest snapshot, the step records after it in order, and all leave records of the match.
 
 1. Start from `snapshot.host`.
-2. For each step record: `applyStep` gives the next state; `step` and every seat's ledger are taken from the record.
-3. For each leave record: the seat is left and its controller is `bot`. Applying a leave twice changes nothing.
+2. For each step record: `applyStep` gives the next state; `step`, every seat's ledger and `written` are taken from the record. A snapshot taken at step 0 has no `runningSince`; once a step follows it, `runningSince` is the snapshot's `startedAt + countdownMs`.
+3. For each leave record: the seat is left, its controller is `bot`, and `hasActed` becomes true if the record says `acted`. Applying a leave twice changes nothing.
 4. Everything that is not stored is reset: no open decision, no remembered replies, every human seat `connected: false` with `offlineSince: now`.
 5. The endings are checked in the order `complete`, `all-left` or `never-started`, `cap`. If one applies, the result is that `finish` or `abort` and nothing else.
-6. Otherwise the match goes on at `now`. A match that was in its countdown starts the countdown again. A running match gets its current decision opened as new: full turn time from `now` and never less than `resumeMinMs`, also for a window (004 FR-021), banks as stored, `runBot` for bot slots, `schedule`.
+6. Otherwise the match goes on at `now`. A match with no resolved step starts over: `startedAt` is `now`, and the countdown runs again (with `countdownMs: 0` the first decision opens at once, `runningSince` is `now`, and the decision runs at least `resumeMinMs` like every decision a restart opens). The host cannot tell a countdown from a first decision that was already open, and a few more seconds before the first clock cost nothing. A match with resolved steps gets its current decision opened as new: full turn time from `now` and never less than `resumeMinMs`, also for a window (004 FR-021), banks as stored, `runBot` for bot slots, `schedule`.
 
-Nothing is sent. Each connection that returns gets its picture from `hostSync`, and the shell feeds `conn` inputs as players reconnect. They have `forfeitOfflineMs` from the restart to do so. The cap keeps running from the original `runningSince`.
+Nothing is sent. Each connection that returns gets its picture from `hostSync`, and the shell feeds `conn` inputs as players reconnect. They have `forfeitOfflineMs` from the restart to do so. The cap keeps running from the original `runningSince`: time the server was down counts towards it. The start that a restart before the first step moves is not written again, so if the server stops a second time before the next snapshot, the cap is counted from the first start.
 
 The kit's resume property runs this for every game: a match resumed from any snapshot ends in the same state and outcome as the match played straight through.
 
@@ -374,7 +395,7 @@ The kit's resume property runs this for every game: a match resumed from any sna
 8. `finish`: store the result (settlement, 005), then announce the end with the outcome and the seed. `abort`: store the reason, then announce it.
 9. Report a seat as up when its first connection opens and as down when its last one closes.
 10. Create the match seed from a cryptographic random source, 32 bytes, when the match is created, and check the finished config with `checkConfig` before `startHost`. `startHost` throws on a config that fails it.
-11. Treat `HostState` as opaque. Read it only through `hostSync`; store it only inside snapshots. Never send it, never log it (engine contract, section 6).
+11. Treat `HostState` as opaque. Read it only through `hostSync`; store it only inside snapshots. Never send it, never log it (engine contract, section 6). A server-side tool that neither sends nor logs it (the property kit, the simulator, a replay check) reads the game state inside it with `hostGameState(h)`, and nothing else from it.
 12. **Spectator delay** (004 FR-025) is a shell matter: hold each `'spectator'` step message for the configured number of steps, answer a joining spectator from that buffer and not from `hostSync`, and flush at the end.
 13. Call `hostSync` with `'omniscient'` only for a finished match.
 
@@ -389,7 +410,7 @@ Because the host builds every payload, the tests of the host cover what leaves a
 3. Step records are numbered without gaps; a snapshot is emitted at step 0 and at every multiple of `snapshotEvery`.
 4. No `send` or `reply` contains the match seed, the state, or another seat's unresolved answer.
 5. Every `finish` passes `checkOutcome` and the leaver ordering of section 9.
-6. `finish` or `abort` is emitted at most once per run, and never both.
+6. `finish` or `abort` is emitted at most once per run, and never both. Nothing follows it in a result except the reply (`NOT_RUNNING`) to the command whose input was being handled when what was due ended the match. A `finish` or a `never-started` abort returned by `resumeHost` equals the one of the uninterrupted match in everything but `at`, for every ending but one: a cap reached before the first step resolved is not repeated, because a match with no resolved step starts over (section 11).
 7. The same inputs from the same start give the same states and effects.
 
 **Cases.** The fixture: seats 0 and 1 are humans, seat 2 is a bot. The clock is `turnMs: 30000, bankMs: 20000, incrementMs: 5000`, settings are the defaults with `countdownMs: 0`. Unless a case says otherwise, each decision asks all three seats (`'all'`, not revisable), the default action is a legal move, and both humans have acted before. Times are milliseconds after the decision opened.
@@ -421,11 +442,41 @@ Because the host builds every payload, the tests of the host cover what leaves a
 | 23 | Stale step | `submit` with `step` one lower than the host's | `STALE_STEP`; nothing changes. |
 | 24 | Revision | A revisable decision; seat 0 submits at 5 000 and again at 35 000 with a new `cmdId` | Both `ok`; only the second is in the batch; one `locked`; bank charged from 30 000 to 35 000. |
 | 25 | Restart | `resumeHost` at time R with the snapshot of step 25, three step records and one leave record | State equal to the uninterrupted match at step 28; the left seat still left; humans offline since R; the decision open with full turn time from R (at least `resumeMinMs`); effects are `runBot` and `schedule` only. |
-| 26 | Restart after the end | The stored steps end the game | `resumeHost` returns `finish` with the same outcome, facts and seats as the uninterrupted match. |
+| 26 | Restart after the end | The stored steps end the game | `resumeHost` returns `finish` with the same outcome, facts and seats as the uninterrupted match. The same holds for a match that ended by the cap or by `all-left` with things in its last, unresolved decision that were never written (a timeout, a reclaim, a bot incident, an accepted submission). |
 | 27 | Clock steps back | An input with `now` below the host's latest | Handled as arriving at the latest time. |
 | 28 | Game fault | `resolve` throws | `abort` with `game-fault`; no `persistStep` for the failed step; no `finish`. |
+| 29 | Too many steps | `maxSteps` is 3; the third step resolves and `decision` still names a seat | `abort` with `game-fault` and `fault.fn: 'maxSteps'`; steps 1 and 2 are written, step 3 is not; no `finish`. |
 
-## 14. What changed from draft v0
+## 14. Settled when the host was built
+
+Added on 2026-12-17 by the lead, from the review of the first host (PR #26). Each point fixes something version 1 left open; none changes a rule above.
+
+**Changes to the types (additive):** `Leave.acted`, `HostState.written`, the meaning of `runningSince` (the planned end of the countdown, not the time of the tick that noticed it), and the key of `replies`.
+
+- **`startHost` checks the config** with every check of `checkConfig` except whether the named bots exist, because it is given the definition and not the entry. It throws `HostError` on a config that fails. A shell runs `checkConfig(entry, config)` first.
+- **A failing `setup`.** `startHost` returns a host in phase `aborted` and the single effect `abort` (`game-fault`). Nothing was written, so there is nothing to resume. This is also what happens to a config whose options and seats disagree in a way only the game can see (the reference game with `teams: true` and seats without teams): it passes `checkConfig`, which knows no game, and `setup` refuses it. Whoever builds configs from players' choices (004's rooms) therefore builds them from the game's own options and never passes a player's raw choice through (found under the real host in PR #27, 2026-12-17).
+- **A game fault while a step resolves is all or nothing.** `resolve`, the next `decision`, every view to be sent and, at the end, `outcome` and `facts` are all computed before anything is kept. If one fails or returns something invalid, the result is `abort` alone: no `persistStep`, no send.
+- **`hostSync` and a failing `view`:** `HostError`. It is read-only and cannot end a match.
+- **`'omniscient'`** is allowed once the match has ended, finished or aborted.
+- **Exactly at `dueAt` is late.** A slot is due when `now >= dueAt`.
+- **`locked`** is sent whenever a slot of an `'all'` decision gets its answer, whoever gave it: the player, a bot or the default action.
+- **The default action** goes through `actionSchema` and `validate` like any other; one that is refused or fails is a pass.
+- **A bot in a window.** An illegal answer counts an incident and the bot passes; no default action is used in a window. An answer that arrives after the bot's reaction moment counts at once. When one late tick notices both a held answer that had become due and the window's close, the answer counts first.
+- **Leaving, step 3,** applies only to a slot the player still held. If the stand-in already had the slot there is no second `runBot`, and none when the leave ends the match.
+- **A resign** gives `persistLeave`, `reply`, `send seat`, then `runBot` or the ending.
+- **A repeated command after the end** gets its remembered reply while the host still holds it, otherwise `NOT_RUNNING`.
+- **Forfeits by missed decisions are also applied after the game's last step.** Such a seat is placed as a leaver of that step.
+- **A snapshot** is taken after the step's ledgers are final and before that step's forfeits. Forfeits are leaves; a restart applies them again from their records.
+- **`end.reason`** of a finished match is the reason of the game's outcome. `startsAt` is in a step message only during a countdown.
+
+Added on 2026-12-17 by the lead, from the review of the property kit (PR #32). All additive.
+
+- **A match cannot outrun `maxSteps`.** The engine contract (section 3, rule 7) has every game end within `maxSteps(setup)` steps; until now nothing held a game to it, and a match on a clock without `matchCapMs` whose game never ended ran for ever. `startHost` calls `maxSteps` once, before `setup`; a call that throws or returns anything but a whole number of at least 1 is handled like a failing `setup` (above). When a step resolves, the steps resolved with it have reached that number and the next `decision` is not `null`, the step is a game fault like any other: `abort` alone, no `persistStep` for it. A `decision` that itself fails there is reported as `decision`. `resumeHost` checks the same after each stored record it applies and for the decision it is about to reopen, so stored steps past the number and a snapshot taken at it are caught too. The number is not kept in `HostState`: the function is pure (engine contract, section 9), and each call that resolves a step asks it again. A game that keeps rule 7 never sees any of this.
+- **`abort` says what failed.** With `game-fault` the effect carries `fault`: the rules function and the error's text, or what was wrong with the value it returned (for `maxSteps`, the number of steps). It is for the server: a tool reads it (the property kit names the function in its report), and a shell stores it with the reason. A game's error text can quote hidden state, so `fault` is never sent to a client and is not in `HostState` or `hostSync`; of the two fields a shell may log `fn`.
+- **`DEFAULT_HOST_SETTINGS`** is exported, frozen. A tool that builds configs copies it and does not repeat the numbers.
+- **`hostGameState(h)`** returns `h.state`. Section 12, item 11 keeps `HostState` opaque for a shell; this is the one read a server-side tool needs.
+
+## 15. What changed from draft v0
 
 | v0 | v1 | Why |
 |---|---|---|

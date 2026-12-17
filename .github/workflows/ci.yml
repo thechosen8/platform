@@ -62,7 +62,7 @@ jobs:
           - node
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17.12-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres_ci_fixture
@@ -75,7 +75,7 @@ jobs:
           --health-timeout=5s
           --health-retries=10
       redis:
-        image: redis:7-alpine
+        image: redis:7.4.12-alpine
         ports:
           - 6379:6379
         options: >-
@@ -97,15 +97,38 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: bun install --frozen-lockfile
 
-      - name: Server integration tests (${{ matrix.runtime }})
+      # The platform's tests are here as well: with DATABASE_URL set, its auth tests run against PostgreSQL.
+      - name: Server, DB and platform integration tests (${{ matrix.runtime }})
         env:
           TEST_RUNTIME: ${{ matrix.runtime }}
+          REQUIRE_DB_TESTS: "1"
           DATABASE_URL: postgres://postgres:postgres_ci_fixture@127.0.0.1:5432/chosen8_test
           REDIS_URL: redis://127.0.0.1:6379
-        run: bun run --filter @chosen8/server test:int
+        run: |
+          bun run --filter @chosen8/server test:int
+          bun run --filter @chosen8/db test
+          bun run --filter @chosen8/platform test
 
       # The engine's unit tests run on Node in `checks` (Vitest). The server runs on Bun, and the
       # random source is frozen, so the same test files also run under Bun's own runner here.
       - name: Engine tests on Bun
         if: matrix.runtime == 'bun'
         run: bun run --filter @chosen8/engine test:bun
+
+      # The same for the reference game, its bots and the registry: rules run on the server under Bun.
+      - name: Refbid rules tests on Bun
+        if: matrix.runtime == 'bun'
+        run: bun run --filter @chosen8/refbid-rules test:bun
+
+      - name: Refbid bots tests on Bun
+        if: matrix.runtime == 'bun'
+        run: bun run --filter @chosen8/refbid-bots test:bun
+
+      - name: Games registry tests on Bun
+        if: matrix.runtime == 'bun'
+        run: bun run --filter @chosen8/games-registry test:bun
+
+      # The property kit: its pinned state hashes must be the same under Bun as on Node.
+      - name: Property kit tests on Bun
+        if: matrix.runtime == 'bun'
+        run: bun run --filter @chosen8/engine-testkit test:bun
