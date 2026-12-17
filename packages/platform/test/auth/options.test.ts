@@ -80,4 +80,24 @@ describe('the library configuration (T008)', () => {
     expect(typeof options.hooks.before).toBe('function');
     expect(typeof options.user.validateUserInfo).toBe('function');
   });
+
+  it('throws what the library does not handle, closes five routes and never defers work (review of PR #33)', () => {
+    expect(options.onAPIError).toEqual({ throw: true });
+    expect([...options.disabledPaths].sort()).toEqual(['/account-info', '/get-access-token', '/refresh-token', '/update-user', '/verify-password']);
+    expect('backgroundTasks' in options.advanced).toBe(false);
+  });
+
+  it('empties the name, the picture and the provider tokens in its database hooks', async () => {
+    const user = options.databaseHooks.user;
+    expect(await user.create.before({ name: 'Given', image: 'https://images.chosen8.example/a.png', email: 'a@chosen8.example' })).toEqual({
+      data: { name: '', image: null, email: 'a@chosen8.example' },
+    });
+    expect(await user.update.before({ name: 'Given', emailVerified: true })).toEqual({ data: { name: '', emailVerified: true } });
+    expect(await user.update.before({ emailVerified: true })).toEqual({ data: { emailVerified: true } });
+    const account = options.databaseHooks.account;
+    expect(await account.update.before({ accessToken: 'fixture', scope: 'email' })).toEqual({ data: { accessToken: null, scope: 'email' } });
+    expect(await account.create.before({ providerId: 'google', idToken: 'fixture', password: null })).toEqual({
+      data: { providerId: 'google', password: null, accessToken: null, refreshToken: null, idToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null },
+    });
+  });
 });

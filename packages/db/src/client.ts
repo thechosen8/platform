@@ -24,6 +24,16 @@ export interface DatabaseHandle {
   /**
    * Runs `run` in one transaction: it commits when `run` resolves and rolls back when it
    * rejects. Called inside another transaction it is a savepoint of that one.
+   *
+   * Two limits, both from one transaction being one connection:
+   * - Inside a transaction, start nested transactions one after the other, never in parallel
+   *   (`Promise.all` over two calls of `transaction`). Two savepoints open at once on one
+   *   connection do not nest as the code reads, and a write of one of them is lost without an
+   *   error.
+   * - Await everything started inside `run` before it returns. Work left running writes after
+   *   the commit or the roll-back has gone out, and that write is lost or lands outside the
+   *   transaction. For the same reason the authentication library is never given
+   *   `advanced.backgroundTasks`: its deferred work would outlive the transaction it began in.
    */
   transaction<T>(run: (tx: Database) => Promise<T>): Promise<T>;
   /** True while the calling async context is inside `transaction`. */

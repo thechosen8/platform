@@ -146,6 +146,8 @@ export function buildAuthOptions(config: AuthConfig) {
     },
     // The platform's Redis buckets carry every limit; the library's own limiter is off (D4).
     rateLimit: { enabled: false },
+    // `advanced.backgroundTasks` is never set: work the library deferred would run after the
+    // platform's transaction has ended (packages/db/src/client.ts).
     advanced: {
       cookiePrefix: COOKIE_PREFIX,
       useSecureCookies: secure,
