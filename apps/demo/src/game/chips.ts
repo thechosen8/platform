@@ -1,0 +1,197 @@
+// Battle result chips: what each chip says and where it sits. Pure layout in board (viewBox) units.
+// A chip reads "<winner sigil> took|held <loser sigils> · N left" and is placed so it covers neither
+// a shard nor another chip; when there is no room it falls back to a small marker on the shard.
+import type { BattleEvent } from '@chosen8/conquest-rules';
+import type { BoardGeom, ShardGeom } from './geometry.ts';
+
+export type ChipPart =
+  | { kind: 'sigil'; seat: number | null; x: number }
+  | { kind: 'text'; text: string; x: number; tone: 'verb' | 'left' | 'more' };
+
+export type ChipResult = 'took' | 'held' | 'tie';
+
+export interface ChipLayout {
+  battle: BattleEvent;
+  /** Full chip (true) or compact marker (false). */
+  full: boolean;
+  /** The battle involves the viewing player. */
+  mine: boolean;
+  result: ChipResult;
+  /** Seat of the winner (null for a neutral winner or a tie). */
+  winner: number | null;
+  /** Centre, in board units. */
+  x: number;
+  y: number;
+  /** Unscaled size of the full chip (board units). */
+  w: number;
+  h: number;
+  scale: number;
+  parts: ChipPart[];
+  /** Thin line back to the shard when the chip had to move away from it. */
+  leader: { x1: number; y1: number; x2: number; y2: number } | null;
+}
+
+export const CHIP_H = 6.6;
+export const CHIP_FONT = 3.5;
+const PAD = 2.1;
+const SIG = 5.0;
+const GAP = 0.9;
+const CHAR = CHIP_FONT * 0.42;
+/** Marker radius (unscaled). */
+export const MARKER_R = 2.8;
+
+const textW = (t: string): number => t.length * CHAR;
+
+export function chipResult(b: BattleEvent): ChipResult {
+  if (b.tie) return 'tie';
+  return b.captured ? 'took' : 'held';
+}
+
+/** The pieces of a full chip, laid out left to right from x = 0. */
+export function chipParts(b: BattleEvent): { parts: ChipPart[]; w: number } {
+  const parts: ChipPart[] = [];
+  let x = PAD;
+  const sig = (seat: number | null): void => {
+    parts.push({ kind: 'sigil', seat, x: x + SIG / 2 });
+    x += SIG;
+  };
+  const txt = (text: string, tone: 'verb' | 'left' | 'more'): void => {
+    x += GAP;
+    parts.push({ kind: 'text', text, x, tone });
+    x += textW(text);
+  };
+  if (b.tie) {
+    const tied = b.forces.filter((f) => f.result === 'tied');
+    for (const f of tied.slice(0, 3)) sig(f.seat);
+    if (tied.length > 3) txt(`+${tied.length - 3}`, 'more');
+    txt('tie', 'verb');
+    txt(b.ownerTied ? '· goes Dim' : `· ${b.sparksAfter} left`, 'left');
+  } else {
+    const w = b.winner === null ? null : (b.forces[b.winner] ?? null);
+    sig(w?.seat ?? null);
+    txt(b.captured ? 'took' : 'held', 'verb');
+    x += GAP;
+    const losers = b.forces.filter((_, i) => i !== b.winner);
+    for (const f of losers.slice(0, 3)) sig(f.seat);
+    if (losers.length > 3) txt(`+${losers.length - 3}`, 'more');
+    txt(`· ${b.sparksAfter} left`, 'left');
+  }
+  x += PAD;
+  return { parts, w: x };
+}
+
+interface Rect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+interface Circle {
+  x: number;
+  y: number;
+  r: number;
+}
+
+function rectHitsCircle(r: Rect, c: Circle): boolean {
+  const nx = Math.max(r.x0, Math.min(c.x, r.x1));
+  const ny = Math.max(r.y0, Math.min(c.y, r.y1));
+  return (nx - c.x) ** 2 + (ny - c.y) ** 2 < c.r * c.r;
+}
+function rectsOverlap(a: Rect, b: Rect, m: number): boolean {
+  return a.x0 < b.x1 + m && b.x0 < a.x1 + m && a.y0 < b.y1 + m && b.y0 < a.y1 + m;
+}
+
+/** Where a shard's compact marker sits: on its upper-right rim. */
+export function markerPos(s: ShardGeom): { x: number; y: number } {
+  return { x: s.c.x + s.r * 0.78, y: s.c.y - s.r * 0.78 };
+}
+
+export interface ChipOptions {
+  me: number | null;
+  /** Show full chips only for the player's battles (phones). */
+  compactOthers: boolean;
+  /** Scale applied to chips and markers so their text stays readable on small boards. */
+  scale: number;
+  /** Half-width and half-height of the visible board (chips stay inside it). */
+  halfX: number;
+  halfY: number;
+}
+
+export function layoutChips(geom: BoardGeom, battles: readonly BattleEvent[], o: ChipOptions): ChipLayout[] {
+  const involves = (b: BattleEvent): boolean => o.me !== null && b.forces.some((f) => f.seat === o.me);
+  const order = [...battles].sort((a, b) => {
+    const m = Number(involves(b)) - Number(involves(a));
+    if (m) return m;
+    const c = Number(b.captured) - Number(a.captured);
+    if (c) return c;
+    return b.forces.length - a.forces.length;
+  });
+  const shardCircles: Circle[] = geom.shards.map((s) => ({ x: s.c.x, y: s.c.y, r: s.r * 0.92 }));
+  const placed: Rect[] = [];
+  const markers: Circle[] = [];
+  const out: ChipLayout[] = [];
+
+  const base = (b: BattleEvent): Omit<ChipLayout, 'full' | 'x' | 'y' | 'leader'> => {
+    const { parts, w } = chipParts(b);
+    const winner = b.tie || b.winner === null ? null : (b.forces[b.winner]?.seat ?? null);
+    return { battle: b, mine: involves(b), result: chipResult(b), winner, w, h: CHIP_H, scale: o.scale, parts };
+  };
+  const asMarker = (b: BattleEvent): ChipLayout => {
+    const s = geom.shards[b.shard] as ShardGeom;
+    const p = markerPos(s);
+    markers.push({ x: p.x, y: p.y, r: MARKER_R * o.scale + 0.4 });
+    return { ...base(b), full: false, x: p.x, y: p.y, leader: null };
+  };
+
+  // Markers first: they sit on their own shard, so chips must route around them.
+  const wantFull = order.filter((b) => !o.compactOthers || involves(b));
+  for (const b of order) if (!wantFull.includes(b)) out.push(asMarker(b));
+
+  for (const b of wantFull) {
+    const s = geom.shards[b.shard] as ShardGeom;
+    const info = base(b);
+    const W = info.w * o.scale;
+    const Hh = info.h * o.scale;
+    const rr = s.r * 0.92 + 0.6;
+    let spot: { x: number; y: number; k: number } | null = null;
+    search: for (const k of [0, 3.5, 7.5, 12]) {
+      const d = rr + k;
+      const dd = d * 0.71;
+      const cands: Array<[number, number]> = [
+        [0, d + Hh / 2],
+        [0, -(d + Hh / 2)],
+        [d + W / 2, 0],
+        [-(d + W / 2), 0],
+        [dd + W / 2 - 1, dd + Hh / 2],
+        [-(dd + W / 2 - 1), dd + Hh / 2],
+        [dd + W / 2 - 1, -(dd + Hh / 2)],
+        [-(dd + W / 2 - 1), -(dd + Hh / 2)],
+      ];
+      for (const [dx, dy] of cands) {
+        const x = s.c.x + dx;
+        const y = s.c.y + dy;
+        const r: Rect = { x0: x - W / 2, y0: y - Hh / 2, x1: x + W / 2, y1: y + Hh / 2 };
+        if (r.x0 < -o.halfX + 0.5 || r.x1 > o.halfX - 0.5 || r.y0 < -o.halfY + 0.5 || r.y1 > o.halfY - 0.5) continue;
+        if (shardCircles.some((c) => rectHitsCircle(r, c))) continue;
+        if (markers.some((c) => rectHitsCircle(r, c))) continue;
+        if (placed.some((p) => rectsOverlap(r, p, 0.7))) continue;
+        spot = { x, y, k };
+        placed.push(r);
+        break search;
+      }
+    }
+    if (!spot) {
+      out.push(asMarker(b));
+      continue;
+    }
+    let leader: ChipLayout['leader'] = null;
+    if (spot.k > 0) {
+      const vx = spot.x - s.c.x;
+      const vy = spot.y - s.c.y;
+      const len = Math.hypot(vx, vy) || 1;
+      leader = { x1: s.c.x + (vx / len) * s.r, y1: s.c.y + (vy / len) * s.r, x2: spot.x - (vx / len) * Math.min(W, Hh) * 0.45, y2: spot.y - (vy / len) * Math.min(W, Hh) * 0.45 };
+    }
+    out.push({ ...info, full: true, x: spot.x, y: spot.y, leader });
+  }
+  return out;
+}

@@ -1,0 +1,29 @@
+{
+  "name": "@chosen8/demo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lanternreach single-player browser demo (Vite + Svelte 5).",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5180 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 5180 --strictPort",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "verify": "node scripts/verify.ts"
+  },
+  "dependencies": {
+    "@chosen8/conquest-bots": "0.1.0",
+    "@chosen8/conquest-rules": "0.1.0",
+    "@fontsource/alegreya-sans": "^5.3.1",
+    "@fontsource/im-fell-english": "^5.3.1",
+    "@fontsource/im-fell-english-sc": "^5.3.1"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "playwright-core": "^1.66.0",
+    "svelte": "^5.61.1",
+    "svelte-check": "^4.8.1",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.4"
+  }
+}

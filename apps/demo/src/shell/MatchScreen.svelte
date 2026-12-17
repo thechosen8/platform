@@ -1,0 +1,427 @@
+<script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity';
+  import Board from '../game/Board.svelte';
+  import Sigil from '../game/Sigil.svelte';
+  import type { MatchSession } from '../game/session.svelte.ts';
+  import { guild } from '../game/guilds.ts';
+  import BellTrack from './BellTrack.svelte';
+  import { isLastBell, multiplierTag } from '../game/rulesText.ts';
+  import Scoreboard from './Scoreboard.svelte';
+  import OrderTray from './OrderTray.svelte';
+  import PlaybackBar from './PlaybackBar.svelte';
+  import Recap from './Recap.svelte';
+  import EndScreen from './EndScreen.svelte';
+  import HelpDialog from './HelpDialog.svelte';
+
+  interface Props {
+    session: MatchSession;
+    onleave: () => void;
+    onrestart: (newSky: boolean) => void;
+  }
+  let { session, onleave, onrestart }: Props = $props();
+  let helpOpen = $state(false);
+  // Phones fill the width with the board and zoom it while planning so every shard is a 44 px target.
+  const phone = new MediaQuery('(width < 760px)');
+  let stripOpen = $state(false);
+
+  const planning = $derived(session.phase === 'plan' && session.mode === 'play');
+  const rows = $derived(session.scoreRows);
+  const ringing = $derived(session.phase === 'bell' ? (session.bell?.bell ?? null) : null);
+  const myRow = $derived(rows.find((r) => r.seat === session.me));
+
+  // Expand the phone strip while a Bell is counted, so the moment is visible.
+  $effect(() => {
+    if (session.phase === 'bell') stripOpen = true;
+  });
+
+  // Phone: the order sheet is sticky at the bottom; keep the shard being worked on above it.
+  function revealAboveSheet(id: number): void {
+    const el = document.querySelector(`.match .map [data-shard-id="${id}"] .hit`);
+    const sheet = document.querySelector('.match .sheet');
+    if (!el || !sheet) return;
+    const r = el.getBoundingClientRect();
+    const need = r.top + r.height / 2 + 50 - sheet.getBoundingClientRect().top;
+    if (need > 0) window.scrollBy({ top: need + 8, behavior: 'instant' });
+  }
+  const homeShard = $derived(session.state.map.shards.find((d) => d.kind === 'haven' && d.reach === session.me)?.id ?? null);
+  $effect(() => {
+    if (!phone.current || !planning) return;
+    const id = session.selected ?? homeShard;
+    void session.tideNumber;
+    if (id === null) return;
+    const raf = requestAnimationFrame(() => revealAboveSheet(id));
+    return () => cancelAnimationFrame(raf);
+  });
+
+  function onkey(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && planning && session.selected !== null && !helpOpen) session.deselect();
+  }
+</script>
+
+<svelte:window onkeydown={onkey} />
+
+<div
+  class="match"
+  data-phase={session.phase}
+  data-mode={session.mode}
+  data-tide={session.tideNumber}
+  data-step={session.step?.kind ?? ''}
+  data-bell-phase={session.phase === 'bell' ? session.bellPhase : ''}
+>
+  <header class="top">
+    <button class="wordmark" onclick={onleave} aria-label="Leave the match and return to the title">Lantern<i>reach</i></button>
+    <p class="tide" aria-live="polite"><span class="caps">Tide</span> <b>{session.tideNumber}</b> <span class="of">of {session.tides}</span></p>
+    <div class="mini-bells"><BellTrack rung={session.bellsRung} {ringing} params={session.rules} compact /></div>
+    {#if session.mode === 'watch'}
+      <p class="watching">Watching: all eight guilds are bots</p>
+    {:else if session.me !== null}
+      <p class="you-are"><Sigil seat={session.me} standalone size={18} /> You are <b style="color:{guild(session.me).color}">{guild(session.me).name}</b></p>
+    {/if}
+    <button class="btn ghost small help" onclick={() => (helpOpen = true)} aria-label="How to play"><span class="help-long">How to play</span><span class="help-short" aria-hidden="true">?</span></button>
+  </header>
+
+  {#if session.phase === 'over'}
+    <EndScreen {session} {onrestart} {onleave} />
+  {:else}
+    <div class="layout">
+      <main class="stage">
+        <div class="map">
+          <Board
+            map={session.state.map}
+            seed={session.state.seed}
+            viewSeat={session.viewSeat}
+            me={session.me}
+            shards={planning ? session.planShards : session.displayShards}
+            braced={session.displayBraced}
+            kindles={session.kindlePreview}
+            drifts={planning ? session.orders.drifts : []}
+            selected={planning ? session.selected : null}
+            focusDrift={planning ? session.focusDrift : null}
+            targets={session.targets}
+            targetKind={session.adrift ? 'rekindle' : 'drift'}
+            interactive={planning}
+            onactivate={(id) => session.activate(id)}
+            step={session.step}
+            t={session.t}
+            chips={session.chips}
+            chipsLive={!planning}
+            onhold={(on) => session.setHold(on)}
+            forecast={planning ? session.bellForecast : []}
+            still={session.reduced}
+            fit={phone.current ? 'width' : 'contain'}
+            spread={!phone.current}
+            bell={session.phase === 'bell' && session.bell
+              ? {
+                  bell: session.bell.bell,
+                  key: session.bellKey,
+                  last: isLastBell(session.bell.bell),
+                  tag: multiplierTag(session.rules, session.bell.bell),
+                  phase: session.bellPhase,
+                  tollT: session.tollT,
+                  toll: session.bell.toll,
+                }
+              : null}
+            label={planning ? 'Sky map. Your shards are the Tidelamp lanterns at the bottom.' : 'Sky map'}
+          />
+        </div>
+
+        <details class="strip" bind:open={stripOpen}>
+          <summary>
+            <span class="strip-row" aria-label="Standings, tap to expand">
+              {#each rows as r (r.seat)}
+                <span class="strip-cell" class:me={r.seat === session.me} style="--c:{guild(r.seat).color}">
+                  <Sigil seat={r.seat} standalone size={13} />
+                  <b>{r.glow}</b>
+                </span>
+              {/each}
+            </span>
+            {#if myRow}<span class="strip-me">{myRow.place}{['st', 'nd', 'rd'][myRow.place - 1] ?? 'th'}</span>{/if}
+          </summary>
+          <Scoreboard {rows} me={session.me} bellNumber={ringing} bellTag={ringing ? multiplierTag(session.rules, ringing) : ''} />
+        </details>
+
+        <section class="sheet" class:planning>
+          {#if planning}
+            <OrderTray {session} />
+          {:else}
+            <PlaybackBar {session} />
+          {/if}
+        </section>
+      </main>
+
+      <aside class="rail">
+        <div class="rail-bells"><BellTrack rung={session.bellsRung} {ringing} params={session.rules} /></div>
+        <div class="rail-score"><Scoreboard {rows} me={session.me} bellNumber={ringing} bellTag={ringing ? multiplierTag(session.rules, ringing) : ''} /></div>
+        {#if session.me !== null && session.recapTide > 0 && session.phase !== 'playback' && (session.phase !== 'bell' || session.bellDone)}
+          <Recap tide={session.recapTide} lines={session.recap} />
+        {/if}
+        {#if session.mode === 'watch'}
+          <p class="watch-note">Every guild here is a bot with its own temper: expanders, balanced planners and cautious builders. Press Play on the title screen to take the Tidelamp seat yourself.</p>
+        {/if}
+      </aside>
+    </div>
+  {/if}
+</div>
+
+<HelpDialog open={helpOpen} params={session.rules} onclose={() => (helpOpen = false)} />
+
+<style>
+  .match {
+    min-height: 100dvh;
+    display: grid;
+    grid-template-rows: auto 1fr;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    gap: 1.4rem;
+    padding: 0.45rem clamp(0.75rem, 2vw, 1.5rem);
+    border-bottom: 1px solid var(--rule);
+    background: linear-gradient(180deg, rgb(13 12 32 / 0.9), rgb(13 12 32 / 0.55));
+    min-height: 56px;
+  }
+  .wordmark {
+    border: 0;
+    background: none;
+    cursor: pointer;
+    font-family: var(--font-display);
+    font-size: 1.45rem;
+    color: var(--gold-hi);
+    padding: 0.2rem 0;
+    min-height: var(--target-size);
+  }
+  .wordmark i {
+    color: var(--gold);
+  }
+  .tide {
+    margin: 0;
+    white-space: nowrap;
+    display: flex;
+    align-items: baseline;
+    gap: 0.35rem;
+  }
+  .tide b {
+    font-weight: 800;
+    font-size: 1.55rem;
+    line-height: 1;
+    color: var(--text);
+  }
+  .tide .of {
+    color: var(--text-2);
+  }
+  .you-are,
+  .watching {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: var(--text-2);
+  }
+  .watching {
+    font-style: italic;
+  }
+  .help {
+    margin-left: auto;
+  }
+  .mini-bells {
+    display: none;
+  }
+  .help-short {
+    display: none;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(320px, 26vw, 390px);
+    height: calc(100dvh - 57px);
+    min-height: 560px;
+  }
+  .stage {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  .map {
+    position: relative;
+    container: board / inline-size;
+    min-height: 0;
+    padding: 0.4rem 1rem 0.1rem;
+  }
+  .sheet {
+    padding: 0.75rem clamp(0.9rem, 2vw, 1.6rem) 0.8rem;
+    border-top: 1px solid var(--rule);
+    background: linear-gradient(180deg, rgb(26 23 54 / 0.92), rgb(17 15 36 / 0.97));
+    box-shadow: 0 -18px 40px -24px #000;
+  }
+  .strip {
+    display: none;
+  }
+  .rail {
+    border-left: 1px solid var(--rule);
+    padding: 1rem 1.1rem 1.4rem;
+    display: grid;
+    align-content: start;
+    gap: 1.4rem;
+    overflow-y: auto;
+    background: linear-gradient(180deg, rgb(13 12 32 / 0.55), rgb(13 12 32 / 0.25));
+  }
+  .watch-note {
+    margin: 0;
+    font-size: 0.92rem;
+    color: var(--text-2);
+  }
+
+  /* Tablet portrait: the map takes the full width; bells and standings sit in a band below. */
+  @media (760px <= width < 1100px) and (orientation: portrait) {
+    .layout {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr) auto;
+    }
+    .rail {
+      border-left: 0;
+      border-top: 1px solid var(--rule);
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+      column-gap: 1.6rem;
+      max-height: 40dvh;
+      padding: 0.8rem 1.2rem 1rem;
+    }
+    .rail-score {
+      grid-column: 2;
+      grid-row: 1 / span 4;
+    }
+  }
+
+  /* Phone portrait: map on top, scoreboard strip, order tray as a bottom sheet. */
+  @media (width < 760px) {
+    .top {
+      gap: 0.45rem;
+      flex-wrap: nowrap;
+      padding: 0.25rem 0.6rem;
+      min-height: 48px;
+    }
+    .wordmark {
+      font-size: 1.05rem;
+    }
+    .tide .caps {
+      font-size: 0.9rem;
+    }
+    .tide b {
+      font-size: 1.25rem;
+    }
+    .tide .of {
+      font-size: 0.9rem;
+    }
+    .you-are,
+    .watching {
+      display: none;
+    }
+    .mini-bells {
+      display: block;
+      margin-left: auto;
+    }
+    .help {
+      margin-left: 0;
+      padding: 0;
+      inline-size: var(--target-size);
+      border: 1px solid rgb(238 231 212 / 0.25);
+      font-size: 1.1rem;
+    }
+    .help-long {
+      display: none;
+    }
+    .help-short {
+      display: inline;
+    }
+    .layout {
+      display: block;
+      height: auto;
+      min-height: 0;
+    }
+    .stage {
+      display: block;
+    }
+    .map {
+      width: 100%;
+      padding: 0;
+    }
+    .strip {
+      display: block;
+      border-top: 1px solid var(--rule);
+      background: rgb(13 12 32 / 0.6);
+    }
+    .strip summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.35rem 0.6rem;
+      min-height: 46px;
+      cursor: pointer;
+    }
+    .strip summary::-webkit-details-marker {
+      display: none;
+    }
+    .strip summary::after {
+      content: '▾';
+      color: var(--text-2);
+      transition: rotate 0.2s;
+    }
+    .strip[open] summary::after {
+      rotate: 180deg;
+    }
+    .strip-row {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      gap: 2px;
+    }
+    .strip-cell {
+      display: grid;
+      justify-items: center;
+      font-size: 0.82rem;
+      line-height: 1.1;
+      padding: 2px 0;
+      border-radius: 4px;
+      border-bottom: 2px solid var(--c);
+    }
+    .strip-cell.me {
+      background: rgb(235 190 90 / 0.18);
+    }
+    .strip-me {
+      font-family: var(--font-ui);
+      font-weight: 800;
+      color: var(--gold);
+    }
+    .strip :global(.board-wrap) {
+      padding: 0 0.6rem 0.6rem;
+    }
+    .sheet {
+      position: sticky;
+      bottom: 0;
+      z-index: 5;
+      border-radius: 14px 14px 0 0;
+      border: 1px solid var(--rule);
+      border-bottom: 0;
+      padding: 0.7rem 0.8rem max(0.8rem, env(safe-area-inset-bottom, 0px));
+    }
+    .sheet::before {
+      content: '';
+      display: block;
+      width: 38px;
+      height: 4px;
+      border-radius: 2px;
+      background: rgb(238 231 212 / 0.25);
+      margin: -0.3rem auto 0.5rem;
+    }
+    .rail {
+      border-left: 0;
+      overflow: visible;
+      padding: 1rem;
+    }
+    .rail-bells,
+    .rail-score {
+      display: none;
+    }
+  }
+</style>
