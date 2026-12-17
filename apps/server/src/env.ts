@@ -101,6 +101,11 @@ export const envSchema = z
     HOST: z.string().min(1).optional(),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+    /**
+     * Only `development` and `test`, written exactly so, allow the development mailer; anything
+     * else, unset included, is treated as production (feature 003, T017).
+     */
+    NODE_ENV: optionalText,
 
     // Accounts (feature 003).
     /** Signs session cookies and tokens. At least 32 characters; a random value. */

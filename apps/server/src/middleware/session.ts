@@ -1,0 +1,106 @@
+import { isIP } from 'node:net';
+import type { Database } from '@chosen8/db/client';
+import { CLIENT_ADDRESS_HEADER, resolveSession, SESSION_REFRESH_SECONDS, type Auth, type SessionIdentity } from '@chosen8/platform/auth';
+import { cors } from 'hono/cors';
+import { createMiddleware } from 'hono/factory';
+import { errorResponse } from '../errors.ts';
+
+/** What a route can read about the request once the middleware below has run. */
+export interface AppEnv {
+  Variables: {
+    /** The session the request carries, or null. Never the token. */
+    session: SessionIdentity | null;
+    /** The player's address as the proxy reports it, or null when it reports none. */
+    clientAddress: string | null;
+  };
+}
+
+/**
+ * The client's address, read here and nowhere else (research.md D4). The proxy in front of the
+ * server replaces this header with the one address it saw, so a value that is not exactly one IP
+ * address did not come from the proxy and counts as no address. The library reads the same
+ * header by the same rule (`advanced.ipAddress` in packages/platform/src/auth/index.ts).
+ */
+export function clientAddress(headers: Headers): string | null {
+  const value = headers.get(CLIENT_ADDRESS_HEADER)?.trim() ?? '';
+  return isIP(value) === 0 ? null : value;
+}
+
+const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Lets a page on another allow-listed origin read answers and send a bearer token (research R10).
+ * Credentials are not allowed, so the session cookie is never shared with another origin; an
+ * origin outside the list gets no header at all.
+ */
+export function crossOriginAccess(allowedOrigins: readonly string[]) {
+  const allowed = new Set(allowedOrigins);
+  return cors({
+    origin: (origin) => (allowed.has(origin) ? origin : null),
+    allowMethods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    allowHeaders: ['Authorization', 'Content-Type'],
+    exposeHeaders: ['set-auth-token'],
+    credentials: false,
+    maxAge: 600,
+  });
+}
+
+/**
+ * Refuses a request by where it came from (spec FR-016, FR-032):
+ * - a mutating request must carry an `Origin` that is on the allow-list, compared as a string. One
+ *   without the header is refused too: every browser sends it on such a request, and another
+ *   client can.
+ * - a request with an `Authorization` header and an `Origin` outside the list is refused, whatever
+ *   its method: a token is for clients on allow-listed origins.
+ */
+export function originGuard(allowedOrigins: readonly string[]) {
+  const allowed = new Set(allowedOrigins);
+  return createMiddleware<AppEnv>(async (c, next) => {
+    const origin = c.req.header('origin');
+    const listed = origin !== undefined && allowed.has(origin);
+    const mutating = !SAFE_METHODS.has(c.req.method.toUpperCase());
+    const foreignToken = origin !== undefined && !listed && c.req.header('authorization') !== undefined;
+    if ((mutating && !listed) || foreignToken) return errorResponse(c, 'ORIGIN_NOT_ALLOWED');
+    return next();
+  });
+}
+
+export interface SessionMiddlewareOptions {
+  readonly auth: Auth;
+  readonly db: Database;
+  /** Paths under this prefix are the library's own routes; see below. */
+  readonly libraryPathPrefix: string;
+}
+
+/**
+ * Finds the session of the request, from the cookie or from a signed bearer token, and puts what
+ * routes may know about it in `c.var.session`.
+ *
+ * It runs before every `/api` route, the library's included: an account's session that has not
+ * been refreshed for 30 days is ended here (research.md D6), so the library's own session route
+ * cannot renew it. A session in use is refreshed once a day and its new cookie and token are
+ * added to the answer. On the library's routes the refresh is left to the library, so an answer
+ * that signs out is not followed by a fresh cookie.
+ */
+export function sessionMiddleware(options: SessionMiddlewareOptions) {
+  return createMiddleware<AppEnv>(async (c, next) => {
+    c.set('clientAddress', clientAddress(c.req.raw.headers));
+    const libraryRoute = c.req.path.startsWith(options.libraryPathPrefix);
+    const resolved = await resolveSession(options.auth, options.db, c.req.raw.headers, {
+      refreshAfterMs: libraryRoute ? Number.POSITIVE_INFINITY : SESSION_REFRESH_SECONDS * 1000,
+    });
+    c.set('session', resolved.identity);
+    await next();
+    if (resolved.responseHeaders !== null) {
+      for (const cookie of resolved.responseHeaders.getSetCookie()) c.res.headers.append('set-cookie', cookie);
+      const token = resolved.responseHeaders.get('set-auth-token');
+      if (token !== null) c.res.headers.set('set-auth-token', token);
+    }
+  });
+}
+
+/** For routes that need a session of any kind: answers `401` without one. */
+export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
+  if (c.get('session') === null) return errorResponse(c, 'UNAUTHENTICATED');
+  return next();
+});

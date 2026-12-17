@@ -1,3 +1,7 @@
+import { createDatabase } from '@chosen8/db/client';
+import { createAuth } from '@chosen8/platform/auth';
+import { createMailerForEnvironment } from '@chosen8/platform/mail';
+import type { Hono } from 'hono';
 import { createApp } from './app.ts';
 import { loadEnv } from './env.ts';
 import { createHealthChecker } from './health.ts';
@@ -13,9 +17,50 @@ async function start(): Promise<void> {
     databaseUrl: env.DATABASE_URL,
     redisUrl: env.REDIS_URL,
   });
-  const app = createApp({ runtime: adapter.name, healthChecker });
+  const log = (line: string): void => console.log(line);
 
-  const handle = await adapter.serve(app, env.PORT, env.HOST);
+  const database = createDatabase({ databaseUrl: env.DATABASE_URL });
+  // The site's public origin is the first entry of ALLOWED_ORIGINS (research.md, wave 2).
+  const [webOrigin] = env.ALLOWED_ORIGINS;
+  if (webOrigin === undefined) throw new Error('ALLOWED_ORIGINS is empty');
+  const auth = createAuth({
+    db: database.db,
+    secret: env.AUTH_SECRET,
+    baseUrl: webOrigin,
+    allowedOrigins: env.ALLOWED_ORIGINS,
+    google:
+      env.GOOGLE_CLIENT_ID !== undefined && env.GOOGLE_CLIENT_SECRET !== undefined
+        ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
+        : undefined,
+    discord:
+      env.DISCORD_CLIENT_ID !== undefined && env.DISCORD_CLIENT_SECRET !== undefined
+        ? { clientId: env.DISCORD_CLIENT_ID, clientSecret: env.DISCORD_CLIENT_SECRET }
+        : undefined,
+    log,
+  });
+  // Chosen here so a wrong mail setting stops the start; the routes that send mail take it from
+  // here as they are built (verification in T033, reset in T035).
+  const mail = createMailerForEnvironment({
+    from: env.MAIL_FROM,
+    host: env.SMTP_HOST,
+    port: env.SMTP_PORT,
+    secure: env.SMTP_SECURE,
+    user: env.SMTP_USER,
+    password: env.SMTP_PASSWORD,
+    nodeEnv: env.NODE_ENV,
+    log,
+  });
+  log(JSON.stringify({ level: 'info', msg: 'mailer_selected', kind: mail.kind }));
+
+  const app = createApp({
+    runtime: adapter.name,
+    healthChecker,
+    accounts: { auth, db: database.db, allowedOrigins: env.ALLOWED_ORIGINS },
+  });
+
+  // The adapters take a plain `Hono`; they only call `fetch`, so the route and variable types
+  // this app carries for the typed client make no difference to them.
+  const handle = await adapter.serve(app as unknown as Hono, env.PORT, env.HOST);
   console.log(
     JSON.stringify({
       level: 'info',
@@ -43,7 +88,7 @@ async function start(): Promise<void> {
     }, SHUTDOWN_TIMEOUT_MS);
     timer.unref();
 
-    void Promise.all([handle.close(), healthChecker.close()])
+    void Promise.all([handle.close(), healthChecker.close(), database.close()])
       .then(() => {
         clearTimeout(timer);
         process.exit(0);
