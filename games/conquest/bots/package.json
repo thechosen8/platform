@@ -1,0 +1,16 @@
+{
+  "name": "@chosen8/conquest-bots",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Heuristic bots for Lanternreach.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@chosen8/conquest-rules": "0.1.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\""
+  }
+}

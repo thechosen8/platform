@@ -1,0 +1,13 @@
+{
+  "name": "@chosen8/conquest-rules",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lanternreach rules core: pure, deterministic map generation, validation, resolution and scoring.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\""
+  }
+}
