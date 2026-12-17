@@ -29,7 +29,8 @@ import { user } from './auth.ts';
 // `running` or `finished`, every seat row of it has exactly one of `user_id` and `bot_id`. The
 // generator does not know triggers; a later migration that changes that rule writes its own SQL.
 //
-// `seed`, `result` and `match_snapshots.host_state` hold what no client may see while a match runs.
+// `seed`, `result`, `end_fault` and `match_snapshots.host_state` hold what no client may see while a
+// match runs (`end_fault` not even after it).
 // Never read them into a log line, an error body or a type a route could send.
 
 const at = (name: string) => timestamp(name, { withTimezone: true });
@@ -51,6 +52,11 @@ export const matches = pgTable(
     options: jsonb('options').notNull(),
     /** The full 002 `ClockSpec`, copied from the preset. */
     clock: jsonb('clock').notNull(),
+    /**
+     * The key of the game's clock preset the lobby chose (`LobbyState.clockPreset`); two presets may
+     * share a clock, so `clock` alone does not name it. Null only for rows made before migration 0003.
+     */
+    clockPreset: text('clock_preset'),
     /** 2 to 8 here; the game's own limits are the lobby's to hold. */
     seatCount: smallint('seat_count').notNull(),
     /** 64 lower-case hex characters, set at the start. Secret until the status is `finished`. */
@@ -82,6 +88,12 @@ export const matches = pgTable(
     outcome: jsonb('outcome'),
     /** 002 `MatchResult`, written once with the status. Server-only: it contains the seed. */
     result: jsonb('result'),
+    /**
+     * For a match aborted with `game-fault`: the host's `GameFault`, `{ fn, message }` (002 host
+     * contract, section 14), written once with the status. Server-only: the message can quote hidden
+     * state, so no route and no log reads it.
+     */
+    endFault: jsonb('end_fault'),
   },
   (table) => [
     // A code belongs to one room for as long as the room is open: while it waits and while its

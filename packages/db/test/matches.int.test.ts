@@ -23,6 +23,7 @@ const baseDatabaseUrl = process.env.DATABASE_URL;
 const isCi = process.env.REQUIRE_DB_TESTS === '1';
 const EARLIER_TAGS = ['0000_init', '0001_accounts'];
 const MATCHES_TAG = '0002_matches';
+const PRESET_FAULT_TAG = '0003_match_preset_fault';
 const MATCH_TABLES = ['matches', 'match_seats', 'match_steps', 'match_leaves', 'match_snapshots'];
 
 function requireBaseUrl(): string {
@@ -99,20 +100,23 @@ const EXPECTED_COLUMNS: Record<string, Record<string, string>> = {
 
 describe('the matches migration (T007)', () => {
   it('is one migration after 003\'s', () => {
-    expect(readMigrationPlan(defaultMigrationsFolder).map((entry) => entry.tag)).toEqual([...EARLIER_TAGS, MATCHES_TAG]);
+    expect(readMigrationPlan(defaultMigrationsFolder).slice(0, 3).map((entry) => entry.tag)).toEqual([...EARLIER_TAGS, MATCHES_TAG]);
   });
 
   it.skipIf(!baseDatabaseUrl && !isCi)(
     'creates the five tables from an empty database, with the documented columns',
     async () => {
       const scratch = await createScratchDatabase(requireBaseUrl());
+      // This migration alone, as it was merged; 0003's columns are tested below.
+      const upToMatches = migrationsUpTo(3);
       const sql = postgres(scratch.url, { max: 1, onnotice: () => {} });
       try {
-        const result = await runMigrations({ databaseUrl: scratch.url });
+        const result = await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upToMatches });
         expect(result.applied).toEqual([...EARLIER_TAGS, MATCHES_TAG]);
         expect(onlyTables(await readColumns(sql), MATCH_TABLES)).toEqual(EXPECTED_COLUMNS);
       } finally {
         await sql.end({ timeout: 5 });
+        rmSync(upToMatches, { recursive: true, force: true });
         await scratch.drop();
       }
     },
@@ -124,6 +128,7 @@ describe('the matches migration (T007)', () => {
     async () => {
       const scratch = await createScratchDatabase(requireBaseUrl());
       const upToAccounts = migrationsUpTo(2);
+      const upToMatches = migrationsUpTo(3);
       const sql = postgres(scratch.url, { max: 1, onnotice: () => {} });
       try {
         const before = await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upToAccounts });
@@ -132,7 +137,7 @@ describe('the matches migration (T007)', () => {
         expect(onlyTables(accountsColumns, MATCH_TABLES)).toEqual({});
         await sql`INSERT INTO "user" (id, name, email) VALUES ('user-before-matches', '', 'user-before-matches@placeholder.invalid')`;
 
-        const upgrade = await runMigrations({ databaseUrl: scratch.url });
+        const upgrade = await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upToMatches });
         expect(upgrade.skipped).toEqual(EARLIER_TAGS);
         expect(upgrade.applied).toEqual([MATCHES_TAG]);
         const after = await readColumns(sql);
@@ -141,12 +146,69 @@ describe('the matches migration (T007)', () => {
         expect(onlyTables(after, Object.keys(accountsColumns))).toEqual(accountsColumns);
         expect(await sql`SELECT 1 FROM "user" WHERE id = 'user-before-matches'`).toHaveLength(1);
 
-        const again = await runMigrations({ databaseUrl: scratch.url });
+        const again = await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upToMatches });
         expect(again.applied).toEqual([]);
         expect(again.records).toHaveLength(3);
       } finally {
         await sql.end({ timeout: 5 });
         rmSync(upToAccounts, { recursive: true, force: true });
+        rmSync(upToMatches, { recursive: true, force: true });
+        await scratch.drop();
+      }
+    },
+    20_000,
+  );
+});
+
+// 004 wave 4 (ruling on PR #46): the lobby's preset name and the fault of a match the game aborted.
+describe('the preset and fault columns (migration 0003)', () => {
+  const WITH_0003: Record<string, Record<string, string>> = {
+    ...EXPECTED_COLUMNS,
+    matches: { ...EXPECTED_COLUMNS['matches'], clock_preset: 'text', end_fault: 'jsonb' },
+  };
+
+  it('is the one migration after the match tables', () => {
+    expect(readMigrationPlan(defaultMigrationsFolder).map((entry) => entry.tag)).toEqual([...EARLIER_TAGS, MATCHES_TAG, PRESET_FAULT_TAG]);
+  });
+
+  it.skipIf(!baseDatabaseUrl && !isCi)(
+    'adds two nullable columns to matches, from an empty database',
+    async () => {
+      const scratch = await createScratchDatabase(requireBaseUrl());
+      const sql = postgres(scratch.url, { max: 1, onnotice: () => {} });
+      try {
+        const result = await runMigrations({ databaseUrl: scratch.url });
+        expect(result.applied).toEqual([...EARLIER_TAGS, MATCHES_TAG, PRESET_FAULT_TAG]);
+        expect(onlyTables(await readColumns(sql), MATCH_TABLES)).toEqual(WITH_0003);
+      } finally {
+        await sql.end({ timeout: 5 });
+        await scratch.drop();
+      }
+    },
+    20_000,
+  );
+
+  it.skipIf(!baseDatabaseUrl && !isCi)(
+    'applies on top of the match tables with a room in them, which keeps its values, and only once',
+    async () => {
+      const scratch = await createScratchDatabase(requireBaseUrl());
+      const upToMatches = migrationsUpTo(3);
+      const sql = postgres(scratch.url, { max: 1, onnotice: () => {} });
+      try {
+        await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upToMatches });
+        await sql`INSERT INTO matches (id, game_id, rules_version, options, clock, seat_count, status, spectator_delay_steps, lobby_changed_at)
+          VALUES ('01JFMADEUPMATCHBEFORE0003A', 'conquest', 1, ${sql.json({ mode: 'x' })}, ${sql.json({ turnMs: 1 })}, 4, 'waiting', 0, now())`;
+        const upgrade = await runMigrations({ databaseUrl: scratch.url });
+        expect(upgrade.applied).toEqual([PRESET_FAULT_TAG]);
+        expect(onlyTables(await readColumns(sql), MATCH_TABLES)).toEqual(WITH_0003);
+        const [row] = await sql`SELECT options, clock_preset, end_fault FROM matches WHERE id = '01JFMADEUPMATCHBEFORE0003A'`;
+        expect(row).toEqual({ options: { mode: 'x' }, clock_preset: null, end_fault: null });
+        const again = await runMigrations({ databaseUrl: scratch.url });
+        expect(again.applied).toEqual([]);
+        expect(again.records).toHaveLength(4);
+      } finally {
+        await sql.end({ timeout: 5 });
+        rmSync(upToMatches, { recursive: true, force: true });
         await scratch.drop();
       }
     },
