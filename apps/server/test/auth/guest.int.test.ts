@@ -114,11 +114,24 @@ for (const runtime of selectedRuntimes()) {
     });
 
     describe('last_seen_at is written at most once an hour per session (T025)', () => {
+      // The request does not wait for the write, so a test that expects one looks until it is
+      // there, and a test that expects none gives a write that was started time to land.
+      const writtenSince = async (userId: string, xmin: string | undefined) => {
+        const deadline = Date.now() + 5000;
+        for (;;) {
+          const row = await profileOf(userId);
+          if (row?.xmin !== xmin || Date.now() > deadline) return row;
+          await new Promise((next) => setTimeout(next, 25));
+        }
+      };
+      const settled = () => new Promise((next) => setTimeout(next, 300));
+
       it('does no write for requests inside the hour', async () => {
         const guest = await app.newGuest();
         const before = await profileOf(guest.userId);
         for (let i = 0; i < 12; i += 1) expect((await me({ cookie: guest.cookie })).status).toBe(200);
         expect((await app.request('/api/auth/get-session', { headers: { cookie: guest.cookie } })).status).toBe(200);
+        await settled();
         const after = await profileOf(guest.userId);
         // `xmin` names the transaction that last wrote the row: unchanged means not written at all.
         expect(after?.xmin).toBe(before?.xmin);
@@ -131,21 +144,60 @@ for (const runtime of selectedRuntimes()) {
         const stale = await profileOf(guest.userId);
         // The first request of this session since the server started looks, and writes.
         expect((await me({ cookie: guest.cookie })).status).toBe(200);
-        const written = await profileOf(guest.userId);
+        const written = await writtenSince(guest.userId, stale?.xmin);
         expect(written?.xmin).not.toBe(stale?.xmin);
         expect(Math.abs(Date.now() - (written?.last_seen_at.getTime() ?? 0))).toBeLessThan(60_000);
 
         for (let i = 0; i < 12; i += 1) expect((await me({ cookie: guest.cookie })).status).toBe(200);
+        await settled();
         expect((await profileOf(guest.userId))?.xmin).toBe(written?.xmin);
       });
+
+      it('does not hold up the answer while the profile row is locked, and writes once the lock is gone', async () => {
+        const guest = await app.newGuest();
+        await app.sql`update profiles set last_seen_at = now() - interval '2 hours' where user_id = ${guest.userId}`;
+        const stale = await profileOf(guest.userId);
+        let release: () => void = () => {};
+        const held = new Promise<void>((done) => (release = done));
+        let locked: () => void = () => {};
+        const isLocked = new Promise<void>((done) => (locked = done));
+        // Another transaction holds the row, as a profile edit or the guest clean-up would.
+        const holder = app.sql.begin(async (tx) => {
+          await tx`select 1 from profiles where user_id = ${guest.userId} for update`;
+          locked();
+          await held;
+        });
+        try {
+          await isLocked;
+          const asked = Date.now();
+          // The first request of this session since the server started: the one that looks.
+          // Given up on after 5 seconds, so a server that waits for the lock fails here and the
+          // lock is still released below.
+          const response = await Promise.race([me({ cookie: guest.cookie }), new Promise<null>((late) => setTimeout(() => late(null), 5000))]);
+          const took = Date.now() - asked;
+          expect(response, 'an answer while the row is locked').not.toBeNull();
+          expect(response?.status).toBe(200);
+          expect(((await response?.json()) as { userId: string }).userId).toBe(guest.userId);
+          expect(took, 'the answer while the row is locked').toBeLessThan(2000);
+          // Still locked, so still unwritten.
+          expect((await profileOf(guest.userId))?.xmin).toBe(stale?.xmin);
+        } finally {
+          release();
+          await holder;
+        }
+        const written = await writtenSince(guest.userId, stale?.xmin);
+        expect(written?.xmin).not.toBe(stale?.xmin);
+        expect(Math.abs(Date.now() - (written?.last_seen_at.getTime() ?? 0))).toBeLessThan(60_000);
+      }, 30_000);
 
       it('a second session of the same identity inside the hour writes nothing either', async () => {
         const account = await app.newAccount();
         // An account has no profile until the sign-up of a later task gives it one; make one here.
         await app.sql`insert into profiles (user_id, handle, avatar_seed, is_guest, last_seen_at)
           values (${account.userId}, ${`Seen_${runtime}`}, ${account.userId}, false, now() - interval '2 hours')`;
+        const stale = await profileOf(account.userId);
         expect((await me({ cookie: account.cookie })).status).toBe(200);
-        const written = await profileOf(account.userId);
+        const written = await writtenSince(account.userId, stale?.xmin);
         expect(Math.abs(Date.now() - (written?.last_seen_at.getTime() ?? 0))).toBeLessThan(60_000);
 
         const signIn = await app.request('/api/auth/sign-in/email', {
@@ -157,6 +209,7 @@ for (const runtime of selectedRuntimes()) {
         const second = app.sessionOf(signIn);
         expect(second.cookie).not.toBe(account.cookie);
         for (let i = 0; i < 3; i += 1) expect((await me({ cookie: second.cookie })).status).toBe(200);
+        await settled();
         expect((await profileOf(account.userId))?.xmin).toBe(written?.xmin);
       });
 
@@ -166,6 +219,7 @@ for (const runtime of selectedRuntimes()) {
         const stale = await profileOf(guest.userId);
         expect((await me({})).status).toBe(401);
         expect((await me({ cookie: 'chosen8.session_token=made-up.made-up' })).status).toBe(401);
+        await settled();
         expect((await profileOf(guest.userId))?.xmin).toBe(stale?.xmin);
       });
     });

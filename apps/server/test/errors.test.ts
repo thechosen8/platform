@@ -115,9 +115,49 @@ describe('an error nobody handled (findings 2, 19)', () => {
 });
 
 describe('last seen cannot fail a request (T025)', () => {
+  const at = new Date('2026-12-17T00:00:00.000Z');
+
+  it('leaves no rejection unhandled, even when the failure cannot be logged (review of PR #35, finding 6)', async () => {
+    const auth = {
+      handler: async () => new Response(null, { status: 204 }),
+      api: {
+        getSession: async () => ({
+          headers: new Headers(),
+          response: {
+            session: { id: 'fixture-session', createdAt: at, updatedAt: new Date() },
+            user: { id: 'fixture-user', email: 'reader@chosen8.example', emailVerified: false, createdAt: at, isAnonymous: true },
+          },
+        }),
+      },
+    } as unknown as Auth;
+    const db = new Proxy({}, { get: () => () => { throw new RangeError('refused in a test'); } }) as unknown as Database;
+    let asked = 0;
+    const app = createApp({
+      runtime: 'node',
+      accounts: { auth, db, allowedOrigins: ['https://chosen8.example'], rateLimiter: NO_LIMITER },
+      log: () => {
+        asked += 1;
+        throw new Error('the log is closed in a test');
+      },
+    });
+    const unhandled: unknown[] = [];
+    const note = (reason: unknown): void => void unhandled.push(reason);
+    process.on('unhandledRejection', note);
+    try {
+      const response = await app.request('/api/auth/get-session');
+      expect(response.status).toBe(204);
+      // Rejections are reported after the microtasks have run: wait two turns of the event loop.
+      await new Promise((next) => setTimeout(next, 20));
+      await new Promise((next) => setImmediate(next));
+      expect(asked).toBe(1);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', note);
+    }
+  });
+
   it('logs the name of the error and goes on to the route', async () => {
     const lines: string[] = [];
-    const at = new Date('2026-12-17T00:00:00.000Z');
     const auth = {
       handler: async () => new Response(null, { status: 204 }),
       api: {
@@ -135,6 +175,7 @@ describe('last seen cannot fail a request (T025)', () => {
     const app = createApp({ runtime: 'node', accounts: { auth, db, allowedOrigins: ['https://chosen8.example'], rateLimiter: NO_LIMITER }, log: (line) => lines.push(line) });
     const response = await app.request('/api/auth/get-session');
     expect(response.status).toBe(204);
+    await new Promise((next) => setImmediate(next));
     expect(lines).toEqual([JSON.stringify({ level: 'warn', msg: 'last_seen_failed', error: 'RangeError' })]);
   });
 });

@@ -82,10 +82,17 @@ describe.skipIf(skipDatabaseTests)('last seen (T025)', () => {
       clock += MINUTE;
       // The database's clock does not move with the test's, so the row is aged by hand to what
       // it would hold: the time since the last write (half a minute more, to stay off the edge).
-      await backdate(guest.id, minute - lastWriteMinute + 0.5);
-      const stored = await rowOf(guest.id);
+      // One round trip a minute: the statement that ages the row also tells which transaction
+      // wrote it last.
+      const [aged] = await backdate(guest.id, minute - lastWriteMinute + 0.5).returning({ xmin: sql<string>`xmin::text` });
+      const sent = statements;
       const wrote = await tracker.touch('session-steady', guest.id);
-      expect((await rowOf(guest.id)).xmin !== stored.xmin).toBe(wrote);
+      // Without a statement nothing can have been written, so the row is read only after one.
+      if (statements === sent) {
+        expect(wrote).toBe(false);
+        continue;
+      }
+      expect((await rowOf(guest.id)).xmin !== aged?.xmin).toBe(wrote);
       if (wrote) {
         writesAt.push(minute);
         lastWriteMinute = minute;
@@ -94,6 +101,28 @@ describe.skipIf(skipDatabaseTests)('last seen (T025)', () => {
     // Looked at minute 1 (fresh, no write), then once an hour.
     expect(writesAt).toEqual([61, 121]);
     expect(statements).toBe(3);
+  }, 60_000);
+
+  it('a write that was started before a transaction opened is not part of it', async () => {
+    // The server starts the write without waiting for it and goes on to the route (review of
+    // PR #35, finding 6). A route that then opens a transaction and rolls it back must not take
+    // the write with it, even though the write is still on its way when the transaction opens.
+    const guest = await fixture.newGuest();
+    await backdate(guest.id, 120);
+    const stale = await rowOf(guest.id);
+    // The handle that follows an open transaction, as the server's tracker has it.
+    const tracker = createLastSeenTracker({ db, now: () => 1 });
+    const pending = tracker.touch('session-before-transaction', guest.id);
+    await expect(
+      fixture.database.transaction(async () => {
+        expect(fixture.database.inTransaction()).toBe(true);
+        expect(await pending).toBe(true);
+        throw new Error('rolled back in a test');
+      }),
+    ).rejects.toThrow('rolled back in a test');
+    const written = await rowOf(guest.id);
+    expect(written.xmin).not.toBe(stale.xmin);
+    expect(Math.abs(Date.now() - written.lastSeenAt.getTime())).toBeLessThan(MINUTE);
   });
 
   it('looks again once the hour has passed, and writes when the stored time is more than an hour old', async () => {

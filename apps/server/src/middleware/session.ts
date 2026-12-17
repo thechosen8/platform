@@ -121,6 +121,32 @@ export interface SessionMiddlewareOptions {
 }
 
 /**
+ * Starts the `last_seen_at` write and does not wait for it: a profile row that another
+ * transaction holds locked must not hold up the answer (review of PR #35, finding 6).
+ *
+ * - It cannot leave a rejection unhandled: whatever the tracker throws or rejects with ends in
+ *   `failed`, which logs the error's name and cannot throw itself.
+ * - It runs outside any transaction: it is called by the session middleware, before the route,
+ *   where no transaction is open, and the statement is bound to the connection pool at that
+ *   moment (`@chosen8/db/client` picks the pool or the open transaction when the statement is
+ *   built). A transaction the route opens afterwards does not take it in.
+ */
+function noteSeen(options: Pick<SessionMiddlewareOptions, 'lastSeen' | 'log'>, identity: SessionIdentity): void {
+  const failed = (error: unknown): void => {
+    try {
+      options.log(JSON.stringify({ level: 'warn', msg: 'last_seen_failed', error: error instanceof Error ? error.name : 'unknown' }));
+    } catch {
+      // A log that cannot be written is not a reason to end the process.
+    }
+  };
+  try {
+    options.lastSeen.touch(identity.sessionId, identity.userId).catch(failed);
+  } catch (error) {
+    failed(error);
+  }
+}
+
+/**
  * Finds the session of the request, from the cookie or from a signed bearer token, and puts what
  * routes may know about it in `c.var.session`.
  *
@@ -131,8 +157,8 @@ export interface SessionMiddlewareOptions {
  * that signs out is not followed by a fresh cookie.
  *
  * A request with a session also counts as the identity being seen: `profiles.last_seen_at` is
- * brought up to date, at most once an hour per session (tasks T025). A failure there is logged by
- * its name and does not fail the request.
+ * brought up to date, at most once an hour per session (tasks T025). The request does not wait
+ * for that (`noteSeen` below).
  */
 export function sessionMiddleware(options: SessionMiddlewareOptions) {
   return createMiddleware<AppEnv>(async (c, next) => {
@@ -142,13 +168,7 @@ export function sessionMiddleware(options: SessionMiddlewareOptions) {
       refreshAfterMs: libraryRoute ? Number.POSITIVE_INFINITY : SESSION_REFRESH_SECONDS * 1000,
     });
     c.set('session', resolved.identity);
-    if (resolved.identity !== null) {
-      try {
-        await options.lastSeen.touch(resolved.identity.sessionId, resolved.identity.userId);
-      } catch (error) {
-        options.log(JSON.stringify({ level: 'warn', msg: 'last_seen_failed', error: error instanceof Error ? error.name : 'unknown' }));
-      }
-    }
+    if (resolved.identity !== null) noteSeen(options, resolved.identity);
     await next();
     if (resolved.responseHeaders !== null) {
       for (const cookie of resolved.responseHeaders.getSetCookie()) c.res.headers.append('set-cookie', cookie);

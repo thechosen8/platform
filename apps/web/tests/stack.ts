@@ -1,4 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { createServer as createHttpServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +9,15 @@ import { fileURLToPath } from 'node:url';
 // loopback ports that were free, with made-up values. PostgreSQL and Redis themselves are the
 // caller's: `DATABASE_URL` and `REDIS_URL`, as for the integration tests.
 //
-// Set `PLAYWRIGHT_BASE_URL` to test a stack that is already running instead; nothing is started then.
+// Beside it runs a second copy of the web app whose server is a stand-in kept in this process
+// (`standInServer` below). It answers with fixed, made-up values and remembers what it was sent,
+// so a test can see exactly which headers the web app's own calls carry, what the app does with a
+// renewed cookie, and what it logs when the server cannot be reached.
+//
+// The server runs on Node, or on Bun when `TEST_RUNTIME=bun` (as the integration tests choose).
+//
+// Set `PLAYWRIGHT_BASE_URL` to test a stack that is already running instead; nothing is started
+// then, and the tests that need the stand-in are skipped.
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webDir = resolve(here, '..');
@@ -18,6 +27,76 @@ const dbDir = resolve(rootDir, 'packages', 'db');
 
 /** Where the tests find the web app; read by `tests/accounts/*.spec.ts`. */
 export const WEB_URL_VARIABLE = 'C8_WEB_URL';
+/** The web app whose server is the stand-in. */
+export const STAND_IN_WEB_URL_VARIABLE = 'C8_STAND_IN_WEB_URL';
+/** The stand-in itself: `GET /__recorded` and `GET /__weblog` (see `standInServer`). */
+export const STAND_IN_URL_VARIABLE = 'C8_STAND_IN_URL';
+
+/** The session cookie line the stand-in hands out when it renews a session. */
+export const RENEWED_COOKIE_LINE = 'chosen8.session_token=renewed-fixture.made-up; Max-Age=7776000; Path=/; HttpOnly; SameSite=Lax';
+/** The identity the stand-in answers `GET /api/me` with. */
+export const STAND_IN_IDENTITY = {
+  userId: 'fixture-user-1',
+  handle: 'guest-f1xtvr',
+  displayName: null,
+  avatarSeed: 'fixture-user-1',
+  isGuest: true,
+  verified: false,
+  emailVerified: false,
+  createdAt: '2026-12-17T00:00:00.000Z',
+  handleChangeAllowedAt: null,
+};
+
+export interface RecordedRequest {
+  method: string;
+  path: string;
+  headers: IncomingHttpHeaders;
+}
+
+/**
+ * A stand-in for the server, for the second web app. What it does is chosen by a cookie the test
+ * sends, `fixture-mode`:
+ * - `drop`: the connection is closed without an answer, as when the server is down;
+ * - `renew`: `GET /api/me` answers with an identity and a renewed session cookie;
+ * - anything else: `GET /api/me` answers 401, and guest sign-in answers 200 with a cookie.
+ *
+ * `GET /__recorded` gives the requests received since the last time it was asked, and
+ * `GET /__weblog` what the second web app has printed.
+ */
+function standInServer(webLog: () => string): Promise<{ server: Server; url: string }> {
+  let recorded: RecordedRequest[] = [];
+  const server = createHttpServer((request, response) => {
+    const path = request.url ?? '';
+    const json = (status: number, body: unknown, headers: Record<string, string> = {}): void => {
+      response.writeHead(status, { 'content-type': 'application/json', ...headers });
+      response.end(JSON.stringify(body));
+    };
+    if (path === '/__recorded') {
+      const taken = recorded;
+      recorded = [];
+      return json(200, taken);
+    }
+    if (path === '/__weblog') return json(200, { text: webLog() });
+    recorded.push({ method: request.method ?? '', path, headers: request.headers });
+    const mode = /(?:^|;\s*)fixture-mode=([a-z]+)/.exec(request.headers.cookie ?? '')?.[1] ?? '';
+    request.resume();
+    if (mode === 'drop') return void request.socket.destroy();
+    if (path === '/api/me' && mode === 'renew') return json(200, STAND_IN_IDENTITY, { 'set-cookie': RENEWED_COOKIE_LINE });
+    if (path === '/api/me') return json(401, { code: 'UNAUTHENTICATED', message: 'Sign in first.' });
+    if (path === '/api/auth/sign-in/anonymous' && request.method === 'POST') {
+      return json(200, { token: 'made-up' }, { 'set-cookie': 'chosen8.session_token=stand-in-fixture.made-up; Max-Age=7776000; Path=/; HttpOnly; SameSite=Lax' });
+    }
+    return json(404, { code: 'NOT_FOUND', message: 'Not found.' });
+  });
+  return new Promise((done, fail) => {
+    server.once('error', fail);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (typeof address !== 'object' || address === null) return fail(new Error('no port for the stand-in'));
+      done({ server, url: `http://127.0.0.1:${address.port}` });
+    });
+  });
+}
 
 function freePort(): Promise<number> {
   return new Promise((done, fail) => {
@@ -70,8 +149,12 @@ async function waitFor(url: string, child: ChildProcess, output: () => string): 
 }
 
 function start(command: string, args: string[], cwd: string, env: Record<string, string | undefined>): { child: ChildProcess; output: () => string } {
-  const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  // On Windows `bun` can be a command shim, which only a shell finds; Node is started by its path.
+  const viaShell = process.platform === 'win32' && command !== process.execPath;
+  const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], shell: viaShell });
   let text = '';
+  // A program that could not be started at all: said in the output, which `waitFor` shows.
+  child.once('error', (error) => (text += `could not start ${command}: ${error.name}\n`));
   child.stdout?.on('data', (chunk: Buffer) => (text += chunk.toString('utf8')));
   child.stderr?.on('data', (chunk: Buffer) => (text += chunk.toString('utf8')));
   return { child, output: () => text };
@@ -95,8 +178,11 @@ export default async function globalSetup(): Promise<(() => Promise<void>) | und
     { BASE_URL: baseDatabaseUrl },
   );
   const started: ChildProcess[] = [];
+  let standIn: Server | undefined;
   const teardown = async (): Promise<void> => {
     for (const child of started) stop(child);
+    standIn?.closeAllConnections();
+    standIn?.close();
     await new Promise((settled) => setTimeout(settled, 500));
     const name = new URL(scratchUrl).pathname.slice(1);
     inDbPackage(
@@ -113,7 +199,8 @@ export default async function globalSetup(): Promise<(() => Promise<void>) | und
     const webOrigin = `http://127.0.0.1:${webPort}`;
     const serverUrl = `http://127.0.0.1:${serverPort}`;
 
-    const server = start(process.execPath, ['src/main.ts'], serverDir, {
+    const runtime = process.env['TEST_RUNTIME'] === 'bun' ? 'bun' : 'node';
+    const server = start(runtime === 'bun' ? 'bun' : process.execPath, ['src/main.ts'], serverDir, {
       DATABASE_URL: scratchUrl,
       REDIS_URL: redisUrl,
       AUTH_SECRET: 'fixture-auth-secret-0123456789-abcdef',
@@ -122,7 +209,7 @@ export default async function globalSetup(): Promise<(() => Promise<void>) | und
       SMTP_PORT: '1025',
       MAIL_FROM: 'CHOSEN8 <no-reply@chosen8.example>',
       NODE_ENV: 'production',
-      SERVER_RUNTIME: 'node',
+      SERVER_RUNTIME: runtime,
       HOST: '127.0.0.1',
       PORT: String(serverPort),
     });
@@ -143,7 +230,27 @@ export default async function globalSetup(): Promise<(() => Promise<void>) | und
     started.push(web.child);
     await waitFor(`${webOrigin}/healthz`, web.child, web.output);
 
+    // The second web app, in front of the stand-in.
+    let standInWebOutput = (): string => '';
+    const fake = await standInServer(() => standInWebOutput());
+    standIn = fake.server;
+    const standInWebPort = await freePort();
+    const standInWebOrigin = `http://127.0.0.1:${standInWebPort}`;
+    const standInWeb = start(process.execPath, ['build/index.js'], webDir, {
+      HOST: '127.0.0.1',
+      PORT: String(standInWebPort),
+      ORIGIN: standInWebOrigin,
+      API_URL: fake.url,
+      ADDRESS_HEADER: 'x-forwarded-for',
+      XFF_DEPTH: '1',
+    });
+    started.push(standInWeb.child);
+    standInWebOutput = standInWeb.output;
+    await waitFor(`${standInWebOrigin}/healthz`, standInWeb.child, standInWeb.output);
+
     process.env[WEB_URL_VARIABLE] = webOrigin;
+    process.env[STAND_IN_WEB_URL_VARIABLE] = standInWebOrigin;
+    process.env[STAND_IN_URL_VARIABLE] = fake.url;
     return teardown;
   } catch (error) {
     await teardown();

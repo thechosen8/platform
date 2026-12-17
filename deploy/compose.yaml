@@ -39,9 +39,10 @@ services:
       PORT: "3001"
       # The web app's own calls to the server, made while it renders a page (feature 003).
       API_URL: http://server:3000
-      # Behind Caddy: the client address and the public origin are what Caddy reports. The web
-      # app passes the address on to the server, which limits guest creation by it, and sends the
-      # origin as its `Origin`, which must be the first entry of ALLOWED_ORIGINS.
+      # Behind Caddy: the client address and the public origin are what Caddy reports (it
+      # replaces whatever the client sent in these headers). The web app passes the address on to
+      # the server, which limits guest creation by it, and sends the origin as its `Origin`,
+      # which the server accepts when it is any entry of ALLOWED_ORIGINS.
       ADDRESS_HEADER: x-forwarded-for
       XFF_DEPTH: "1"
       PROTOCOL_HEADER: x-forwarded-proto

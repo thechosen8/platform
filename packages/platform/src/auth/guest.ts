@@ -17,7 +17,10 @@ import { generateGuestHandle } from '../handles/guest.ts';
 // 2. `after` below writes the `profiles` row right after the `user` row, in that transaction.
 // 3. The transaction commits only when the library answered with success and the profile was
 //    written. An error answer, a thrown error or a missing profile rolls everything back: no
-//    user, no profile, no session, and the answer carries no cookie that names one.
+//    user, no profile, no session. An error answer of the library is passed on, and it can have
+//    been given a session cookie and token before the error arose (a hook that runs after the
+//    session was made), so both are taken off it here: they would name a session that was
+//    rolled back.
 // 4. `before` refuses to create a guest when that transaction is not open, so no other way into
 //    the library (a direct `auth.api` call, a route added later) can make a guest without a profile.
 
@@ -119,11 +122,19 @@ export function isGuestSignIn(request: Request, basePath: string): boolean {
   return path === `${basePath}${GUEST_SIGN_IN_PATH}`;
 }
 
-/** An error answer of the library, carried out of the transaction so that it rolls back. */
+/** The headers in which the library hands out a session. */
+const SESSION_HEADERS = ['set-cookie', 'set-auth-token'] as const;
+
+/**
+ * An error answer of the library, carried out of the transaction so that it rolls back. The
+ * answer is kept without the headers that hand out a session: that session no longer exists.
+ */
 class RolledBack {
   readonly response: Response;
   constructor(response: Response) {
-    this.response = response;
+    const headers = new Headers(response.headers);
+    for (const name of SESSION_HEADERS) headers.delete(name);
+    this.response = new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   }
 }
 

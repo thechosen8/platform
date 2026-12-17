@@ -1,5 +1,6 @@
 import { profiles, session, user } from '@chosen8/db/schema';
 import { eq } from 'drizzle-orm';
+import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { GUEST_HANDLE_ATTEMPTS, GUEST_SIGN_IN_PATH, isGuestSignIn } from '../../src/auth/index.ts';
 import { isGuestHandle, isReservedHandle } from '../../src/handles/index.ts';
@@ -135,4 +136,65 @@ describe.skipIf(skipDatabaseTests)('a guest and its profile (T023)', () => {
     expect(isGuestSignIn(at('/api/auth/sign-in/email'), '/api/auth')).toBe(false);
     expect(isGuestSignIn(at('/api/auth/sign-in/anonymous/more'), '/api/auth')).toBe(false);
   });
+});
+
+// Review of PR #35, finding 2: the two ways out of the transaction that the real configuration
+// does not take today. Each needs a configuration of its own.
+describe.skipIf(skipDatabaseTests)('a guest sign-in that is rolled back hands out no session (T023)', () => {
+  const countsOf = async (db: AuthFixture['database']['db']) => ({
+    users: (await db.select({ id: user.id }).from(user)).length,
+    profiles: (await db.select({ id: profiles.userId }).from(profiles)).length,
+    sessions: (await db.select({ id: session.id }).from(session)).length,
+  });
+
+  it('an error answer after the user, the profile and the session were written leaves with no cookie and no token', async () => {
+    // A hook that runs after the route: by then the library has made the session and put its
+    // cookie and token on the answer. It answers with an error instead of throwing one through.
+    const fixture = await createAuthFixture({}, (options) => ({
+      ...options,
+      hooks: {
+        ...options.hooks,
+        after: createAuthMiddleware(async (ctx) => {
+          if (ctx.path === GUEST_SIGN_IN_PATH) throw new APIError('BAD_REQUEST', { code: 'REFUSED_IN_TEST', message: 'Refused in a test.' });
+        }),
+      },
+    }));
+    try {
+      const db = fixture.database.db;
+      const response = await fixture.auth.handler(
+        new Request(`${fixture.baseUrl}/api/auth${GUEST_SIGN_IN_PATH}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: fixture.baseUrl },
+          body: '{}',
+        }),
+      );
+      // An answer, not a throw: the line under test is the one that turns it into a roll-back.
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ code: 'REFUSED_IN_TEST' });
+      expect(response.headers.getSetCookie()).toEqual([]);
+      expect(response.headers.get('set-auth-token')).toBeNull();
+      expect(await countsOf(db)).toEqual({ users: 0, profiles: 0, sessions: 0 });
+    } finally {
+      await fixture.close();
+    }
+  }, 60_000);
+
+  it('a sign-in that ended without a profile fails as a whole', async () => {
+    // A configuration whose after-hook writes no profile; the guard before the user row stays.
+    const fixture = await createAuthFixture({}, (options) => ({
+      ...options,
+      databaseHooks: {
+        ...options.databaseHooks,
+        user: { ...options.databaseHooks.user, create: { before: options.databaseHooks.user.create.before } },
+      },
+    }));
+    try {
+      const browser = new Browser();
+      await expect(fixture.post(browser, GUEST_SIGN_IN_PATH, {})).rejects.toThrow('guest sign-in ended without a profile');
+      expect(browser.header()).toBe('');
+      expect(await countsOf(fixture.database.db)).toEqual({ users: 0, profiles: 0, sessions: 0 });
+    } finally {
+      await fixture.close();
+    }
+  }, 60_000);
 });

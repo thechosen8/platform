@@ -1,4 +1,5 @@
 import { apiUrl, serverFetch, setCookieLines } from '../../../lib/server/api.ts';
+import { logServerUnreachable } from '../../../lib/server/log.ts';
 import type { RequestHandler } from './$types';
 
 /** Why a guest could not be made, as the home page words it. Only these values are ever put in the address. */
@@ -21,6 +22,10 @@ function back(target: string, cookies: readonly string[] = []): Response {
  *
  * The server decides everything: the limit per client address, and that a browser which already
  * has a session keeps it.
+ *
+ * The route reads nothing of the request's body, so it must not act on a request from another
+ * site: `hooks.server.ts` refuses every mutating request whose `Origin` is not this app's own
+ * before it gets here (`lib/server/origin.ts`).
  */
 export const POST: RequestHandler = async (event) => {
   let answer: Response;
@@ -30,7 +35,8 @@ export const POST: RequestHandler = async (event) => {
       headers: { 'content-type': 'application/json' },
       body: '{}',
     });
-  } catch {
+  } catch (error) {
+    logServerUnreachable(error);
     return back('/?guest=unavailable');
   }
   if (answer.status === 200) return back('/', setCookieLines(answer));
