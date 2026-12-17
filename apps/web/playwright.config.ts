@@ -11,12 +11,15 @@ import { defineConfig } from '@playwright/test';
 // ship it). Set PLAYWRIGHT_CHANNEL to use another installed browser.
 const channel = process.env['PLAYWRIGHT_CHANNEL'] ?? (process.platform === 'win32' ? 'msedge' : 'chrome');
 
-// The stack under test is started by whoever runs the tests (quickstart, section A); the tests only
-// need its address.
+// `tests/stack.ts` starts the stack under test (a scratch database, the server, the built web app)
+// on free loopback ports and stops it again; it needs `DATABASE_URL` and `REDIS_URL`, as the
+// integration tests do. With PLAYWRIGHT_BASE_URL set, that running stack is tested instead and
+// nothing is started. The tests read the address the setup gives them (`C8_WEB_URL`).
 const baseURL = process.env['PLAYWRIGHT_BASE_URL'] ?? 'http://127.0.0.1:3001';
 
 export default defineConfig({
   testDir: './tests',
+  globalSetup: './tests/stack.ts',
   outputDir: './.tmp/playwright',
   workers: 1,
   fullyParallel: false,

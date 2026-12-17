@@ -315,3 +315,61 @@ The library has one lifetime for all sessions ("Also found", above). It is set t
 - **Limits of the transaction handle** (finding 8), also in the doc comment of `packages/db/src/client.ts`: nested transactions inside one transaction are started one after the other, never in parallel, or a write is lost without an error; everything started inside a transaction is awaited before it returns; and the library is never given `advanced.backgroundTasks`, whose deferred work would outlive the transaction. The library's after-hooks run before the platform's outer transaction commits, so mail is sent after the outer commit (T043).
 - **The server checks its environment before it loads its libraries** (finding 7): `main.ts` imports the authentication library, the database client and the mail library only after `loadEnv()`. A start that fails on the environment takes about 0.4 s on Node instead of over 2 s.
 - **Tests that were missing** (finding 19): the spike now runs against `buildAuthOptions`, so its cases (b) and (d) exercise the real hook and gate; the 30 days are pinned as a number; `app.onError` is tested to log the name and not the message.
+
+## Choices made while building wave 3 (2026-12-17)
+
+### A guest and its profile are one transaction (T023)
+
+- **What the library does** (read in the installed 1.7.30): `/sign-in/anonymous` calls `createUser` and then `createSession` with no transaction of its own (`dist/plugins/anonymous/index.mjs` lines 83 to 104), and a `databaseHooks.user.create.after` hook runs at once when the library has no transaction open (`queueAfterTransactionHook`, `@better-auth/core` `dist/context/transaction.mjs`). So the after-hook alone would write the profile after the user row had already been committed.
+- **How it is one transaction** (`packages/platform/src/auth/guest.ts`):
+  1. `guestSignInInOneTransaction` wraps the library's request handler; `createAuth` applies it. A guest sign-in (a `POST` to `/api/auth/sign-in/anonymous`) runs inside one platform transaction, opened on the database handle that follows a transaction through `AsyncLocalStorage`. The library was given that handle, so its `user` and `session` rows are written in the transaction.
+  2. The `user.create.after` hook writes the `profiles` row right after the `user` row, in the same transaction.
+  3. The transaction commits only when the library answered with success and the hook has written the profile. An error answer, a thrown error or a missing profile rolls back user, profile and session together, and the answer that leaves carries no session cookie.
+  4. The `user.create.before` hook refuses to create a guest when that transaction is not open, so a direct `auth.api.signInAnonymous` call, or a route added later, cannot make a guest without a profile.
+- **A handle that is taken is tried again**, up to 5 handles (`GUEST_HANDLE_ATTEMPTS`), each insert in a savepoint of its own so the refused row does not end the transaction. Only a violation of the unique index on `lower(handle)` is retried; any other failure fails the sign-in. After 5 taken handles the sign-in fails as a whole (`GuestHandleUnavailableError`, answered as `INTERNAL`). With about a thousand million handles, five in a row are taken only when something else is wrong.
+- **`last_seen_at` and `created_at` are the database's `now()`**, the clock the hourly comparison of T025 also uses. `avatar_seed` is the user id.
+- **The handle source can be replaced in the configuration** (`AuthConfig.generateGuestHandle`), which is how the test forces a collision. The server does not set it.
+- **A configuration built without `createAuth`** (the spike, the test helper's altered configurations) must wrap its handler the same way, or guest sign-in is refused; both do.
+
+### The guest limit (T024)
+
+- **Where**: `apps/server/src/routes/auth.ts`, before the library's handler is called. `isGuestSignIn` (one function in `packages/platform`) decides both which requests are counted and which requests run in the guest transaction, so a request that can create a guest is always a counted one. A path with a trailing slash counts too.
+- **Order**: origin check and session (the middleware), then: a request that has a session is answered `409 ALREADY_SIGNED_IN` by the route itself and spends no token; a request without a client address is answered `400 CLIENT_ADDRESS_MISSING`; then one token of the address's bucket is taken; then the library runs. A token is spent also when the creation fails afterwards.
+- **Three codes the server now answers with**, all in the shared body. They are not in `contracts/http-api.md` yet (the contract is the lead's):
+  - `CLIENT_ADDRESS_MISSING` (400): the proxy's header is not exactly one address. In the deployed stack Caddy always sets it, so this is a request that did not come through the proxy, or a misconfigured one.
+  - `RATE_LIMITED` (429) with `Retry-After` in seconds, and for a guest the message "Too many guests from this network. Try again later, or create an account." (Story 1 scenario 3).
+  - `UNAVAILABLE` (503): the limiter could not count (Redis down or slower than a second). One log line, `rate_limit_unavailable`, with the limit's name and nothing else.
+- **The limiter has its own Redis connection** (`main.ts`), with the offline queue off: a command sent while Redis is away fails at once, instead of running later and spending a token for a request that was already refused. The client reconnects by itself.
+
+### Last seen (T025)
+
+- **Two guards** (`packages/platform/src/auth/last-seen.ts`, called by the session middleware for every request that has a session, the library's routes included):
+  - the server process remembers when it last looked for each session (10,000 sessions at most, the oldest forgotten first) and inside the hour after that sends nothing for that session;
+  - when it does look, it is one `UPDATE` with the condition that the stored time is more than an hour old, on the database's clock. So several sessions of one identity, several processes and a restart still write the row at most once an hour.
+- **Consequence**: `last_seen_at` can be up to two hours behind the last request. The 90 days of FR-005 do not notice.
+- **A failure is logged** (`last_seen_failed` with the error's name) and does not fail the request.
+- **The queries live in `packages/platform`**, not in the middleware file the task names: `apps/server` does not depend on `drizzle-orm`, and adding it would change the lockfile. The middleware calls the tracker. The same holds for the profile read of `GET /api/me` (`readOwnIdentity`).
+
+### `GET /api/me` (T026)
+
+- **Fields as in the contract**, with these readings where the contract gives a name only:
+  - `handle` and `displayName` are `null` for an identity without a profile. Today that is every account made by the library's sign-up, until T036 writes the profile with the user; later it is an account between a provider sign-up and `/welcome`.
+  - `avatarSeed` is the profile's, or the user id while there is no profile (the same value a profile starts with).
+  - `createdAt` is the profile's (the join date), or the user's while there is no profile.
+  - `emailVerified` is false while the address is a placeholder; `verified` is "an account, not a guest, whose address the library holds as verified" (FR-017). The two differ only for a provider account without an address (T054).
+  - `handleChangeAllowedAt` is `null` when the handle has never been changed, otherwise 30 days after the change.
+- **`Cache-Control: no-store`** on every answer of the route, so nothing between the server and the player keeps one identity's answer for another request.
+
+### The web app (T027, T022)
+
+- **SvelteKit 3.5.3 is what is installed**: `Handle` comes from `@sveltejs/kit/hooks`, and `$lib` is gone in favour of subpath imports, which would need an `imports` entry in the manifest. The few imports are relative instead.
+- **Two workspace links in `apps/web`** (asked first, approved by the lead): `@chosen8/ui-kit` for the avatar and `@chosen8/api-client` for the typed call to `GET /api/me`. They are dev dependencies like everything else of the web app, so the Node adapter bundles them and the image needs no `node_modules`. `bun.lock` gained those two lines and nothing else.
+- **Who is signed in is asked once per page request**, in `hooks.server.ts`, and only when the request has a cookie at all. The server's renewed cookie line (once a day) is passed on to the browser unchanged; otherwise the browser's cookie would run out 90 days after the guest was made although the session lives on.
+- **Server-side calls** (`src/lib/server/api.ts`) set `Origin` to the app's own origin, forward the request's `Cookie` header and the client address (`event.getClientAddress()`) as `X-Forwarded-For`, and nothing else. Without an address the header is left out and the server refuses.
+- **Play as a guest is a form post to `POST /play/guest`**, a server route of the web app that asks the server for the guest, hands the server's `Set-Cookie` lines to the browser exactly as written, and redirects to `/` (303). A route, not a form action, because a route can pass the cookie lines on untouched. A refusal redirects to `/?guest=limit|unavailable|failed`; the page shows a fixed text for those three keys and nothing for any other value.
+- **The save-progress link points to `/signup`**, which is T044's (a guest's sign-up form is the upgrade). Until then it is a 404.
+- **Styling**: the web app had none. The header and the button got a few scoped rules (system font, a 48 px target, the guest marker as outlined text); no colours, tokens or fonts were introduced.
+- **An empty icon link in `app.html`**, so the browser does not ask for `/favicon.ico` and log a 404, which the page-flow test counts as a console error.
+- **The stack's settings for the web service** (`deploy/compose.yaml`): `API_URL`, and the Node adapter's `ADDRESS_HEADER`, `XFF_DEPTH`, `PROTOCOL_HEADER` and `HOST_HEADER`, so the app knows the client address and its public origin from Caddy. Not run in this wave: no image was built.
+- **Playwright starts its own stack** (`apps/web/tests/stack.ts`, the config's `globalSetup`): a scratch database with the migrations, the server on Node, and the built web app behind the Node adapter, on free loopback ports. It needs `DATABASE_URL` and `REDIS_URL` like the integration tests; `PLAYWRIGHT_BASE_URL` tests a running stack instead. Each test sends a client address of its own, because the guest limit is per address. The browser is the installed one (Edge on Windows, Chrome elsewhere), as wave 1 decided; nothing was downloaded.
+- **Not in CI yet**: no job runs `test:e2e`. The `integration` job already has PostgreSQL, Redis, Bun, Node and (on GitHub's Ubuntu image) Chrome, so one more step there, `bun run --filter @chosen8/web test:e2e` with the job's `DATABASE_URL` and `REDIS_URL`, would run it; the workflow file was not changed in this wave.
