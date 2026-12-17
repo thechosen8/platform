@@ -42,7 +42,11 @@
   function spotlight(id: number): void {
     spotlightShard = id;
     spotlightSeq += 1;
-    spotlightAnnounce = `Showing ${placeName(session.state.map, id, session.me)} on the map.`;
+    const msg = `Showing ${placeName(session.state.map, id, session.me)} on the map.`;
+    spotlightAnnounce = '';
+    queueMicrotask(() => {
+      spotlightAnnounce = msg;
+    });
   }
 
   // Clear any read-only Recap spotlight when the Tide or phase changes (so it never lingers into playback).

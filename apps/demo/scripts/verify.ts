@@ -689,7 +689,7 @@ async function desktop(browser: Browser): Promise<void> {
   await close.click();
   await phase(page, 'plan', 30000);
 
-  // Recap shard link must exist and spotlight its shard without planning any order (Findings 2 & 4).
+  // Recap shard link must exist, spotlight its shard without planning any order, and re-trigger on a second click (Findings 2, 4 & round-3 #7).
   const recapLink = page.locator('[data-recap-shard]').first();
   if ((await recapLink.count()) === 0) throw new Error('desktop: expected at least one Recap shard link after Tide 1 battle');
   const recapTarget = await recapLink.getAttribute('data-recap-shard');
@@ -700,8 +700,16 @@ async function desktop(browser: Browser): Promise<void> {
   if (ordersAfter !== ordersBefore) throw new Error(`desktop: clicking a Recap link changed planned orders (${ordersBefore} -> ${ordersAfter})`);
   const lit = await page.getAttribute(`.match .map [data-shard-id="${recapTarget}"]`, 'data-highlighted');
   if (lit !== 'true') throw new Error(`desktop: Recap link did not spotlight shard ${recapTarget}`);
+  // Move focus away and click the same Recap link a second time: spotlight must re-trigger focus onto the shard.
   await page.getByRole('button', { name: 'Done' }).click();
-  log(`desktop Recap link: spotlighted shard ${recapTarget} without modifying orders`);
+  await page.evaluate(() => window.scrollTo(0, 300));
+  await recapLink.click();
+  const refocused = await page.evaluate(
+    (tid) => document.activeElement?.closest(`[data-shard-id="${tid}"]`) !== null,
+    recapTarget,
+  );
+  if (!refocused) throw new Error(`desktop: clicking the same Recap link a second time did not re-trigger spotlight on shard ${recapTarget}`);
+  log(`desktop Recap link: spotlighted shard ${recapTarget} twice without modifying orders`);
 
   // Tide 2: manual orders again, then watch the first Bell.
   const t2 = await manualOrders(page, 1);
@@ -715,6 +723,10 @@ async function desktop(browser: Browser): Promise<void> {
   await page.mouse.move(5, 5);
   await page.screenshot({ path: join(shots, '14-bell-tide-planning.png') });
   await page.getByRole('button', { name: 'Lock in' }).click();
+  await page.waitForFunction(() => document.querySelector('.match')?.getAttribute('data-phase') !== 'plan', null, { timeout: 10000 });
+  if ((await page.locator('.match .map [data-highlighted="true"]').count()) > 0) {
+    throw new Error('desktop: Recap spotlight data-highlighted did not clear after Lock in');
+  }
   await page.getByRole('button', { name: 'Skip' }).click().catch(() => undefined);
   await phase(page, 'bell', 30000);
   await page.waitForSelector('.match[data-bell-phase="count"]', { timeout: 20000 });

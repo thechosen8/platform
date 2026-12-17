@@ -23,16 +23,26 @@ export interface BusyTideFixture {
 
 export const BUSY_TIDES_SEED = 2027;
 
-/** Resolve Tide 1 of a seeded mixed-personality match and return its resulting state and battles. */
-export function playTide1Battles(seed: number): { after: MatchState; battles: BattleEvent[] } {
+/** Resolve up to `targetTide` (1-based) of a seeded mixed-personality match and return its resulting state and battles. */
+export function playTideBattles(seed: number, targetTide = 1): { after: MatchState; battles: BattleEvent[] } {
   const rot = seed % 3;
   const personalities: PersonalityName[] = Array.from(
     { length: 8 },
     (_, s) => MIXED_PERSONALITIES[(s + rot) % 3] ?? 'balanced',
   );
-  const before = createMatch(seed);
-  const { state: after, events } = resolveTide(before, botOrders(before, personalities));
-  return { after, battles: events.filter((e): e is BattleEvent => e.type === 'battle') };
+  let state = createMatch(seed);
+  let battles: BattleEvent[] = [];
+  for (let t = 0; t < targetTide && !isOver(state); t++) {
+    const res = resolveTide(state, botOrders(state, personalities));
+    state = res.state;
+    battles = res.events.filter((e): e is BattleEvent => e.type === 'battle');
+  }
+  return { after: state, battles };
+}
+
+/** Resolve Tide 1 of a seeded mixed-personality match and return its resulting state and battles. */
+export function playTide1Battles(seed: number): { after: MatchState; battles: BattleEvent[] } {
+  return playTideBattles(seed, 1);
 }
 
 /**

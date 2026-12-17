@@ -394,4 +394,49 @@ describe('Tide recap, battle explanations, Dim/Toll and Tailwind accessibility (
     assert.equal(trayHtml.includes('tailwind-note'), false, 'Tailwind note must not render when catchUp === 0');
     assert.equal(trayHtml.includes('Tailwind'), false, 'Tailwind must not appear when catchUp === 0');
   });
+
+  it('caps Toll shard pills when > 4 shards paid the Toll (both non-Dim and Dim branches, round-3 #5)', () => {
+    const state = createMatch(12);
+    const makeBell = (dimmed: boolean): BellEvent => ({
+      type: 'bell',
+      step: 'bell',
+      tide: 2,
+      bell: 1,
+      scores: Array.from({ length: 8 }, (_, seat) => ({
+        seat,
+        shards: seat === 0 ? 5 : 1,
+        scoringShards: seat === 0 ? 5 : 1,
+        dimShards: 0,
+        shardGlow: seat === 0 ? 5 : 1,
+        heartring: 0,
+        scoringHeartring: 0,
+        heartringGlow: 0,
+        completeReaches: [],
+        unlitReaches: [],
+        reachGlow: 0,
+        subtotal: seat === 0 ? 5 : 1,
+        multiplier: 1,
+        glow: seat === 0 ? 5 : 1,
+        total: seat === 0 ? 5 : 1,
+      })),
+      toll: [0, 1, 2, 3, 4].map((shard) => ({
+        shard,
+        owner: 0,
+        sparksBefore: dimmed ? 1 : 3,
+        lost: 1,
+        sparksAfter: dimmed ? 0 : 2,
+        dimmed,
+      })),
+    });
+
+    const nonDimLines = bellRecap(state.map, makeBell(false), 0, state.params, state.shards);
+    const nonDimToll = nonDimLines.find((l) => l.text.startsWith('The Toll took'));
+    assert.ok(nonDimToll, 'expected Toll recap line for 5 non-Dim shards');
+    assert.equal(nonDimToll.shards, undefined, 'Toll pill cap must omit shard pills when > 4 non-Dim shards paid Toll');
+
+    const dimLines = bellRecap(state.map, makeBell(true), 0, state.params, state.shards);
+    const dimToll = dimLines.find((l) => l.text.startsWith('The Toll took'));
+    assert.ok(dimToll, 'expected Toll recap line for 5 Dim shards');
+    assert.equal(dimToll.shards, undefined, 'Toll pill cap must also omit shard pills when > 4 shards went Dim');
+  });
 });

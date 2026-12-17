@@ -48,6 +48,7 @@ const CHAR = CHIP_FONT * 0.42;
 /** Marker radius (unscaled); badge sits at top-right rim and is enclosed by MARKER_COLLISION_R. */
 export const MARKER_R = 3.0;
 export const MARKER_BADGE_R = 2.1;
+export const MARKER_BADGE_OFFSET = MARKER_R * 0.72;
 export const MARKER_COLLISION_R = MARKER_R + 2.3;
 
 const textW = (t: string): number => t.length * CHAR;
@@ -173,8 +174,53 @@ export function layoutBattleLabels(geom: BoardGeom, battles: readonly BattleEven
 
   const markerCircleOf = (b: BattleEvent): { p: { x: number; y: number }; circle: Circle } => {
     const s = geom.shards[b.shard] as ShardGeom;
-    const p = markerPos(s);
-    return { p, circle: { x: p.x, y: p.y, r: MARKER_COLLISION_R * o.scale } };
+    const badgeDx = MARKER_BADGE_OFFSET * o.scale;
+    const badgeDy = -MARKER_BADGE_OFFSET * o.scale;
+    const mr = MARKER_R * o.scale;
+    const br = MARKER_BADGE_R * o.scale;
+    let best = markerPos(s);
+    let bestClear = -Infinity;
+    const angles = Array.from({ length: 16 }, (_, i) => -Math.PI / 4 + (i * Math.PI) / 8);
+    searchMarker: for (const mult of [1.05, 1.25]) {
+      const dist = s.r * mult;
+      for (const a of angles) {
+        const mx = s.c.x + Math.cos(a) * dist;
+        const my = s.c.y + Math.sin(a) * dist;
+        const bx = mx + badgeDx;
+        const by = my + badgeDy;
+        let clear = Math.min(
+          o.halfX - 0.5 - (mx + mr),
+          mx - mr + o.halfX - 0.5,
+          o.halfY - 0.5 - (my + mr),
+          my - mr + o.halfY - 0.5,
+          o.halfX - 0.5 - (bx + br),
+          bx - br + o.halfX - 0.5,
+          o.halfY - 0.5 - (by + br),
+          by - br + o.halfY - 0.5,
+        );
+        for (const other of geom.shards) {
+          if (other.id === s.id) {
+            clear = Math.min(
+              clear,
+              Math.hypot(bx - s.c.x, by - s.c.y) - (br + s.r * 0.55),
+              Math.hypot(mx - s.c.x, my - s.c.y) - (mr + s.r * 0.45),
+            );
+          } else {
+            clear = Math.min(
+              clear,
+              Math.hypot(bx - other.c.x, by - other.c.y) - (br + other.r * 0.8),
+              Math.hypot(mx - other.c.x, my - other.c.y) - (mr + other.r * 0.72),
+            );
+          }
+        }
+        if (clear > bestClear) {
+          bestClear = clear;
+          best = { x: mx, y: my };
+        }
+        if (clear >= 0) break searchMarker;
+      }
+    }
+    return { p: best, circle: { x: best.x, y: best.y, r: MARKER_COLLISION_R * o.scale } };
   };
 
   const demoteToMarker = (initial: BattleEvent): void => {

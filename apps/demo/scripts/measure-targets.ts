@@ -201,10 +201,11 @@ try {
       failures.push(
         `playback: tapping sub-${MIN}px battle ${firstSmall.kind} on shard ${firstSmall.shard} (${firstSmall.w.toFixed(1)}x${firstSmall.h.toFixed(1)} px) opened a battle note`,
       );
+    } else {
+      log(
+        `battle labels on map (360 px): ${chipInfo.length} total, real tap on sub-${MIN}px label (shard ${firstSmall.shard}) opened no note (All battles list provides >= ${MIN} px targets)`,
+      );
     }
-    log(
-      `battle labels on map (360 px): ${chipInfo.length} total, real tap on sub-${MIN}px label (shard ${firstSmall.shard}) opened no note (All battles list provides >= ${MIN} px targets)`,
-    );
   } else {
     log(`battle labels on map (360 px): ${chipInfo.length} total, all >= ${MIN} px`);
   }

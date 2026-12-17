@@ -75,5 +75,12 @@ describe('glossary consistency against RULES.md Terms (T056)', () => {
         assert.equal(re.test(text), false, `${file} failed glossary check (${why}): matched ${re}`);
       }
     }
+
+    // Exact Adrift explanation wording in OrderTray (round-3 #6).
+    const orderTrayText = visibleStrings('OrderTray.svelte', readFileSync(join(srcDir, 'OrderTray.svelte'), 'utf8'));
+    assert.ok(
+      /You are Adrift:\s+you hold no shard\. Tap a highlighted shard to Rekindle your/.test(orderTrayText),
+      'OrderTray.svelte must use the exact Adrift wording ("You are Adrift: you hold no shard. Tap a highlighted shard to Rekindle your ...")',
+    );
   });
 });

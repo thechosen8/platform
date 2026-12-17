@@ -2,9 +2,16 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createMatch } from '@chosen8/conquest-rules';
 import type { BattleEvent } from '@chosen8/conquest-rules';
-import { BUSY_TIDES_SEED, extractBusyTides, playTide1Battles } from '../../../../tools/sim/conquest/busy-tides.ts';
+import { BUSY_TIDES_SEED, extractBusyTides, playTideBattles } from '../../../../tools/sim/conquest/busy-tides.ts';
 import { buildGeometry } from '../src/geometry.ts';
-import { MARKER_COLLISION_R, layoutBattleLabels, orderBattles } from '../src/labels.ts';
+import {
+  MARKER_BADGE_OFFSET,
+  MARKER_BADGE_R,
+  MARKER_COLLISION_R,
+  MARKER_R,
+  layoutBattleLabels,
+  orderBattles,
+} from '../src/labels.ts';
 import { renderComponent } from './render.ts';
 
 function makeBattle(shard: number, winnerSeat: number, loserSeat: number, captured = true): BattleEvent {
@@ -98,13 +105,50 @@ describe('battle result labels and numbered-marker fallback (T037)', () => {
     }
   });
 
-  it('never throws and keeps zero label-marker overlaps on crowded synthetic and reproducing seeds (Findings 1 & 2)', () => {
-    // Reproducing seeds from round-2 review (285, 292, 371, 373, 377, 455, 575, 603).
-    for (const seed of [285, 292, 371, 373, 377, 455, 575, 603]) {
-      const { after, battles } = playTide1Battles(seed);
-      const geom = buildGeometry(after.map, after.seed, 3);
-      const placed = layoutBattleLabels(geom, battles, { me: 3, compactOthers: false, scale: 1, halfX: 100, halfY: 100 });
-      assert.equal(placed.length, battles.length);
+  it('never throws and keeps zero label-marker or badge-spark overlaps on real sweep seeds & phone scale 1.8 (Findings 1, 2 & round-3 #1, #4)', () => {
+    // Real crashing combinations from the 143,982-layout sweep.
+    const crashCases: Array<[number, number, number]> = [
+      [137, 6, 5],
+      [203, 2, 5],
+      [285, 2, 3],
+      [455, 1, 3],
+      [575, 12, 0],
+      [603, 8, 0],
+    ];
+    for (const [seed, tide, me] of crashCases) {
+      const { after, battles } = playTideBattles(seed, tide);
+      const geom = buildGeometry(after.map, after.seed, me);
+      for (const opts of [
+        { me, compactOthers: false, scale: 1, halfX: 100, halfY: 100 },
+        { me, compactOthers: true, scale: 1.8, halfX: 100, halfY: 100 },
+      ]) {
+        const placed = layoutBattleLabels(geom, battles, opts);
+        assert.equal(placed.length, battles.length);
+        const fulls = placed.filter((c) => c.full);
+        const markers = placed.filter((c) => !c.full);
+        for (const a of fulls) {
+          const ax0 = a.x - (a.w * a.scale) / 2;
+          const ax1 = a.x + (a.w * a.scale) / 2;
+          const ay0 = a.y - (a.h * a.scale) / 2;
+          const ay1 = a.y + (a.h * a.scale) / 2;
+          for (const m of markers) {
+            const nx = Math.max(ax0, Math.min(m.x, ax1));
+            const ny = Math.max(ay0, Math.min(m.y, ay1));
+            assert.ok(
+              Math.hypot(nx - m.x, ny - m.y) >= MARKER_COLLISION_R * m.scale - 0.01,
+              `seed ${seed} T${tide} me=${me} compact=${opts.compactOthers}: label ${a.index} overlaps marker ${m.index}`,
+            );
+          }
+        }
+      }
+    }
+
+    // Phone compact mode (scale 1.8) over 25 seeds: zero full-label-over-marker overlaps AND
+    // marker badges stay clear of neighbouring shards' spark numbers (round-3 #1 & #4).
+    for (let seed = 1; seed <= 25; seed++) {
+      const { after, battles } = playTideBattles(seed, 1);
+      const geom = buildGeometry(after.map, after.seed, 0);
+      const placed = layoutBattleLabels(geom, battles, { me: 0, compactOthers: true, scale: 1.8, halfX: 100, halfY: 100 });
       const fulls = placed.filter((c) => c.full);
       const markers = placed.filter((c) => !c.full);
       for (const a of fulls) {
@@ -115,7 +159,23 @@ describe('battle result labels and numbered-marker fallback (T037)', () => {
         for (const m of markers) {
           const nx = Math.max(ax0, Math.min(m.x, ax1));
           const ny = Math.max(ay0, Math.min(m.y, ay1));
-          assert.ok(Math.hypot(nx - m.x, ny - m.y) >= MARKER_COLLISION_R * m.scale - 0.01, `seed ${seed}: label ${a.index} overlaps marker ${m.index}`);
+          assert.ok(
+            Math.hypot(nx - m.x, ny - m.y) >= MARKER_COLLISION_R * m.scale - 0.01,
+            `phone seed ${seed}: full label ${a.index} overlaps pre-placed marker ${m.index}`,
+          );
+        }
+      }
+      for (const m of markers) {
+        const bx = m.x + MARKER_BADGE_OFFSET * m.scale;
+        const by = m.y - MARKER_BADGE_OFFSET * m.scale;
+        const br = MARKER_BADGE_R * m.scale;
+        for (const other of geom.shards) {
+          if (other.id === m.battle.shard) continue;
+          const dist = Math.hypot(bx - other.c.x, by - other.c.y);
+          assert.ok(
+            dist >= br + other.r * 0.75 - 0.05,
+            `phone seed ${seed}: marker ${m.index} badge on shard ${m.battle.shard} overlaps shard ${other.id} spark number (dist=${dist.toFixed(2)})`,
+          );
         }
       }
     }
@@ -142,13 +202,33 @@ describe('battle result labels and numbered-marker fallback (T037)', () => {
     }
   });
 
-  it('renders markers with distinct shapes for took vs held, winner sigil + number, and matches PlaybackBar list order 1..N (Findings 4, 8 & 14)', async () => {
+  it('renders per-marker shapes for took, held and tie, keeps badge inside MARKER_COLLISION_R, and matches PlaybackBar legend & list 1..N (round-3 #1, #2, #3)', async () => {
     const state = createMatch(2027);
-    const battles = [makeBattle(20, 4, 5, false), makeBattle(0, 0, 1, true), makeBattle(10, 2, 3, true)];
+    const tieBattle: BattleEvent = {
+      type: 'battle',
+      step: 'battle',
+      shard: 30,
+      ownerBefore: 6,
+      ownerAfter: 6,
+      sparksBefore: 3,
+      sparksAfter: 0,
+      braced: false,
+      captured: false,
+      tie: true,
+      ownerTied: true,
+      winner: null,
+      runnerUpStrength: 4,
+      defenderCapped: false,
+      forces: [
+        { seat: 6, role: 'defender', sparks: 3, footing: 1, braceBonus: 0, strength: 4, result: 'tied' },
+        { seat: 7, role: 'attacker', sparks: 4, footing: 0, braceBonus: 0, strength: 4, result: 'tied' },
+      ],
+    };
+    const battles = [makeBattle(20, 4, 5, false), makeBattle(0, 0, 1, true), makeBattle(10, 2, 3, true), tieBattle];
     const ordered = orderBattles(battles, 0);
     assert.deepEqual(
       ordered.map((b) => b.shard),
-      [0, 10, 20],
+      [0, 10, 20, 30],
     );
 
     const boardHtml = await renderComponent('Board', {
@@ -161,17 +241,47 @@ describe('battle result labels and numbered-marker fallback (T037)', () => {
       chipsLive: true,
       fit: 'width',
     });
-    // Entry 1 (player's full label) has class chip-num with "1"; markers 2 (took -> polygon diamond) and 3 (held -> circle) carry distinct shapes + sigils + numbers.
+    // Extract each rendered battle <g> element by shard id so swapping shapes between markers fails.
+    const chipChunks = boardHtml.split('<g class="chip ');
+    const chipGroup = (shardId: number): string => {
+      const found = chipChunks.find((chunk) => chunk.includes(`data-battle-shard="${shardId}"`));
+      assert.ok(found, `missing rendered battle group for shard ${shardId}`);
+      return found;
+    };
+    // Entry 1 (player's full label)
     assert.ok(boardHtml.includes('data-battle-shard="0" data-battle-index="1" data-chip="full" data-interactive="false"'), boardHtml);
     assert.ok(/class="chip-num[^"]*"[^>]*>1<\/text>/.test(boardHtml), 'full label 1 must render its number "1"');
-    assert.ok(boardHtml.includes('data-battle-shard="10" data-battle-index="2" data-chip="marker" data-interactive="false"'), boardHtml);
-    assert.ok(boardHtml.includes('data-battle-shard="20" data-battle-index="3" data-chip="marker" data-interactive="false"'), boardHtml);
-    assert.ok(boardHtml.includes('class="marker-bg marker-took'), 'took marker must use diamond polygon shape (FR-016)');
-    assert.ok(boardHtml.includes('<circle class="marker-bg'), 'held marker must use circle shape (FR-016)');
-    assert.ok(boardHtml.includes('>2</text>') && boardHtml.includes('>3</text>'), boardHtml);
-    // Marker for seat 2 (crescent) and seat 4 (peak) must render Sigil SVG <path> elements.
-    const markerSlice = boardHtml.slice(boardHtml.indexOf('data-battle-shard="10"'));
-    assert.ok(markerSlice.includes('<path '), 'markers must render the winner sigil');
+    // Entry 2 (took marker): diamond <polygon class="marker-bg marker-took">, no <circle class="marker-bg>, carries sigil <path> and badge "2".
+    const tookGroup = chipGroup(10);
+    assert.ok(tookGroup.includes('data-battle-index="2" data-chip="marker"'));
+    assert.ok(tookGroup.includes('<polygon class="marker-bg marker-took'), 'took marker must render diamond polygon');
+    assert.equal(tookGroup.includes('<circle class="marker-bg'), false, 'took marker must not render circle bg');
+    assert.ok(tookGroup.includes('<path '), 'took marker must render winner sigil');
+    assert.ok(tookGroup.includes('>2</text>'));
+    // Entry 3 (held marker): <circle class="marker-bg>, no marker-took polygon, carries sigil <path> and badge "3".
+    const heldGroup = chipGroup(20);
+    assert.ok(heldGroup.includes('data-battle-index="3" data-chip="marker"'));
+    assert.ok(heldGroup.includes('<circle class="marker-bg'), 'held marker must render circle');
+    assert.equal(heldGroup.includes('marker-took'), false, 'held marker must not render took diamond');
+    assert.ok(heldGroup.includes('<path '), 'held marker must render winner sigil');
+    assert.ok(heldGroup.includes('>3</text>'));
+    // Entry 4 (tie marker): <circle class="marker-bg> + "=" glyph + badge "4".
+    const tieGroup = chipGroup(30);
+    assert.ok(tieGroup.includes('data-battle-index="4" data-chip="marker"'));
+    assert.ok(tieGroup.includes('<circle class="marker-bg'), 'tie marker must render circle');
+    assert.ok(/class="marker-tie[^"]*"[^>]*>=<\/text>/.test(tieGroup), 'tie marker must render "=" glyph');
+    assert.ok(tieGroup.includes('>4</text>'));
+
+    // Verify rendered badge furthest reach is <= MARKER_COLLISION_R (round-3 #1).
+    const badgePos = /class="marker-badge[^"]*"\s+transform="translate\(([-\d.]+)\s+([-\d.]+)\)"/.exec(tookGroup);
+    const badgeRad = /class="marker-badge-bg[^"]*"\s+r="([\d.]+)"/.exec(tookGroup);
+    assert.ok(badgePos && badgeRad, 'marker badge transform and radius must be present in SVG');
+    const reach = Math.hypot(Number(badgePos[1]), Number(badgePos[2])) + Number(badgeRad[1]);
+    assert.ok(
+      reach <= MARKER_COLLISION_R + 0.001,
+      `rendered marker badge reach ${reach.toFixed(3)} exceeds MARKER_COLLISION_R (${MARKER_COLLISION_R})`,
+    );
+    assert.ok(MARKER_R < MARKER_COLLISION_R);
 
     const barHtml = await renderComponent('PlaybackBar', {
       session: {
@@ -227,9 +337,12 @@ describe('battle result labels and numbered-marker fallback (T037)', () => {
     }));
     assert.deepEqual(
       listItems.map((x) => x.n),
-      [1, 2, 3],
+      [1, 2, 3, 4],
       'All battles list must be numbered 1..N without off-by-one',
     );
     assert.ok(listItems[0]?.text.startsWith('You took'), `item 1 should be player battle, got "${listItems[0]?.text}"`);
+    // PlaybackBar legend matches map shapes (round-3 #2).
+    assert.ok(barHtml.includes('class="ring took'), 'legend must render took diamond class');
+    assert.ok(/<i class="ring tie[^"]*"[^>]*>=<\/i>/.test(barHtml), 'legend must show "=" inside tie icon');
   });
 });

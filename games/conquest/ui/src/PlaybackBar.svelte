@@ -56,9 +56,9 @@
       {#if battles.length}
         <p class="legend">
           <span class="key"><i class="mini-chip took"><Sigil seat={1} standalone size={12} /> took <Sigil seat={4} standalone size={12} /> <b>· 3 left</b></i> winner, losers, sparks left</span>
-          <span class="key"><i class="ring took"></i>changed hands</span>
-          <span class="key"><i class="ring"></i>held</span>
-          <span class="key"><i class="ring tie"></i>tie</span>
+          <span class="key"><i class="ring took" aria-hidden="true"></i>changed hands</span>
+          <span class="key"><i class="ring" aria-hidden="true"></i>held</span>
+          <span class="key"><i class="ring tie" aria-hidden="true">=</i>tie</span>
           <span class="tip tip-desktop">{session.held ? 'Paused while the note is open.' : 'Tap or hover a result for the full story.'}</span>
           <span class="tip tip-phone">Open All battles below for every battle sentence.</span>
         </p>
@@ -188,18 +188,32 @@
     color: var(--gold);
   }
   .ring {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 12px;
     height: 12px;
     border-radius: 50%;
     background: #120f26;
     border: 1.5px solid #fff;
+    font-style: normal;
+  }
+  .ring.took {
+    width: 10px;
+    height: 10px;
+    border-radius: 1px;
+    transform: rotate(45deg);
+    border-color: var(--gold);
   }
   .took {
     border-color: var(--gold);
   }
   .ring.tie {
     border-style: dashed;
+    font-weight: 700;
+    font-size: 0.68rem;
+    line-height: 1;
+    color: #fff;
   }
   .tip {
     color: var(--text-3);

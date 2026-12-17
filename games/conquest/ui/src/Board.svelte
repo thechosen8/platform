@@ -15,7 +15,7 @@
   import type { PlaybackStep } from './playback.ts';
   import type { BellForecast, BellPhase } from './types.ts';
   import { battleSentence, shardLabel } from './describe.ts';
-  import { CHIP_FONT, MARKER_BADGE_R, MARKER_R, layoutBattleLabels } from './labels.ts';
+  import { CHIP_FONT, MARKER_BADGE_OFFSET, MARKER_BADGE_R, MARKER_R, layoutBattleLabels } from './labels.ts';
   import type { BattleLabelLayout } from './labels.ts';
   import Sigil from './Sigil.svelte';
 
@@ -802,7 +802,7 @@
             {:else}
               <Sigil seat={c.winner} size={3.2} />
             {/if}
-            <g class="marker-badge" transform="translate({fmt(MARKER_R * 0.72)} {fmt(-MARKER_R * 0.72)})">
+            <g class="marker-badge" transform="translate({fmt(MARKER_BADGE_OFFSET)} {fmt(-MARKER_BADGE_OFFSET)})">
               <circle class="marker-badge-bg" r={MARKER_BADGE_R} />
               <text class="marker-num" y="0.15">{c.index}</text>
             </g>
