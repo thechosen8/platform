@@ -1,0 +1,209 @@
+// The match driver (tasks T029): whole matches through the real host with simulated time.
+// The file runs unchanged under Vitest on Node and under `bun test`.
+import { checkConfig, checkOutcome } from '@chosen8/engine';
+import type { GameEntry } from '@chosen8/engine';
+import { refbid, refbidTable } from '@chosen8/refbid-rules';
+import type { RefbidEvent, RefbidTypes, RefbidView } from '@chosen8/refbid-rules';
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_SETTINGS, DriverError, START_TIME, matchConfig, messagesFor, playMatch, resumeMatch, stateHash } from '../src/index.ts';
+import type { Script } from '../src/index.ts';
+import { neverEnds } from './broken-games/never-ends.ts';
+import { refbidEntry } from './tables.ts';
+
+const SEED = '5eed00112233445566778899aabbccddeeff00112233445566778899aabbccdd';   // made up
+
+/** A script that bids the lowest card in the hand it is shown, and keeps every view it was given. */
+function lowestCard(seen: RefbidView[] = []): Script<RefbidTypes> {
+  return (view) => {
+    seen.push(view);
+    return view.hand === null || view.hand.length === 0 ? null : { bid: view.hand[0]! };
+  };
+}
+
+describe('matchConfig', () => {
+  it('builds the seats and the options from one table, so they cannot disagree', () => {
+    const config = matchConfig(refbidEntry, { table: refbidTable('sequential', [0, 1, 0, 1]), seed: SEED });
+    expect(config.options).toEqual({ variant: 'sequential', teams: true });
+    expect(config.seats.map((seat) => [seat.seat, seat.team])).toEqual([[0, 0], [1, 1], [2, 0], [3, 1]]);
+    expect(checkConfig(refbidEntry, config)).toEqual({ ok: true });
+    expect(config.seed).toBe(SEED);
+    expect(config.standInBot).toBe('heuristic');
+    expect(config.clock).toEqual(refbid.clockPresets['standard']);
+    expect(config.settings).toEqual(DEFAULT_SETTINGS);
+
+    const free = matchConfig(refbidEntry, { table: refbidTable('sealed', 3), seed: SEED });
+    expect(free.options).toEqual({ variant: 'sealed', teams: false });
+    expect(free.seats.map((seat) => seat.team)).toEqual([null, null, null]);
+  });
+
+  it('seats the entry\'s bots in turn, a named bot where asked, and a human where a script plays', () => {
+    const table = refbidTable('sealed', 4);
+    expect(matchConfig(refbidEntry, { table, seed: SEED }).seats.map((seat) => seat.occupant)).toEqual([
+      { kind: 'bot', bot: 'random' }, { kind: 'bot', bot: 'heuristic' }, { kind: 'bot', bot: 'random' }, { kind: 'bot', bot: 'heuristic' },
+    ]);
+    const mixed = matchConfig(refbidEntry, { table, seed: SEED, bots: ['heuristic'], scripts: { 2: lowestCard() } });
+    expect(mixed.seats.map((seat) => seat.occupant)).toEqual([
+      { kind: 'bot', bot: 'heuristic' }, { kind: 'bot', bot: 'heuristic' }, { kind: 'human' }, { kind: 'bot', bot: 'heuristic' },
+    ]);
+  });
+
+  it('refuses a table the game or the engine refuses, before any match starts', () => {
+    const wrongOptions = { label: 'wrong', options: { variant: 'open', teams: false } as never, teams: [null, null] };
+    expect(() => matchConfig(refbidEntry, { table: wrongOptions, seed: SEED })).toThrow(DriverError);
+    expect(() => matchConfig(refbidEntry, { table: refbidTable('sealed', 9), seed: SEED })).toThrow(/CONFIG_SEATS/);
+    expect(() => matchConfig(refbidEntry, { table: refbidTable('sealed', 2), seed: 'abc' })).toThrow(/CONFIG_SEED/);
+    expect(() => matchConfig(refbidEntry, { table: refbidTable('sealed', 2), seed: SEED, bots: ['nobody'] })).toThrow(/CONFIG_BOTS/);
+  });
+});
+
+describe('playMatch', () => {
+  it('plays a bots-only match to the end through the host and records all of it', () => {
+    for (const table of [refbidTable('sealed', 2), refbidTable('sequential', 5), refbidTable('sealed', [0, 0, 1, 1, 2, 2, 3, 3])]) {
+      const run = playMatch(refbidEntry, { table, seed: SEED, settings: { snapshotEvery: 5 } });
+      const steps = refbid.maxSteps({ seats: run.config.seats, options: run.config.options });
+      expect(run.limit).toBe(steps);
+      expect(run.end.how).toBe('finished');
+      if (run.end.how !== 'finished') continue;
+      expect(run.end.result.end).toBe('complete');
+      expect(run.end.result.step).toBe(steps);
+      expect(checkOutcome(run.end.result.outcome, run.config.seats)).toEqual({ ok: true });
+      expect(run.end.result.seats.map((seat) => seat.incidents)).toEqual(table.teams.map(() => 0));
+
+      // Step records without gaps; one state and one list of events for each; snapshots when due.
+      expect(run.steps.map((record) => record.step)).toEqual(Array.from({ length: steps }, (_, index) => index + 1));
+      expect(run.states).toHaveLength(steps + 1);
+      expect(run.events).toHaveLength(steps);
+      expect(run.states[steps]).toBe(run.host.state);
+      expect(refbid.decision(run.states[steps]!)).toBeNull();
+      expect(run.snapshots.map((snapshot) => snapshot.step)).toEqual(Array.from({ length: Math.floor(steps / 5) + 1 }, (_, index) => index * 5));
+      for (const snapshot of run.snapshots) expect(snapshot.host.state).toBe(run.states[snapshot.step]);
+      expect(run.faults).toEqual([]);
+      expect(run.leaves).toEqual([]);
+    }
+  });
+
+  it('keeps time still while bots think: only the countdown moves the clock', () => {
+    const run = playMatch(refbidEntry, { table: refbidTable('sequential', 3), seed: SEED });
+    const opened = START_TIME + DEFAULT_SETTINGS.countdownMs;
+    expect(run.steps.every((record) => record.at === opened)).toBe(true);
+    expect(run.now).toBe(opened);
+    expect(run.end.how === 'finished' && run.end.result.at).toBe(opened);
+
+    const later = playMatch(refbidEntry, { table: refbidTable('sequential', 3), seed: SEED, startAt: 5_000, settings: { countdownMs: 0 } });
+    expect(later.now).toBe(5_000);
+    expect(later.states).toEqual(run.states);
+  });
+
+  it('is a function of its input: the same table and seed give the same match, another seed another', () => {
+    const table = refbidTable('sealed', 6);
+    const one = playMatch(refbidEntry, { table, seed: SEED });
+    const two = playMatch(refbidEntry, { table, seed: SEED });
+    expect(two.effects).toEqual(one.effects);
+    expect(two.states).toEqual(one.states);
+    const other = playMatch(refbidEntry, { table, seed: SEED.replace('5eed', 'feed') });
+    expect(other.states[0]).not.toEqual(one.states[0]);
+  });
+
+  it('gives the same hashes on Bun and on Node', () => {
+    // Pinned: a change here is a change in what refbid, the bots, the host or the hash produce.
+    const sealed = playMatch(refbidEntry, { table: refbidTable('sealed', 4), seed: SEED });
+    expect(stateHash(sealed.states[13])).toBe('PINNED_SEALED_STATE');
+    expect(stateHash({ steps: sealed.steps, events: sealed.events, end: sealed.end })).toBe('PINNED_SEALED_MATCH');
+    const sequential = playMatch(refbidEntry, { table: refbidTable('sequential', [0, 1, 2, 0, 1, 2]), seed: SEED });
+    expect(stateHash(sequential.states[78])).toBe('PINNED_SEQUENTIAL_STATE');
+    expect(stateHash({ steps: sequential.steps, events: sequential.events, end: sequential.end })).toBe('PINNED_SEQUENTIAL_MATCH');
+  });
+
+  it('lets a script play a seat and shows the test exactly what that seat was sent', () => {
+    const seen: RefbidView[] = [];
+    const run = playMatch(refbidEntry, { table: refbidTable('sequential', 3), seed: SEED, scripts: { 1: lowestCard(seen) } });
+    expect(run.end.how).toBe('finished');
+    expect(run.config.seats[1]!.occupant).toEqual({ kind: 'human' });
+
+    // The script was asked once for each of the seat's thirteen bids, with the seat's own view.
+    expect(seen).toHaveLength(13);
+    expect(seen.every((view) => view.seat === 1 && view.nextBidder === 1 && view.hand !== null)).toBe(true);
+    expect(run.steps.flatMap((record) => record.batch).filter((move) => move.seat === 1).map((move) => [move.action.bid, move.by]))
+      .toEqual(Array.from({ length: 13 }, (_, index) => [index + 1, 'player']));
+    expect(run.replies.filter((reply) => reply.seat === 1).every((reply) => reply.reply.ok)).toBe(true);
+
+    // What the seat was sent: its own views, and its own `card` events and nobody else's.
+    const mine = messagesFor(run, 1);
+    const views = mine.flatMap((msg) => (msg.t === 'step' ? [msg.view] : []));
+    expect(views.every((view) => view.seat === 1)).toBe(true);
+    expect(seen.every((view) => views.includes(view))).toBe(true);
+    const cards = mine.flatMap((msg) => (msg.t === 'step' ? msg.events : [])).filter((event: RefbidEvent) => event.type === 'card');
+    expect(cards).toHaveLength(13);
+    expect(cards.every((event) => event.type === 'card' && event.seat === 1)).toBe(true);
+    const watched = messagesFor(run, 'spectator').flatMap((msg) => (msg.t === 'step' ? msg.events : []));
+    expect(watched.some((event: RefbidEvent) => event.type === 'card')).toBe(false);
+    expect(watched.filter((event: RefbidEvent) => event.type === 'bid')).toHaveLength(39);
+  });
+
+  it('lets time pass when a script stays silent, so the host\'s own rules play the seat', () => {
+    const run = playMatch(refbidEntry, { table: refbidTable('sealed', 3), seed: SEED, scripts: { 0: () => null }, settings: { countdownMs: 0 } });
+    // The player never acted: a no-show after the turn time and the bank, and the stand-in plays on.
+    const clock = refbid.clockPresets['standard']!;
+    expect(run.leaves).toEqual([{ seat: 0, how: 'noShow', step: 0, at: START_TIME + clock.turnMs + clock.bankMs, acted: false }]);
+    // The only human left without ever acting, so the match ends without a result.
+    expect(run.end).toEqual({ how: 'aborted', reason: 'never-started', fault: null });
+    expect(run.steps).toEqual([]);
+  });
+
+  it('records a refused submission and a bot that fails, and the host\'s answer to each', () => {
+    const entry: GameEntry<RefbidTypes> = {
+      ...refbidEntry,
+      bots: { ...refbidEntry.bots, failing: { label: 'Failing', strength: 0, decide: () => { throw new Error('bot down'); } } },
+    };
+    const junk: Script<RefbidTypes> = (view, _seat, step) => (step === 0 ? { bid: 99 } : { bid: view.hand![0]! });
+    const run = playMatch(entry, { table: refbidTable('sealed', 3), seed: SEED, bots: ['failing'], scripts: { 2: junk }, settings: { countdownMs: 0 } });
+    expect(run.replies[0]).toEqual({ seat: 2, cmdId: 'kit-1', reply: { ok: false, code: 'ILLEGAL', reason: 'NO_SUCH_CARD', detail: { bid: 99 } } });
+    expect(run.botCalls[0]).toMatchObject({ step: 0, seat: 0, bot: 'failing', error: 'Error: bot down' });
+    // The failing bots are answered by the default action when their budget runs out: an incident each.
+    expect(run.steps[0]!.at).toBeGreaterThanOrEqual(START_TIME + DEFAULT_SETTINGS.botBudgetMs);
+    expect(run.steps[0]!.batch.filter((move) => move.seat !== 2).map((move) => [move.action.bid, move.by])).toEqual([[1, 'default'], [1, 'default']]);
+    expect(run.steps[0]!.seats.map((seat) => seat.incidents).slice(0, 2)).toEqual([1, 1]);
+  });
+
+  it('stops a match that is still running after maxSteps', () => {
+    const run = playMatch(neverEnds.entry, { table: refbidTable('sealed', 3), seed: SEED });
+    expect(run.end).toEqual({ how: 'step-limit' });
+    expect(run.steps).toHaveLength(13);
+    expect(run.host.phase).toBe('running');
+    expect(playMatch(neverEnds.entry, { table: refbidTable('sealed', 3), seed: SEED, maxSteps: 20 }).steps).toHaveLength(20);
+  });
+
+  it('reports a rules function that fails, with what it said', () => {
+    // A table built by hand whose option and seats disagree: refbid's setup refuses it.
+    const run = playMatch(refbidEntry, { table: { label: 'disagreeing', options: { variant: 'sealed', teams: true }, teams: [null, null] }, seed: SEED });
+    expect(run.end.how).toBe('aborted');
+    expect(run.end.how === 'aborted' && run.end.reason).toBe('game-fault');
+    expect(run.end.how === 'aborted' && run.end.fault).toMatchObject({ fn: 'setup', step: 0 });
+    expect(run.faults[0]!.message).toContain('every seat needs a team');
+  });
+});
+
+describe('resumeMatch', () => {
+  it('restarts a match from a snapshot and the records after it, and plays it to the same end', () => {
+    const table = refbidTable('sequential', 4);
+    const straight = playMatch(refbidEntry, { table, seed: SEED, settings: { snapshotEvery: 10 } });
+    for (const [snapshot, kept] of [[0, 0], [0, 7], [2, 20], [2, 33], [5, 52]] as const) {
+      const resumed = resumeMatch(straight, { snapshot: straight.snapshots[snapshot]!, steps: kept });
+      expect(resumed.steps.map((record) => record.batch)).toEqual(straight.steps.map((record) => record.batch));
+      expect(resumed.states.slice(straight.snapshots[snapshot]!.step)).toEqual(straight.states.slice(straight.snapshots[snapshot]!.step));
+      expect(resumed.end.how).toBe('finished');
+      if (resumed.end.how !== 'finished' || straight.end.how !== 'finished') continue;
+      expect({ ...resumed.end.result, at: 0 }).toEqual({ ...straight.end.result, at: 0 });
+    }
+  });
+
+  it('brings a scripted seat back after the restart', () => {
+    const table = refbidTable('sealed', 3);
+    const input = { table, seed: SEED, scripts: { 1: lowestCard() }, settings: { snapshotEvery: 4 } };
+    const straight = playMatch(refbidEntry, input);
+    const resumed = resumeMatch(straight, { snapshot: straight.snapshots[1]!, steps: 6 });
+    expect(resumed.leaves).toEqual([]);
+    expect(resumed.states[13]).toEqual(straight.states[13]);
+    expect(resumed.steps.slice(6).every((record) => record.batch[1]!.by === 'player')).toBe(true);
+  });
+});
