@@ -1,128 +1,193 @@
 #!/bin/sh
+# The restore drill: restores the newest backup into a scratch database, compares it with the
+# manifest, records the result and drops the scratch database.
+#
+# Every way out other than a pass goes through `fail`: a `drill_failed` line on stderr, the
+# scratch database dropped, and `drill-latest.json` saying `ok: false` with the reason. That
+# includes a manifest that cannot be read, a signal, and the time limit (BACKUP_TIMEOUT_SECONDS).
 set -eu
+set -o pipefail
 
-BACKUP_DIR="${BACKUP_DIR:-/backups}"
-PGHOST="${PGHOST:-postgres}"
-PGPORT="${PGPORT:-5432}"
-PGUSER="${PGUSER:-postgres}"
+. "$(dirname "$0")/lib.sh"
 
-if [ -z "${POSTGRES_PASSWORD:-}" ]; then
-  echo '{"level":"error","msg":"drill_failed","error":"Missing required environment variable: POSTGRES_PASSWORD"}' >&2
-  exit 1
-fi
-export PGPASSWORD="$POSTGRES_PASSWORD"
+# The script's own stderr, kept on fd 9: a signal can arrive while a tool runs with its stderr
+# sent to a private file, and the failure line must still reach the log.
+exec 9>&2
 
-RAN_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-RAN_STEM=$(echo "$RAN_AT" | tr -d ':')
-SCRATCH_DB="restore_drill_${RAN_STEM}"
+RAN_AT=$(now_iso)
+RAN_STEM=$(printf '%s' "$RAN_AT" | tr -d ':')
+# Lower-case letters, digits and underscores only, so the name needs no quoting anywhere.
+SCRATCH_DB="restore_drill_$(printf '%s' "$RAN_STEM" | tr -d 'TZ-')_$$"
+
+DONE=0
+FAILING=0
+WORK_DIR=""
+LOCK_DIR=""
+BACKUP_TS=""
+CHK_SUM=false
+CHK_SCHEMA=false
+CHK_ROWS=false
 
 write_result() {
-  backup_ts="$1"
-  ok_val="$2"
-  chk_sum="$3"
-  chk_schema="$4"
-  chk_rows="$5"
-  err_msg="$6"
+  # $1: ok (true or false), $2: the reason, empty on a pass
+  {
+    jq -n \
+      --arg ranAt "$RAN_AT" \
+      --arg backup "$BACKUP_TS" \
+      --argjson ok "$1" \
+      --argjson checksum "$CHK_SUM" \
+      --argjson schemaVersion "$CHK_SCHEMA" \
+      --argjson rowCounts "$CHK_ROWS" \
+      --arg error "$2" \
+      '{
+        ranAt: $ranAt,
+        backup: $backup,
+        ok: $ok,
+        checks: {checksum: $checksum, schemaVersion: $schemaVersion, rowCounts: $rowCounts},
+        error: (if $error == "" then null else $error end)
+      }' >"$BACKUP_DIR/.drill-latest.json.tmp"
+  } 2>/dev/null || return 1
+  cp "$BACKUP_DIR/.drill-latest.json.tmp" "$BACKUP_DIR/drill-$RAN_STEM.json" 2>/dev/null || true
+  mv "$BACKUP_DIR/.drill-latest.json.tmp" "$BACKUP_DIR/drill-latest.json" 2>/dev/null || return 1
+}
 
-  if [ -z "$err_msg" ]; then
-    err_json="null"
+drop_scratch() {
+  dropdb --maintenance-db="$(conninfo postgres)" --if-exists --force "$SCRATCH_DB" >/dev/null 2>&1 || true
+}
+
+clean_up() {
+  stop_children
+  drop_scratch
+  [ -z "$WORK_DIR" ] || rm -rf "$WORK_DIR" 2>/dev/null || true
+  rm -f "$BACKUP_DIR/.drill-latest.json.tmp" 2>/dev/null || true
+}
+
+# fail REASON [EXIT_CODE] [KEY VALUE]...: the extra pairs go on the failure line only.
+fail() {
+  FAILING=1
+  trap - EXIT
+  trap '' INT TERM
+  _reason="$1"
+  _code="${2:-1}"
+  if [ "$#" -ge 2 ]; then shift 2; else shift 1; fi
+  log_line error drill_failed error "$_reason" ranAt "$RAN_AT" backup "$BACKUP_TS" "$@" >&9 \
+    || printf '{"level":"error","msg":"drill_failed"}\n' >&9
+  clean_up
+  if ! write_result false "$_reason"; then
+    log_line error drill_result_not_recorded error "$_reason" >&9 || true
+  fi
+  release_lock
+  exit "$_code"
+}
+
+on_exit() {
+  if [ "$DONE" != "1" ] && [ "$FAILING" != "1" ]; then
+    fail unexpected_exit
+  fi
+}
+
+time_or() {
+  if [ "$2" = "124" ] || [ "$(now_epoch)" -ge "$DEADLINE" ]; then
+    printf 'time_limit_exceeded'
   else
-    err_json=$(jq -n --arg e "$err_msg" '$e')
+    printf '%s' "$1"
   fi
-
-  jq -n \
-    --arg ranAt "$RAN_AT" \
-    --arg backup "$backup_ts" \
-    --argjson ok "$ok_val" \
-    --argjson checksum "$chk_sum" \
-    --argjson schemaVersion "$chk_schema" \
-    --argjson rowCounts "$chk_rows" \
-    --argjson error "$err_json" \
-    '{
-      ranAt: $ranAt,
-      backup: $backup,
-      ok: $ok,
-      checks: {
-        checksum: $checksum,
-        schemaVersion: $schemaVersion,
-        rowCounts: $rowCounts
-      },
-      error: $error
-    }' > "${BACKUP_DIR}/drill-latest.json.tmp"
-
-  cp "${BACKUP_DIR}/drill-latest.json.tmp" "${BACKUP_DIR}/drill-${RAN_STEM}.json"
-  mv "${BACKUP_DIR}/drill-latest.json.tmp" "${BACKUP_DIR}/drill-latest.json"
 }
 
-cleanup() {
-  dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists --force "$SCRATCH_DB" >/dev/null 2>&1 || true
-}
-trap cleanup EXIT
-
-# Pick the newest backup manifest.
-LATEST_MANIFEST=""
-for m in $(ls -1r "${BACKUP_DIR}"/*.json 2>/dev/null || true); do
-  base=$(basename "$m")
-  case "$base" in
-    drill-*.json|backup-error.json) continue ;;
-  esac
-  LATEST_MANIFEST="$m"
-  break
-done
-
-if [ -z "$LATEST_MANIFEST" ]; then
-  write_result "" false false false false "no_backup_manifest_found"
-  echo '{"level":"error","msg":"drill_failed","error":"no_backup_manifest_found"}' >&2
+if ! take_lock drill drill.sh; then
+  # Another drill is at work and writes the result; this one changes nothing.
+  log_line error drill_failed error drill_already_running >&2
   exit 1
 fi
 
-TAKEN_AT=$(jq -r '.takenAt' "$LATEST_MANIFEST")
-DUMP_FILE=$(jq -r '.file' "$LATEST_MANIFEST")
-EXPECTED_SHA=$(jq -r '.sha256' "$LATEST_MANIFEST")
-EXPECTED_SCHEMA=$(jq -r '.schemaVersion // ""' "$LATEST_MANIFEST")
-DUMP_PATH="${BACKUP_DIR}/${DUMP_FILE}"
+# The shell runs an EXIT trap only on a normal exit, so the signals are trapped by name.
+trap on_exit EXIT
+trap 'fail interrupted 130' INT
+trap 'fail interrupted 143' TERM
 
-# 1. Checksum check
-if [ ! -f "$DUMP_PATH" ]; then
-  write_result "$TAKEN_AT" false false false false "dump_file_missing"
-  exit 1
-fi
-ACTUAL_SHA=$(sha256sum "$DUMP_PATH" | awk '{print $1}')
-if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-  write_result "$TAKEN_AT" false false false false "checksum_mismatch"
-  exit 1
-fi
+use_password || fail missing_POSTGRES_PASSWORD
+start_time_limit || fail invalid_BACKUP_TIMEOUT_SECONDS
 
-# 2. Restore into scratch database
-if ! createdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB"; then
-  write_result "$TAKEN_AT" false true false false "createdb_failed"
-  exit 1
-fi
+# The working folder of a drill that was killed outright. Only one drill runs at a time.
+rm -rf "${TMPDIR:-/tmp}"/c8-drill.work.* 2>/dev/null || true
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/c8-drill.work.XXXXXX") || fail work_dir_failed
+TOOL_ERR="$WORK_DIR/tool.err"
+TOOL_OUT="$WORK_DIR/tool.out"
 
-if ! pg_restore -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$SCRATCH_DB" --no-owner --no-privileges "$DUMP_PATH"; then
-  write_result "$TAKEN_AT" false true false false "pg_restore_failed"
-  exit 1
-fi
+# --- The newest backup, and a manifest that can be trusted ----------------------------------------
 
-# 3. Verify schemaVersion
-RESTORED_SCHEMA=$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$SCRATCH_DB" -X -At -c \
-  "SELECT COALESCE((SELECT hash FROM drizzle.__drizzle_migrations ORDER BY id DESC LIMIT 1), '');" 2>/dev/null || echo "")
+STEM=$(newest_stem)
+[ -n "$STEM" ] || fail no_backup_manifest_found
+MANIFEST="$BACKUP_DIR/$STEM.json"
+BACKUP_TS=$(jq -r 'if type == "object" and (.takenAt | type == "string") then .takenAt else "" end' "$MANIFEST" 2>/dev/null || true)
+manifest_valid "$STEM" || fail manifest_invalid
+EXPECTED_SHA=$(jq -r '.sha256' "$MANIFEST")
+EXPECTED_SCHEMA=$(jq -r '.schemaVersion' "$MANIFEST")
+DUMP_PATH="$BACKUP_DIR/$STEM.dump"
 
-if [ "$RESTORED_SCHEMA" != "$EXPECTED_SCHEMA" ]; then
-  write_result "$TAKEN_AT" false true false false "schema_version_mismatch"
-  exit 1
-fi
-
-# 4. Verify per-table rowCounts
-for tbl in $(jq -r '.rowCounts | keys[]' "$LATEST_MANIFEST"); do
-  expected_cnt=$(jq -r --arg t "$tbl" '.rowCounts[$t]' "$LATEST_MANIFEST")
-  actual_cnt=$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$SCRATCH_DB" -X -At -c \
-    "SELECT count(*) FROM public.\"${tbl}\";" 2>/dev/null || echo "-1")
-  if [ "$actual_cnt" != "$expected_cnt" ]; then
-    write_result "$TAKEN_AT" false true true false "row_count_mismatch:${tbl}"
-    exit 1
+# Scratch databases an earlier drill left when it was killed. Only one drill runs at a time.
+rc=0
+run_limited psql "$(conninfo postgres)" -X -q -At -v ON_ERROR_STOP=1 \
+  -c "SELECT datname FROM pg_database WHERE datname LIKE 'restore\\_drill\\_%' ORDER BY datname;" >"$TOOL_OUT" 2>"$TOOL_ERR" || rc=$?
+[ "$rc" = "0" ] || fail "$(time_or "$(classify_failure "$TOOL_ERR" database_unreachable)" "$rc")"
+while IFS= read -r _stale; do
+  [ -n "$_stale" ] || continue
+  if dropdb --maintenance-db="$(conninfo postgres)" --if-exists --force "$_stale" >/dev/null 2>&1; then
+    log_line info drill_stale_scratch_dropped database "$_stale"
   fi
-done
+done <"$TOOL_OUT"
 
-write_result "$TAKEN_AT" true true true true ""
-echo "{\"level\":\"info\",\"msg\":\"drill_passed\",\"ranAt\":\"${RAN_AT}\",\"backup\":\"${TAKEN_AT}\"}"
+# --- 1. Checksum ----------------------------------------------------------------------------------
+
+[ -f "$DUMP_PATH" ] || fail dump_file_missing
+ACTUAL_SHA=$(sha256sum "$DUMP_PATH" | awk '{print $1}') || fail dump_file_unreadable
+[ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || fail checksum_mismatch
+CHK_SUM=true
+
+# --- 2. Restore into the scratch database -------------------------------------------------------
+
+rc=0
+run_limited createdb --maintenance-db="$(conninfo postgres)" "$SCRATCH_DB" >/dev/null 2>"$TOOL_ERR" || rc=$?
+[ "$rc" = "0" ] || fail "$(time_or "$(classify_failure "$TOOL_ERR" createdb_failed)" "$rc")"
+
+rc=0
+run_limited pg_restore -d "$(conninfo "$SCRATCH_DB")" --no-owner --no-privileges --exit-on-error "$DUMP_PATH" >/dev/null 2>"$TOOL_ERR" || rc=$?
+[ "$rc" = "0" ] || fail "$(time_or "$(classify_failure "$TOOL_ERR" pg_restore_failed)" "$rc")"
+
+# --- 3. Schema version and row counts -----------------------------------------------------------
+
+rc=0
+printf '%s\n%s\n' "$SCHEMA_VERSION_SQL" "$ROW_COUNT_SQL" >"$WORK_DIR/verify.sql" || fail work_dir_failed
+run_limited psql "$(conninfo "$SCRATCH_DB")" -X -q -At -v ON_ERROR_STOP=1 -f "$WORK_DIR/verify.sql" >"$TOOL_OUT" 2>"$TOOL_ERR" || rc=$?
+[ "$rc" = "0" ] || fail "$(time_or "$(classify_failure "$TOOL_ERR" verification_query_failed)" "$rc")"
+
+RESTORED_SCHEMA=$(first_marked 'SCHEMA:' "$TOOL_OUT")
+[ "$RESTORED_SCHEMA" = "$EXPECTED_SCHEMA" ] || fail schema_version_mismatch
+CHK_SCHEMA=true
+
+ACTUAL_COUNTS=$(counts_from_output "$TOOL_OUT") || fail row_count_missing
+if ! jq -e --argjson actual "$ACTUAL_COUNTS" '.rowCounts == $actual' "$MANIFEST" >/dev/null 2>&1; then
+  DIFFERING=$(jq -r --argjson actual "$ACTUAL_COUNTS" '
+    .rowCounts as $expected
+    | [($expected | keys[]), ($actual | keys[])] | unique
+    | map(select(. as $t | $expected[$t] != $actual[$t])) | join(", ")
+  ' "$MANIFEST" 2>/dev/null || true)
+  fail row_count_mismatch 1 tables "$DIFFERING"
+fi
+CHK_ROWS=true
+
+# --- Passed ---------------------------------------------------------------------------------------
+
+clean_up
+WORK_DIR=""
+if ! write_result true ""; then
+  DONE=1
+  trap - EXIT INT TERM
+  log_line error drill_failed error drill_result_not_recorded ranAt "$RAN_AT" backup "$BACKUP_TS" >&2
+  release_lock
+  exit 1
+fi
+DONE=1
+trap - EXIT INT TERM
+release_lock
+log_line info drill_passed ranAt "$RAN_AT" backup "$BACKUP_TS"

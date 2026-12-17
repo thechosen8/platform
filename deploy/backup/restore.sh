@@ -1,5 +1,24 @@
 #!/bin/sh
+# Restores one listed backup into a database and checks it against the manifest.
+#
+#   /backup/restore.sh <takenAt> <target-db> [--force]
+#
+# The target must hold nothing outside the system schemas unless --force is given (FR-029). The
+# restore is one transaction: it is applied whole or not at all. `restore_completed` is printed
+# only after the schema version and the row count of every table match the manifest.
 set -eu
+set -o pipefail
+
+. "$(dirname "$0")/lib.sh"
+
+fail() {
+  # $1: reason, then optional KEY VALUE pairs for the failure line
+  _reason="$1"
+  shift 1
+  log_line error restore_failed error "$_reason" "$@" >&2 || printf '{"level":"error","msg":"restore_failed"}\n' >&2
+  [ -z "${WORK_DIR:-}" ] || rm -rf "$WORK_DIR" 2>/dev/null || true
+  exit 1
+}
 
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
   echo "Usage: /backup/restore.sh <takenAt> <target-db> [--force]" >&2
@@ -12,76 +31,76 @@ FORCE="false"
 if [ "${3:-}" = "--force" ]; then
   FORCE="true"
 elif [ "$#" -eq 3 ]; then
-  echo "Unknown option: $3" >&2
-  exit 1
+  fail unknown_option
 fi
 
-BACKUP_DIR="${BACKUP_DIR:-/backups}"
-PGHOST="${PGHOST:-postgres}"
-PGPORT="${PGPORT:-5432}"
-PGUSER="${PGUSER:-postgres}"
+use_password || fail missing_POSTGRES_PASSWORD
 
-if [ -z "${POSTGRES_PASSWORD:-}" ]; then
-  echo '{"level":"error","msg":"restore_failed","error":"Missing required environment variable: POSTGRES_PASSWORD"}' >&2
-  exit 1
-fi
-export PGPASSWORD="$POSTGRES_PASSWORD"
+STEM=$(printf '%s' "$TAKEN_AT" | tr -d ':')
+is_stem "$STEM" || fail invalid_takenAt
+MANIFEST="$BACKUP_DIR/$STEM.json"
+[ -f "$MANIFEST" ] || fail manifest_not_found takenAt "$TAKEN_AT"
+# A manifest that is not JSON, or has no row counts to check against, restores nothing.
+manifest_valid "$STEM" || fail manifest_invalid takenAt "$TAKEN_AT"
 
-STEM=$(echo "$TAKEN_AT" | tr -d ':')
-MANIFEST_PATH="${BACKUP_DIR}/${STEM}.json"
-if [ ! -f "$MANIFEST_PATH" ]; then
-  echo "Backup manifest not found for ${TAKEN_AT}" >&2
-  exit 1
-fi
+EXPECTED_SHA=$(jq -r '.sha256' "$MANIFEST")
+EXPECTED_SCHEMA=$(jq -r '.schemaVersion' "$MANIFEST")
+DUMP_PATH="$BACKUP_DIR/$STEM.dump"
+[ -f "$DUMP_PATH" ] || fail dump_file_missing takenAt "$TAKEN_AT"
+ACTUAL_SHA=$(sha256sum "$DUMP_PATH" | awk '{print $1}') || fail dump_file_unreadable
+[ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || fail checksum_mismatch takenAt "$TAKEN_AT"
 
-DUMP_FILE=$(jq -r '.file' "$MANIFEST_PATH")
-EXPECTED_SHA=$(jq -r '.sha256' "$MANIFEST_PATH")
-EXPECTED_SCHEMA=$(jq -r '.schemaVersion // ""' "$MANIFEST_PATH")
-DUMP_PATH="${BACKUP_DIR}/${DUMP_FILE}"
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/c8-restore.work.XXXXXX") || fail work_dir_failed
+TOOL_ERR="$WORK_DIR/tool.err"
+TOOL_OUT="$WORK_DIR/tool.out"
+trap 'rm -rf "$WORK_DIR" 2>/dev/null || true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-if [ ! -f "$DUMP_PATH" ]; then
-  echo "Backup dump file missing: ${DUMP_FILE}" >&2
-  exit 1
-fi
+# Anything at all outside the system schemas makes the target non-empty: tables, views,
+# sequences and indexes of every schema, not only `public`.
+RELATIONS=$(psql "$(conninfo "$TARGET_DB")" -X -q -At -v ON_ERROR_STOP=1 -c \
+  "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp%';" \
+  2>"$TOOL_ERR") || fail "$(classify_failure "$TOOL_ERR" target_unreachable)" targetDb "$TARGET_DB"
+is_whole_number "$RELATIONS" || fail target_unreachable targetDb "$TARGET_DB"
 
-ACTUAL_SHA=$(sha256sum "$DUMP_PATH" | awk '{print $1}')
-if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-  echo "Checksum mismatch for ${DUMP_FILE}" >&2
-  exit 1
-fi
-
-# Refuse to restore into a non-empty database unless --force is supplied (FR-029).
-EXISTING_TABLES=$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$TARGET_DB" -X -At -c \
-  "SELECT count(*) FROM pg_tables WHERE schemaname IN ('public', 'drizzle');")
-
-if [ "${EXISTING_TABLES:-0}" -gt 0 ] && [ "$FORCE" != "true" ]; then
-  echo "Refusing to restore into non-empty database '${TARGET_DB}' (${EXISTING_TABLES} tables exist). Pass --force to override." >&2
-  exit 1
+if [ "$RELATIONS" -gt 0 ] && [ "$FORCE" != "true" ]; then
+  fail target_not_empty targetDb "$TARGET_DB" relations "$RELATIONS" hint "pass --force to restore over it"
 fi
 
 if [ "$FORCE" = "true" ]; then
-  pg_restore -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$TARGET_DB" --clean --if-exists --no-owner --no-privileges "$DUMP_PATH"
+  pg_restore -d "$(conninfo "$TARGET_DB")" --single-transaction --clean --if-exists --no-owner --no-privileges "$DUMP_PATH" \
+    >/dev/null 2>"$TOOL_ERR" || fail "$(classify_failure "$TOOL_ERR" pg_restore_failed)" targetDb "$TARGET_DB"
 else
-  pg_restore -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$TARGET_DB" --no-owner --no-privileges "$DUMP_PATH"
+  pg_restore -d "$(conninfo "$TARGET_DB")" --single-transaction --no-owner --no-privileges "$DUMP_PATH" \
+    >/dev/null 2>"$TOOL_ERR" || fail "$(classify_failure "$TOOL_ERR" pg_restore_failed)" targetDb "$TARGET_DB"
 fi
 
-# Verify restored schemaVersion and per-table rowCounts match the manifest.
-RESTORED_SCHEMA=$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$TARGET_DB" -X -At -c \
-  "SELECT COALESCE((SELECT hash FROM drizzle.__drizzle_migrations ORDER BY id DESC LIMIT 1), '');" 2>/dev/null || echo "")
+# The restored schema version and the row count of every table, against the manifest.
+printf '%s\n%s\n' "$SCHEMA_VERSION_SQL" "$ROW_COUNT_SQL" >"$WORK_DIR/verify.sql" || fail work_dir_failed
+psql "$(conninfo "$TARGET_DB")" -X -q -At -v ON_ERROR_STOP=1 -f "$WORK_DIR/verify.sql" >"$TOOL_OUT" 2>"$TOOL_ERR" \
+  || fail "$(classify_failure "$TOOL_ERR" verification_query_failed)" targetDb "$TARGET_DB"
 
-if [ "$RESTORED_SCHEMA" != "$EXPECTED_SCHEMA" ]; then
-  echo "Schema version mismatch after restore: expected '${EXPECTED_SCHEMA}', got '${RESTORED_SCHEMA}'" >&2
-  exit 1
+RESTORED_SCHEMA=$(first_marked 'SCHEMA:' "$TOOL_OUT")
+[ "$RESTORED_SCHEMA" = "$EXPECTED_SCHEMA" ] || fail schema_version_mismatch targetDb "$TARGET_DB"
+
+ACTUAL_COUNTS=$(counts_from_output "$TOOL_OUT") || fail row_count_missing targetDb "$TARGET_DB"
+# With --force the target may keep tables the backup does not know; they are not the backup's to
+# count. Without it the target was empty, so the two sets of tables must be the same.
+if [ "$FORCE" = "true" ]; then
+  COMPARE='.rowCounts as $expected | ($actual | with_entries(select(.key as $t | $expected | has($t)))) == $expected'
+else
+  COMPARE='.rowCounts == $actual'
+fi
+if ! jq -e --argjson actual "$ACTUAL_COUNTS" "$COMPARE" "$MANIFEST" >/dev/null 2>&1; then
+  DIFFERING=$(jq -r --argjson actual "$ACTUAL_COUNTS" '
+    .rowCounts as $expected
+    | [($expected | keys[]), ($actual | keys[])] | unique
+    | map(select(. as $t | $expected[$t] != $actual[$t])) | join(", ")
+  ' "$MANIFEST" 2>/dev/null || true)
+  fail row_count_mismatch targetDb "$TARGET_DB" tables "$DIFFERING"
 fi
 
-for tbl in $(jq -r '.rowCounts | keys[]' "$MANIFEST_PATH"); do
-  expected_cnt=$(jq -r --arg t "$tbl" '.rowCounts[$t]' "$MANIFEST_PATH")
-  actual_cnt=$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$TARGET_DB" -X -At -c \
-    "SELECT count(*) FROM public.\"${tbl}\";")
-  if [ "$actual_cnt" != "$expected_cnt" ]; then
-    echo "Row count mismatch on table '${tbl}': expected ${expected_cnt}, got ${actual_cnt}" >&2
-    exit 1
-  fi
-done
-
-echo "{\"level\":\"info\",\"msg\":\"restore_completed\",\"takenAt\":\"${TAKEN_AT}\",\"targetDb\":\"${TARGET_DB}\",\"schemaVersion\":\"${RESTORED_SCHEMA}\"}"
+TABLES=$(jq '.rowCounts | length' "$MANIFEST")
+log_line info restore_completed takenAt "$TAKEN_AT" targetDb "$TARGET_DB" schemaVersion "$RESTORED_SCHEMA" tables "$TABLES"
