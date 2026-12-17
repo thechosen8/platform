@@ -10,6 +10,7 @@ Version numbers below are not verified. Every version is confirmed at install ti
 - **Rationale**: The reviewed plan names Bun workspaces. Installing with Bun and running on either runtime is the plan's stated model.
 - **Alternatives considered**: Keep npm workspaces (works today, but the plan chose Bun and keeping two lockfiles invites drift); pnpm (strict, fast, but a third tool for no requirement).
 - **Check at install time**: Bun's frozen-lockfile flag name; that `bun install` handles the existing Svelte/Vite demo without changes.
+- **Confirmed at install time (2026-12-17)**: Bun `1.4.5` (`bun install --frozen-lockfile`). Bun isolates workspace `node_modules`, so `apps/demo/scripts/verify.ts` checks `apps/demo/node_modules/vite/bin/vite.js` with fallback to root `node_modules`.
 
 ## R2. TypeScript configuration
 
@@ -17,6 +18,7 @@ Version numbers below are not verified. Every version is confirmed at install ti
 - **Rationale**: The existing code already uses these settings and `.ts` import specifiers that both Node 24 and Bun run directly. `erasableSyntaxOnly` keeps the code runnable without a build step on Node.
 - **Alternatives considered**: A bundling build step for the server (more moving parts, slower CI).
 - **Check at install time**: the repository currently declares TypeScript `^7.0.2`; confirm the exact version, that the Svelte checker in the demo works with it, and pin it exactly.
+- **Confirmed at install time (2026-12-17)**: Root pinned to `typescript@7.0.2`; `apps/demo` pinned to `typescript@6.0.3` for `svelte-check@4.8.1`.
 
 ## R3. Test runner
 
@@ -24,6 +26,7 @@ Version numbers below are not verified. Every version is confirmed at install ti
 - **Rationale**: The architecture draft specifies Vitest on Node plus server-as-subprocess on both runtimes. Rewriting the existing, passing conquest tests is not needed for this milestone (constitution VII: build nothing a spec does not ask for).
 - **Alternatives considered**: Bun's built-in test runner (would run tests only on Bun); Node's `node:test` everywhere (no watch UI, weaker mocking, but viable; rejected to follow the draft).
 - **Check at install time**: Vitest version and its worker-limit flag name.
+- **Confirmed at install time (2026-12-17)**: `vitest@5.1.2` with `test.maxWorkers: 2` in `packages/config/vitest.config.ts`. Root `bun run test` runs workspace `test` scripts sequentially (`packages/config/run-workspace-tests.ts`) so concurrent workspaces never exceed the two-worker cap.
 
 ## R4. Boundary enforcement
 
@@ -38,6 +41,7 @@ Version numbers below are not verified. Every version is confirmed at install ti
 - **Rationale**: Constitution VII and the plan: runtime-specific code in one adapter. The draft notes the Hono WebSocket helpers differ by runtime and must be verified.
 - **Alternatives considered**: Run only on Bun (no fallback, against the plan's risk note about a reported Bun WebSocket reconnect memory leak); run only on Node (gives up Bun's reported throughput advantage; the plan chose Bun in production).
 - **Check at install time**: current export names of Hono's Bun WebSocket helper and `@hono/node-ws`'s `createNodeWebSocket`.
+- **Confirmed at install time (2026-12-17)**: Pinned `hono@4.13.27` (instead of `5.0.3`) because `@hono/node-ws@1.3.2` declares `peerDependencies.hono: "^4.6.0"` and `hono@5` removed `hono/bun` into a separate `@hono/bun` package; `hono@4.13.27` keeps `upgradeWebSocket` and `websocket` built into `hono/bun` and satisfies both `@hono/node-server@2.1.13` and `@hono/node-ws@1.3.2`. Also pinned `ioredis@6.2.0`, `postgres@4.3.0`, `zod@4.6.7`, `@types/node@26.6.12`, `@types/bun@1.4.5`.
 
 ## R6. Container images and Compose layout
 

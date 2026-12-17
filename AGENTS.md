@@ -92,15 +92,15 @@ This repository is private and all rights are reserved. Never put a secret, a to
 
 ## Checks
 
-Run these locally and paste the commands and results into the PR. There is no CI yet (feature 001 adds it); until then the local run is the evidence.
+Run these locally with Bun (after `bun install --frozen-lockfile`) and paste the commands and results into the PR. There is no CI yet (feature 001 adds it); until then the local run is the evidence.
 
 | Command | What it proves |
 |---|---|
-| `npm test` | Rules and bot tests, including property tests over seeded bot-only matches |
-| `npm run typecheck` | TypeScript and Svelte checks |
-| `npm run demo:build` | The demo builds |
-| `npm run demo:verify` | Full matches through the real page in a headless browser, failing on any console error |
-| `npm run sim -- --matches 10000 --seed <n>` | The balance report; required for any rule or parameter change |
+| `bun run test` | Rules, bot and server tests, including property tests over seeded bot-only matches |
+| `bun run typecheck` | TypeScript and Svelte checks |
+| `bun run demo:build` | The demo builds |
+| `bun run demo:verify` | Full matches through the real page in a headless browser, failing on any console error |
+| `bun run sim -- --matches 10000 --seed <n>` | The balance report; required for any rule or parameter change |
 
 Run focused checks while developing and all of them before asking for review. Features add their own checks as they land (the Compose stack, both runtimes, the property kit); each feature's `quickstart.md` lists them.
 

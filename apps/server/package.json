@@ -9,7 +9,7 @@
     "start:bun": "bun src/main.ts",
     "start:node": "node src/main.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --config ../../packages/config/vitest.config.ts --passWithNoTests"
+    "test": "vitest run --config ../../packages/config/vitest.config.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.13",

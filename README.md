@@ -15,11 +15,11 @@ CHOSEN8 is a browser game platform where every table seats up to eight players: 
 
 ## Try the demo
 
-Requires Node.js 24 or newer.
+Requires Bun 1.4+ and Node.js 24 or newer.
 
 ```sh
-npm install
-npm run demo
+bun install
+bun run demo
 ```
 
 Then open http://127.0.0.1:5180. Press **Play** to lead a guild against seven bots, or **Watch a match** to see a whole match play itself in under a minute. **Suggest** fills in a bot's orders if you just want to click through.
@@ -28,12 +28,13 @@ Then open http://127.0.0.1:5180. Press **Play** to lead a guild against seven bo
 
 | Command | What it does |
 |---|---|
-| `npm test` | Rules and bot tests, including property tests over seeded bot-only matches |
-| `npm run typecheck` | TypeScript check of the packages and the demo |
-| `npm run sim` | 1,000 bot-only matches and a balance report (`-- --matches N --seed S`; `-- --sweep` compares rule variants) |
-| `npm run demo` | Demo on 127.0.0.1:5180 |
-| `npm run demo:build` | Production build of the demo |
-| `npm run demo:verify` | Plays full matches through the real page in headless Microsoft Edge and fails on any console error |
+| `bun run test` | All workspace test suites, run sequentially with at most two workers |
+| `bun run typecheck` | TypeScript check of the packages, server and demo |
+| `bun run boundaries` | Import boundary and runtime-global checks (configured in 001 story 2) |
+| `bun run sim` | 1,000 bot-only matches and a balance report (`-- --matches N --seed S`; `-- --sweep` compares rule variants) |
+| `bun run demo` | Demo on 127.0.0.1:5180 |
+| `bun run demo:build` | Production build of the demo |
+| `bun run demo:verify` | Plays full matches through the real page in headless Microsoft Edge and fails on any console error |
 
 ## Lanternreach in brief
 
@@ -81,7 +82,7 @@ With Claude Code opened in this folder, the Spec Kit commands are available as `
 
 ## Stack
 
-TypeScript throughout. Planned for the platform: Bun with Node as the maintained fallback, Hono, PostgreSQL with Drizzle, Redis, Better Auth, SvelteKit, and Docker Compose on a single VPS. Today's code needs only Node and npm.
+TypeScript throughout. Planned for the platform: Bun with Node as the maintained fallback, Hono, PostgreSQL with Drizzle, Redis, Better Auth, SvelteKit, and Docker Compose on a single VPS. Today's code uses Bun workspaces with Node 24 supported.
 
 ## Rights
 

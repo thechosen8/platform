@@ -11,7 +11,7 @@
   ],
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/server/tsconfig.json && bun run --filter @chosen8/demo check",
-    "test": "bun run --filter '*' --if-present test",
+    "test": "bun packages/config/run-workspace-tests.ts",
     "boundaries": "echo \"Boundaries check is configured in Story 2 (T025-T027).\"",
     "lint": "echo \"Lint check is configured in Story 2 (T026-T027).\"",
     "db:generate": "bun run --filter @chosen8/db db:generate",

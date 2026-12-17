@@ -40,6 +40,10 @@ export function createNodeAdapter(): RuntimeAdapter {
               port: info.port,
               close(): Promise<void> {
                 return new Promise<void>((resolveClose, rejectClose) => {
+                  for (const client of wss.clients) {
+                    client.terminate();
+                  }
+
                   wss.close(() => {
                     server.close((err) => {
                       if (err) {
@@ -48,6 +52,9 @@ export function createNodeAdapter(): RuntimeAdapter {
                         resolveClose();
                       }
                     });
+                    if ('closeAllConnections' in server && typeof server.closeAllConnections === 'function') {
+                      server.closeAllConnections();
+                    }
                   });
                 });
               },

@@ -7,8 +7,9 @@ export interface AppOptions {
 }
 
 /**
- * Builds the Hono HTTP application. Placeholder `/api/health` is replaced by
- * real database, cache and backup checks in Story 3 (T030) and Story 5 (T052).
+ * Builds the Hono HTTP application. Placeholder `/api/health` reports only
+ * verified fields until Story 3 (T030) and Story 5 (T052) wire database,
+ * cache and backup checks.
  */
 export function createApp(options: AppOptions): Hono {
   const app = new Hono();
@@ -20,16 +21,6 @@ export function createApp(options: AppOptions): Hono {
         status: 'ok',
         runtime: options.runtime,
         version,
-        checks: {
-          database: { ok: true, latencyMs: 0 },
-          cache: { ok: true, latencyMs: 0 },
-        },
-        backup: {
-          state: 'stale',
-          lastBackupAt: null,
-          lastDrillAt: null,
-          lastDrillOk: null,
-        },
       },
       200,
     );
