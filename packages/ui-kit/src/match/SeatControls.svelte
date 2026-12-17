@@ -15,50 +15,65 @@
     disabled?: boolean;
     /** The player asked for control back and the server accepted: it counts from the next decision. */
     reclaimed?: boolean;
+    /**
+     * Which part to show: the notices about the seat (with "take back control"), the "resign" control,
+     * or both. A page puts the notices above the board and "resign" below it.
+     */
+    part?: 'all' | 'notices' | 'resign';
     /** Whether the confirmation of "resign" is open when the component is first shown. */
     confirming?: boolean;
     onreclaim: () => void;
     onresign: () => void;
   }
-  let { info, over = false, disabled = false, reclaimed = false, confirming = false, onreclaim, onresign }: Props = $props();
+  let { info, over = false, disabled = false, reclaimed = false, part = 'all', confirming = false, onreclaim, onresign }: Props = $props();
+  const notices = $derived(part !== 'resign');
+  const resigning = $derived(part !== 'notices');
+  // Whether this part has anything to show; an empty box would still take its gap in a page's layout.
+  const shown = $derived(
+    info.left !== null ? notices : !over && (resigning || info.controller === 'autopilot'),
+  );
 
   // svelte-ignore state_referenced_locally
   let asking = $state(confirming);
 </script>
 
-<div class="own-seat" data-own-seat={info.left ?? info.controller}>
-  {#if info.left === 'resigned'}
-    <p class="notice" role="status" data-notice="resigned">
-      <Icon name="left" /> <span>You resigned. A bot plays your seat. You can keep watching.</span>
-    </p>
-  {:else if info.left !== null}
-    <p class="notice" role="status" data-notice="forfeited">
-      <Icon name="left" />
-      <span>{info.left === 'noShow' ? 'You made no first move in time.' : 'You were away too long.'} A bot plays your seat. You can keep watching.</span>
-    </p>
-  {:else if !over}
-    {#if info.controller === 'autopilot'}
-      <div class="notice" role="status" data-notice="autopilot">
-        <Icon name="autopilot" />
-        {#if reclaimed}
-          <span>You are back in control from the next decision.</span>
-        {:else}
-          <span>Your seat is on autopilot: you missed a decision, and a stand-in answers for you.</span>
-          <button type="button" {disabled} data-action="reclaim" onclick={onreclaim}>Take back control</button>
-        {/if}
-      </div>
+{#if shown}
+  <div class="own-seat" data-own-seat={info.left ?? info.controller} data-part={part}>
+    {#if info.left === 'resigned'}
+      <p class="notice" role="status" data-notice="resigned">
+        <Icon name="left" /> <span>You resigned. A bot plays your seat. You can keep watching.</span>
+      </p>
+    {:else if info.left !== null}
+      <p class="notice" role="status" data-notice="forfeited">
+        <Icon name="left" />
+        <span>{info.left === 'noShow' ? 'You made no first move in time.' : 'You were away too long.'} A bot plays your seat. You can keep watching.</span>
+      </p>
+    {:else if !over}
+      {#if notices && info.controller === 'autopilot'}
+        <div class="notice" role="status" data-notice="autopilot">
+          <Icon name="autopilot" />
+          {#if reclaimed}
+            <span>You are back in control from the next decision.</span>
+          {:else}
+            <span>Your seat is on autopilot: you missed a decision, and a stand-in answers for you.</span>
+            <button type="button" {disabled} data-action="reclaim" onclick={onreclaim}>Take back control</button>
+          {/if}
+        </div>
+      {/if}
+      {#if !resigning}
+        <!-- Shown by the other part. -->
+      {:else if asking}
+        <div class="confirm" role="group" aria-label="Resign from this match?">
+          <p>Resign from this match? A bot takes your seat and you are placed below everyone still playing. This cannot be undone.</p>
+          <button type="button" {disabled} data-action="resign-confirm" onclick={() => { asking = false; onresign(); }}>Yes, resign</button>
+          <button type="button" data-action="resign-cancel" onclick={() => (asking = false)}>Keep playing</button>
+        </div>
+      {:else}
+        <button type="button" class="quiet" {disabled} data-action="resign" onclick={() => (asking = true)}>Resign</button>
+      {/if}
     {/if}
-    {#if asking}
-      <div class="confirm" role="group" aria-label="Resign from this match?">
-        <p>Resign from this match? A bot takes your seat and you are placed below everyone still playing. This cannot be undone.</p>
-        <button type="button" {disabled} data-action="resign-confirm" onclick={() => { asking = false; onresign(); }}>Yes, resign</button>
-        <button type="button" data-action="resign-cancel" onclick={() => (asking = false)}>Keep playing</button>
-      </div>
-    {:else}
-      <button type="button" class="quiet" {disabled} data-action="resign" onclick={() => (asking = true)}>Resign</button>
-    {/if}
-  {/if}
-</div>
+  </div>
+{/if}
 
 <style>
   .own-seat {

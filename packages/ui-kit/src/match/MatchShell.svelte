@@ -173,7 +173,7 @@
           </div>
         {/if}
         {#if ownInfo !== undefined}
-          <SeatControls info={ownInfo} {over} disabled={!online} {reclaimed} onreclaim={reclaim} onresign={resign} />
+          <SeatControls part="notices" info={ownInfo} {over} disabled={!online} {reclaimed} onreclaim={reclaim} onresign={resign} />
         {/if}
         {#if seatNotice !== null}
           <p class="notice" role="alert" data-notice="seat-refusal">{seatNotice}</p>
@@ -206,6 +206,10 @@
             {refusal}
             onaction={act}
           />
+        {/if}
+        {#if ownInfo !== undefined && ownInfo.left === null && !over}
+          <!-- Below the board, away from the cards: leaving the match is the last thing on offer. -->
+          <SeatControls part="resign" info={ownInfo} {over} disabled={!online} onreclaim={reclaim} onresign={resign} />
         {/if}
       </section>
 
@@ -253,10 +257,6 @@
     gap: 0.5rem;
   }
 
-  .status:empty {
-    display: none;
-  }
-
   .seats {
     grid-area: seats;
   }
@@ -264,7 +264,7 @@
   .board {
     grid-area: board;
     display: grid;
-    gap: 0.5rem;
+    gap: 1rem;
     min-inline-size: 0;
   }
 

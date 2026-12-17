@@ -301,12 +301,22 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .who,
-  .status {
+  .who {
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.125rem 0.375rem;
+  }
+
+  /* The icon stays beside its words when they wrap on a narrow screen. */
+  .status {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 0.375rem;
+  }
+
+  .status :global(svg) {
+    margin-block-start: 0.25em;
   }
 
   .name {

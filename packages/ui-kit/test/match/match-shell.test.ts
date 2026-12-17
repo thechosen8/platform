@@ -169,7 +169,8 @@ describe('MatchShell: the match', () => {
     const socket = await h.open();
     socket.push({ t: 'match.sync', d: matchSync() });
     const markup = shell(h.connection, { board: null });
-    expect(text(elements(markup, 'section', /aria-label="Board"/)[0]!)).toBe('Loading the game…');
+    const [section] = elements(markup, 'section', /aria-label="Board"/);
+    expect(elements(section!, 'p', /role="status"/).map((line) => text(line))).toEqual(['Loading the game…']);
   });
 });
 
@@ -200,7 +201,12 @@ describe('MatchShell: a player\'s own seat (T043)', () => {
     const h = harness();
     const socket = await h.open();
     socket.push({ t: 'match.sync', d: matchSync() });
-    expect(attrs(shell(h.connection), 'data-action')).toEqual(['resign']);
+    const markup = shell(h.connection);
+    expect(attrs(markup, 'data-action')).toEqual(['resign']);
+    // It stands below the board, not above everything: the status section has no box for the seat.
+    expect(attrs(elements(markup, 'section', /aria-label="Match status"/)[0]!, 'data-own-seat')).toEqual([]);
+    const [section] = elements(markup, 'section', /aria-label="Board"/);
+    expect(section!.indexOf('data-action="resign"')).toBeGreaterThan(section!.indexOf('data-stub-board'));
   });
 
   it('shows a player on autopilot the notice and the "take back control" button', async () => {

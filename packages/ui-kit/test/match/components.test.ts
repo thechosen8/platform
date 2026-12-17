@@ -293,7 +293,7 @@ describe('ChatPanel (T060)', () => {
 });
 
 describe('SeatControls (T043)', () => {
-  const controls = (info: SeatInfo, change: Partial<{ over: boolean; reclaimed: boolean; confirming: boolean; disabled: boolean }> = {}): string =>
+  const controls = (info: SeatInfo, change: Partial<{ over: boolean; reclaimed: boolean; confirming: boolean; disabled: boolean; part: 'all' | 'notices' | 'resign' }> = {}): string =>
     html(SeatControls, { info, onreclaim: noop, onresign: noop, ...change });
   const playing: SeatInfo = { seat: 0, controller: 'human', connected: true, left: null };
 
@@ -336,6 +336,19 @@ describe('SeatControls (T043)', () => {
 
     expect(text(controls({ ...playing, controller: 'bot', left: 'noShow' }))).toBe('You made no first move in time. A bot plays your seat. You can keep watching.');
     expect(text(controls({ ...playing, controller: 'bot', left: 'resigned' }))).toBe('You resigned. A bot plays your seat. You can keep watching.');
+  });
+
+  it('can be shown in two parts: the notices in one place, "resign" in another', () => {
+    const autopilot: SeatInfo = { ...playing, controller: 'autopilot' };
+    expect(attrs(controls(autopilot, { part: 'notices' }), 'data-action')).toEqual(['reclaim']);
+    expect(attrs(controls(autopilot, { part: 'resign' }), 'data-action')).toEqual(['resign']);
+    expect(attrs(controls(autopilot), 'data-action')).toEqual(['reclaim', 'resign']);
+    // A part with nothing to say leaves no empty box behind.
+    expect(text(controls(playing, { part: 'notices' }))).toBe('');
+    expect(elements(controls(playing, { part: 'notices' }), 'div')).toHaveLength(0);
+    const left: SeatInfo = { ...playing, controller: 'bot', left: 'resigned' };
+    expect(elements(controls(left, { part: 'resign' }), 'div')).toHaveLength(0);
+    expect(text(controls(left, { part: 'notices' }))).toContain('You resigned.');
   });
 
   it('offers nothing once the match is over', () => {

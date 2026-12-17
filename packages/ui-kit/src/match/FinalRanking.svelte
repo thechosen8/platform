@@ -28,11 +28,13 @@
           <span class="number">{row.placeText}</span>
           {#if row.shared}<span class="shared">shared</span>{/if}
         </td>
-        <th scope="row" class="player">
-          <SeatSymbol seat={row.seat} />
-          <span class="name">{row.name}</span>
-          {#if row.bot}<span class="chip"><Icon name="bot" /> Bot</span>{/if}
-          {#if row.you}<span class="chip">You</span>{/if}
+        <th scope="row">
+          <span class="player">
+            <SeatSymbol seat={row.seat} />
+            <span class="name">{row.name}</span>
+            {#if row.bot}<span class="chip"><Icon name="bot" /> Bot</span>{/if}
+            {#if row.you}<span class="chip">You</span>{/if}
+          </span>
         </th>
       </tr>
     {/each}
@@ -59,9 +61,11 @@
     border-block-end: 1px solid;
     text-align: start;
     vertical-align: middle;
+    font-weight: 400;
   }
 
   thead th {
+    font-weight: 700;
     font-size: 0.875rem;
   }
 
@@ -86,7 +90,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.25rem 0.5rem;
-    font-weight: 400;
   }
 
   tr.you .name {
