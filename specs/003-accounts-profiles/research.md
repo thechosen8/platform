@@ -127,6 +127,8 @@ These settle what A1 to A7 left open. The data model, the contract and the task 
 
 ### D1. A guest is upgraded in place, and the library never deletes a guest
 
+Proven as decided by the T007 spike: see "The spike on D1 (T007)" below, and "After the review of PR #33" for the id-token form of the link, which is switched off.
+
 - **The upgrade changes the guest's own `user` row.** No second user is made and nothing is moved, so SC-001 holds by construction (R1's "upgrade the row in place").
   - Email and password: the platform route `POST /api/me/upgrade` (guest session only). It sets the email on the guest's row, clears `is_anonymous`, makes the credential account for the same user id with the library's server-side `setPassword` (A1), sets the chosen handle and the terms fields on the `profiles` row and clears `is_guest`, then sends the verification mail. The T007 spike proves these steps run in one transaction, or names the step that cannot and how a failure after it is undone.
   - Google and Discord: `POST /api/auth/link-social` from the guest session, with `account.accountLinking.allowDifferentEmails: true` because a guest's address is a placeholder (D5). After the link the platform clears `is_anonymous` and `is_guest`, and takes the provider's verified address for the user when no other user has it. When another user has it, the upgrade is refused (FR-019) and the link is not kept; the spike finds the hook that can refuse before the link is written.
@@ -167,6 +169,8 @@ The library has one lifetime for all sessions ("Also found", above). It is set t
 - Whether the notice to the old address on an email change shows the new address in full. Built in wave 1: in full.
 - Whether handles that differ only by look-alike characters count as the same, for reserved names and between players. Built in wave 1: not folded; separators and trailing digits are already covered for names someone could pose as.
 - A refused upgrade (FR-019) tells a guest that an address already has an account, which FR-010 forbids for sign-up. Until decided: the refusal stays, as Story 3 scenario 3 asks, and upgrade attempts are limited like sign-in attempts (5 per minute per guest and per address).
+- Whether five wrong passwords a minute may lock sign-in to an account for everyone (FR-011 as written), which lets one person keep another from signing in on a new device. Recommended: 5 a minute for each account from each address and 20 a minute for the account in all. Until decided: as specified.
+- Whether guest creation, sign-in, saving progress and resending mail are refused while Redis is down. Built in wave 2: refused, because the limiter cannot count; recommended to keep.
 
 ## Choices made while building wave 1 (2026-12-17)
 

@@ -11,7 +11,8 @@ PostgreSQL tables, defined in `packages/db/src/schema/` and created by migration
 | `id` | text, PK | Stable identity; every other feature references it. Never changes, including on guest upgrade (SC-001). |
 | `email` | text, not null, unique, lower case | The library requires it and always writes and looks it up in lower case; a check in the database keeps the platform's own writes to the same rule (review of PR #31). A user without an address (a guest, a provider account without email, a deleted user) holds a unique placeholder at `placeholder.invalid`, which counts as "no email" everywhere: never mailed, never shown, exported as null (research D5). |
 | `email_verified` | boolean | |
-| `name` | text, not null | The library requires it. Not shown publicly; an empty string for guests and after deletion. |
+| `name` | text, not null | The library requires it. Always an empty string: nobody is asked for a name, and what a sign-up body or a provider's profile carries is dropped (review of PR #33). The name shown is `profiles.display_name`. |
+| `image` | text, nullable | The library's column. Always null: avatars are generated (FR-024). |
 | `is_anonymous` | boolean | Set by the anonymous plugin for guests; cleared by the platform on upgrade. |
 | `created_at`, `updated_at` | timestamptz | |
 | `deleted_at` | timestamptz, nullable | Added by this feature. Set on deletion; the row is kept as a tombstone. |
@@ -34,7 +35,7 @@ PostgreSQL tables, defined in `packages/db/src/schema/` and created by migration
 | `provider_id` | text | `credential`, `google`, `discord`. |
 | `account_id` | text | Provider's user id; unique per provider. |
 | `password` | text, nullable | Slow salted hash, credential rows only (FR-007). |
-| tokens | text, nullable | Provider tokens if the library stores them; never exported. |
+| tokens | text, nullable | Always null: a provider is used to sign in and for nothing else, so its access, refresh and id tokens and their expiry times are dropped before the row is written (review of PR #33). |
 
 ## verification (Better Auth)
 

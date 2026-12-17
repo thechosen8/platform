@@ -4,6 +4,15 @@
 
 All routes are on the platform's single origin (001). Requests and responses are JSON unless stated; every payload is checked by a Zod schema at the edge. In the browser, authentication is the session cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, origin-only). A client on another origin (a later native client) presents the session token as a bearer token instead, in the signed form the server hands out in the `set-auth-token` response header; the bare token is refused (spec FR-032, research R10, D2). Mutating requests require the `Origin` header to be the platform's origin or another origin on the configured allow-list.
 
+How the origin rule is applied (built in PR #33):
+
+- A request that changes something (every method but `GET`, `HEAD` and `OPTIONS`) without an `Origin` header, or with `Origin: null`, is refused with `403 ORIGIN_NOT_ALLOWED`. A `Referer` does not stand in for it.
+- A request with a bearer token and an `Origin` that is not on the list is refused on every method, also on `GET`. A bearer `GET` without `Origin` is accepted: that is what a native client sends.
+- Listed origins get CORS answers without credentials; no other origin is ever echoed.
+- What follows for later work: a server-side call from the web app sets `Origin` itself and forwards the cookie and the client's address; a page that sets `Referrer-Policy: no-referrer` would post `Origin: null` from its forms, so no page sets it; only `https` origins can be listed, so a native shell with a scheme of its own needs a change to the list's rule; Sign in with Apple (FR-033) answers with a form post from Apple's origin and needs an exception for its callback.
+
+Every error answer has the body `{ code, message }`, also from the library's routes: where the library gives no code, the server adds one by the status (`BAD_REQUEST`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `UNPROCESSABLE`, `RATE_LIMITED`, `INTERNAL`).
+
 ## 1. Authentication routes (provided by the library)
 
 Mounted at `/api/auth/*`. Paths are the library's (Better Auth 1.7.30; research "Install-time answers"); the flows this feature uses:
@@ -22,6 +31,17 @@ Mounted at `/api/auth/*`. Paths are the library's (Better Auth 1.7.30; research 
 | Sign out / revoke other sessions / list sessions | |
 
 The library's own delete routes (`/delete-user`, `/delete-anonymous-user`) are switched off; deletion is `POST /api/me/delete` (research D3).
+
+Also closed, answering `404 NOT_FOUND`: `/get-access-token`, `/refresh-token`, `/account-info` (the platform keeps no provider tokens), `/verify-password` and `/update-user` (nobody sets `user.name` or `user.image`).
+
+Refusals the platform adds to the library's routes (review of PR #33):
+
+| Code | Status | When |
+|---|---|---|
+| `ID_TOKEN_NOT_SUPPORTED` | 400 | `/sign-in/social` or `/link-social` with an `idToken` in the body. Sign-in by a provider's id token is off until a native client needs it; that form of the link skipped the check of whose address it is. |
+| `INVALID_EMAIL` | 400 | Sign-up with an address at the placeholder domain. |
+| `ALREADY_SIGNED_IN` | 409 | `/sign-in/anonymous` from a request that already has a session, a guest's or an account's, by cookie or by token. |
+| `GUEST_USE_UPGRADE` | 403 | Sign-up, or a provider sign-in asking for a new account, from a guest session, by cookie or by token. |
 
 **Guest upgrade** changes the guest's own identity in place (research D1). With email and password it is `POST /api/me/upgrade` (section 2). With Google or Discord it is the link route above, called from the guest session; afterwards the guest is sent to `/welcome` to pick a handle. An email or provider account that already belongs to another identity refuses the upgrade and nothing is merged (FR-019). A guest who signs in to an existing account is not upgraded: the session moves to that account and the guest identity is left behind.
 
