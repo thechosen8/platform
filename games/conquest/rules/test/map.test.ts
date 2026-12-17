@@ -103,8 +103,9 @@ test('exact 8-fold rotational symmetry: rotating by one Reach maps shards and li
         [...s.links.map((j) => rotateShard(j, 1))].sort((a, b) => a - b),
         r.links,
       );
-      assert.ok(Math.abs(s.x * c - s.y * sn - r.x) < 1e-12);
-      assert.ok(Math.abs(s.x * sn + s.y * c - r.y) < 1e-12);
+      // Positions are rounded to 4 decimals, so a rotated position agrees to within the grid.
+      assert.ok(Math.abs(s.x * c - s.y * sn - r.x) < 1.5e-4);
+      assert.ok(Math.abs(s.x * sn + s.y * c - r.y) < 1.5e-4);
       assert.equal(rotateShard(s.id, 8), s.id);
     }
   }
@@ -128,4 +129,15 @@ test('start: each Haven owned with 5, other Reach shards neutral 1, Heartring ne
   assert.equal(s.tide, 0);
   assert.deepEqual(s.glow, [0, 0, 0, 0, 0, 0, 0, 0]);
   assert.deepEqual(JSON.parse(JSON.stringify(s)), s);
+});
+
+test('positions sit on a 4-decimal grid, so a state is the same on every runtime', () => {
+  for (const seed of seeds) {
+    for (const s of createMap(seed).shards) {
+      for (const v of [s.x, s.y]) {
+        assert.equal(v, Math.round(v * 1e4) / 1e4, `seed ${seed} shard ${s.id}: ${v}`);
+        assert.ok(!Object.is(v, -0), `seed ${seed} shard ${s.id}: -0`);
+      }
+    }
+  }
 });
