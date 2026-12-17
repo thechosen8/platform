@@ -8,7 +8,7 @@
   import type { Direction, ShardGeom } from './geometry.ts';
   import { tollWindow } from './playback.ts';
   import type { PlaybackStep } from './playback.ts';
-  import type { BellForecast, BellPhase } from './session.svelte.ts';
+  import type { BellForecast, BellPhase } from './types.ts';
   import { battleSentence, shardLabel } from './describe.ts';
   import { CHIP_FONT, MARKER_R, layoutChips } from './chips.ts';
   import type { ChipLayout } from './chips.ts';
