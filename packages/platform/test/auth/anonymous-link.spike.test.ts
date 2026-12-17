@@ -179,7 +179,7 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('T007 spike: a guest is upgraded on i
 
     // The provider's two answers. Nothing else is intercepted, and nothing leaves the machine.
     const realFetch = globalThis.fetch;
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
       if (url === 'https://discord.com/api/oauth2/token') {
         return Response.json({ access_token: 'fixture-access-token', token_type: 'Bearer', expires_in: 600, scope: 'identify email' });

@@ -30,20 +30,30 @@ function packagesReachedFrom(entry: string): Set<string> {
 }
 
 describe('package entries', () => {
-  it('has the entries: root, handles, mail, testing', () => {
-    expect(Object.keys(manifest.exports).sort()).toEqual(['.', './handles', './mail', './testing']);
+  it('has the entries: root, auth, handles, mail, ratelimit, testing', () => {
+    expect(Object.keys(manifest.exports).sort()).toEqual(['.', './auth', './handles', './mail', './ratelimit', './testing']);
   });
 
-  it('keeps the mail library out of the root entry and out of handles, so a page can import them', () => {
+  it('keeps the mail and auth libraries out of the root entry and out of handles, so a page can import them', () => {
     for (const entry of ['.', './handles']) {
       const reached = packagesReachedFrom(manifest.exports[entry] ?? 'missing');
       expect([...reached], entry).not.toContain('nodemailer');
+      expect([...reached].filter((name) => name.startsWith('better-auth') || name.startsWith('drizzle-orm') || name.startsWith('@chosen8/')), entry).toEqual([]);
       expect([...reached].filter((name) => !name.startsWith('node:')), entry).toEqual([]);
     }
   });
 
   it('finds the mail library from the mail entry, which proves the walk above can find it', () => {
     expect([...packagesReachedFrom(manifest.exports['./mail'] ?? 'missing')]).toContain('nodemailer');
+  });
+
+  it('finds the auth library from the auth entry and not from mail or ratelimit', () => {
+    expect([...packagesReachedFrom(manifest.exports['./auth'] ?? 'missing')]).toContain('better-auth');
+    for (const entry of ['./mail', './ratelimit']) {
+      const reached = [...packagesReachedFrom(manifest.exports[entry] ?? 'missing')];
+      expect(reached.filter((name) => name.startsWith('better-auth')), entry).toEqual([]);
+    }
+    expect([...packagesReachedFrom(manifest.exports['./ratelimit'] ?? 'missing')].filter((name) => !name.startsWith('node:'))).toEqual([]);
   });
 
   it('keeps test helpers off the production entries', async () => {
@@ -55,5 +65,7 @@ describe('package entries', () => {
     expect(Object.keys(testing)).toContain('createRecordingMailer');
     expect(Object.keys(root)).not.toContain('createDevMailer');
     expect(Object.keys(root)).toContain('checkHandle');
+    expect(Object.keys(root)).toContain('isPlaceholderEmail');
+    expect(Object.keys(root)).not.toContain('createAuth');
   });
 });
