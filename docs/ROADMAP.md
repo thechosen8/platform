@@ -72,6 +72,7 @@ Two things set the pace more than the number of agents: the engine contract, whi
 |---|---|---|
 | 001 FR-027 | Where off-server backup copies go | None: blocks only the backup story |
 | 003 FR-030 | Minimum age for an account | At least 16 |
+| 003, [#8](https://github.com/thechosen8/platform/issues/8) | Do handles that differ only by look-alike characters (`Alice` and `AIice`, `adm1n` and `admin`) count as the same | Not folded. Recommended: fold a small fixed set, before the first accounts exist |
 | 003, [#8](https://github.com/thechosen8/platform/issues/8) | Does the notice to the old address on an email change show the new address in full | In full. Recommended: masked |
 | 003, [#8](https://github.com/thechosen8/platform/issues/8) | A guest saving progress with an address that already has an account is told so, though sign-up must not reveal it (FR-010) | Told, with attempts limited like sign-in. Recommended: keep it so |
 | 004 Story 7 | Free-text chat in private rooms before moderation exists | Quick phrases only |

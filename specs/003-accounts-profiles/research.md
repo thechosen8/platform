@@ -165,6 +165,7 @@ The library has one lifetime for all sessions ("Also found", above). It is set t
 ### D8. Open with the owner (issue #8)
 
 - Whether the notice to the old address on an email change shows the new address in full. Built in wave 1: in full.
+- Whether handles that differ only by look-alike characters count as the same, for reserved names and between players. Built in wave 1: not folded; separators and trailing digits are already covered for names someone could pose as.
 - A refused upgrade (FR-019) tells a guest that an address already has an account, which FR-010 forbids for sign-up. Until decided: the refusal stays, as Story 3 scenario 3 asks, and upgrade attempts are limited like sign-in attempts (5 per minute per guest and per address).
 
 ## Choices made while building wave 1 (2026-12-17)
