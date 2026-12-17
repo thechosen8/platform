@@ -15,15 +15,53 @@ export interface AppEnv {
   };
 }
 
+/** The eight 16-bit groups of an IPv6 address that `isIP` has accepted. */
+function ipv6Groups(address: string): number[] {
+  let text = address;
+  const lastColon = text.lastIndexOf(':');
+  const tail = text.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    // A dotted IPv4 tail counts as two groups.
+    const [a = 0, b = 0, c = 0, d = 0] = tail.split('.').map(Number);
+    text = `${text.slice(0, lastColon + 1)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [left = '', right] = text.split('::');
+  const head = left === '' ? [] : left.split(':');
+  const rest = right === undefined || right === '' ? [] : right.split(':');
+  const zeros = right === undefined ? [] : Array<string>(8 - head.length - rest.length).fill('0');
+  return [...head, ...zeros, ...rest].map((group) => Number.parseInt(group, 16));
+}
+
+/**
+ * One address in the form the authentication library stores and compares
+ * (`@better-auth/core` `dist/utils/ip.mjs`, `normalizeIP`), or null when it is not one address:
+ * an IPv4 address as it is; an IPv4 address written inside IPv6 (`::ffff:203.0.113.7`) as that
+ * IPv4 address; any other IPv6 address as its /64 network, eight groups of four lower-case hex
+ * digits, because one customer line usually holds a whole /64 and could otherwise use a new
+ * address for every request.
+ */
+export function normaliseAddress(value: string): string | null {
+  const kind = isIP(value);
+  if (kind === 4) return value;
+  if (kind !== 6 || value.includes('%')) return null;
+  const groups = ipv6Groups(value);
+  if (groups.length !== 8 || groups.some((group) => !Number.isInteger(group) || group < 0 || group > 0xffff)) return null;
+  const [g0, g1, g2, g3, g4, g5, g6 = 0, g7 = 0] = groups;
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+    return `${g6 >> 8}.${g6 & 255}.${g7 >> 8}.${g7 & 255}`;
+  }
+  return [g0, g1, g2, g3, 0, 0, 0, 0].map((group) => (group ?? 0).toString(16).padStart(4, '0')).join(':');
+}
+
 /**
  * The client's address, read here and nowhere else (research.md D4). The proxy in front of the
  * server replaces this header with the one address it saw, so a value that is not exactly one IP
- * address did not come from the proxy and counts as no address. The library reads the same
- * header by the same rule (`advanced.ipAddress` in packages/platform/src/auth/index.ts).
+ * address did not come from the proxy and counts as no address. The address is returned in the
+ * library's form (see `normaliseAddress`), so a limit keyed by it and `session.ip_address` mean
+ * the same thing; a test compares the two through the running server.
  */
 export function clientAddress(headers: Headers): string | null {
-  const value = headers.get(CLIENT_ADDRESS_HEADER)?.trim() ?? '';
-  return isIP(value) === 0 ? null : value;
+  return normaliseAddress(headers.get(CLIENT_ADDRESS_HEADER)?.trim() ?? '');
 }
 
 const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);

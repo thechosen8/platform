@@ -9,6 +9,12 @@ export interface SmtpMailerOptions {
   readonly port: number;
   /** TLS from the first byte (port 465). Otherwise the connection starts in clear and is upgraded with STARTTLS. */
   readonly secure: boolean;
+  /**
+   * False lets a connection that starts in clear stay in clear when the server offers no
+   * STARTTLS. Only for a mail server on the same machine or network that has no TLS (the local
+   * Mailpit), and never together with a login. True unless given.
+   */
+  readonly requireTls?: boolean | undefined;
   /** The login, both parts or neither. */
   readonly user?: string | undefined;
   readonly password?: string | undefined;
@@ -23,7 +29,7 @@ export interface SmtpTransportOptions {
   readonly host: string;
   readonly port: number;
   readonly secure: boolean;
-  /** Present, and true, only with a login on a connection that starts in clear. */
+  /** Present, and true, on a connection that starts in clear, unless `requireTls` is false. */
   readonly requireTLS?: true;
   readonly auth?: { readonly user: string; readonly pass: string };
   readonly tls: { readonly rejectUnauthorized: true; readonly minVersion: 'TLSv1.2'; readonly ca?: string };
@@ -42,11 +48,12 @@ const SOCKET_TIMEOUT_MS = 30_000;
 /**
  * The settings of the connection to the mail server (tasks T017).
  *
- * With a login the connection is encrypted before the login is sent: either TLS from the first
- * byte, or `requireTLS`, with which the mail library gives up when the server offers no STARTTLS
- * or the upgrade fails. Without `requireTLS` it would use STARTTLS only when offered, and anyone
- * between the two servers could remove the offer and read the login. Certificate checking is
- * never switched off.
+ * The connection is encrypted before anything is sent over it: either TLS from the first byte, or
+ * `requireTLS`, with which the mail library gives up when the server offers no STARTTLS or the
+ * upgrade fails. Without `requireTLS` it would use STARTTLS only when offered, and anyone between
+ * the two servers could remove the offer and read a login, or a mail with a reset link.
+ * `requireTls: false` switches that off for a server without TLS and is refused together with a
+ * login. Certificate checking is never switched off.
  */
 export function smtpTransportOptions(options: SmtpMailerOptions): SmtpTransportOptions {
   const hasUser = typeof options.user === 'string' && options.user.length > 0;
@@ -55,11 +62,15 @@ export function smtpTransportOptions(options: SmtpMailerOptions): SmtpTransportO
     throw new RangeError('mail: the SMTP login needs both a user and a password, or neither');
   }
   const withLogin = hasUser && hasPassword;
+  const requireTls = options.requireTls !== false;
+  if (!requireTls && withLogin) {
+    throw new RangeError('mail: a login is never sent without TLS; requireTls: false cannot be used with one');
+  }
   return {
     host: options.host,
     port: options.port,
     secure: options.secure,
-    ...(withLogin && !options.secure ? { requireTLS: true as const } : {}),
+    ...(requireTls && !options.secure ? { requireTLS: true as const } : {}),
     ...(withLogin ? { auth: { user: options.user as string, pass: options.password as string } } : {}),
     tls: {
       rejectUnauthorized: true,

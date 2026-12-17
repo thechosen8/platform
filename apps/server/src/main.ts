@@ -1,16 +1,22 @@
-import { createDatabase } from '@chosen8/db/client';
-import { createAuth } from '@chosen8/platform/auth';
-import { createMailerForEnvironment } from '@chosen8/platform/mail';
 import type { Hono } from 'hono';
-import { createApp } from './app.ts';
 import { loadEnv } from './env.ts';
-import { createHealthChecker } from './health.ts';
-import { loadAdapter, resolveRuntime } from './runtime/load.ts';
 
 const SHUTDOWN_TIMEOUT_MS = 5000;
 
 async function start(): Promise<void> {
+  // The environment is checked before anything else is loaded: a start that fails on it should
+  // fail at once, and the authentication library, the database client and the mail library take
+  // a second or two to load.
   const env = loadEnv();
+  const [{ createDatabase }, { createAuth }, { createMailerForEnvironment }, { createApp }, { createHealthChecker }, { loadAdapter, resolveRuntime }] =
+    await Promise.all([
+      import('@chosen8/db/client'),
+      import('@chosen8/platform/auth'),
+      import('@chosen8/platform/mail'),
+      import('./app.ts'),
+      import('./health.ts'),
+      import('./runtime/load.ts'),
+    ]);
   const runtime = resolveRuntime(env.SERVER_RUNTIME);
   const adapter = await loadAdapter(runtime);
   const healthChecker = createHealthChecker({
@@ -45,6 +51,7 @@ async function start(): Promise<void> {
     host: env.SMTP_HOST,
     port: env.SMTP_PORT,
     secure: env.SMTP_SECURE,
+    requireTls: env.SMTP_REQUIRE_TLS,
     user: env.SMTP_USER,
     password: env.SMTP_PASSWORD,
     nodeEnv: env.NODE_ENV,
