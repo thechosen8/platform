@@ -42,10 +42,10 @@ description: "Task list for 003-accounts-profiles"
 
 **Purpose**: Packages, dependencies, development mail server and configuration.
 
-- [ ] T001 ⚑ Ask first. Create `packages/platform/package.json`, `packages/api-client/package.json` and `packages/ui-kit/package.json` with `tsconfig.json` files extending `packages/config/tsconfig.base.json` (plan.md "Source Code")
-- [ ] T002 ⚑ Ask first. Add Better Auth (Drizzle adapter, anonymous plugin, Google and Discord providers), an SMTP client, and Zod to the packages that need them, at exact versions confirmed at install time; update `bun.lock` (research R1, R5)
-- [ ] T003 ⚑ Ask first. Add Playwright to `apps/web` as a dev dependency with a config limited to one worker in `apps/web/playwright.config.ts`; update `bun.lock`
-- [ ] T004 Confirm at install time, and record the answers in `specs/003-accounts-profiles/research.md`: the anonymous plugin's name and link hook (R1), the bearer-token plugin (R10), the delete-user hook (R7), whether the built-in rate limiter can key on IP and account (R8), session token hashing (data-model.md `session.token`), whether `user.email` may be null (data-model.md `user.email`), SMTP on Bun (R5)
+- [x] T001 ⚑ Ask first. Create `packages/platform/package.json`, `packages/api-client/package.json` and `packages/ui-kit/package.json` with `tsconfig.json` files extending `packages/config/tsconfig.base.json` (plan.md "Source Code")
+- [x] T002 ⚑ Ask first. Add Better Auth (Drizzle adapter, anonymous plugin, Google and Discord providers), an SMTP client, and Zod to the packages that need them, at exact versions confirmed at install time; update `bun.lock` (research R1, R5)
+- [x] T003 ⚑ Ask first. Add Playwright to `apps/web` as a dev dependency with a config limited to one worker in `apps/web/playwright.config.ts`; update `bun.lock`
+- [x] T004 Confirm at install time, and record the answers in `specs/003-accounts-profiles/research.md`: the anonymous plugin's name and link hook (R1), the bearer-token plugin (R10), the delete-user hook (R7), whether the built-in rate limiter can key on IP and account (R8), session token hashing (data-model.md `session.token`), whether `user.email` may be null (data-model.md `user.email`), SMTP on Bun (R5)
 - [ ] T005 [P] Add a Mailpit service for development in `deploy/compose.dev.yaml`
 - [ ] T006 Add the new variables (auth secret, `ALLOWED_ORIGINS`, Google and Discord client ids and secrets, SMTP settings, `MIN_ACCOUNT_AGE` defaulting to `16`, current `TERMS_VERSION` and `PRIVACY_VERSION`) to `apps/server/src/env.ts` and `deploy/.env.example`; secrets never committed (spec FR-030 default, research R9)
 
