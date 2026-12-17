@@ -1,7 +1,7 @@
-// The 28 scripted cases of the host contract (match-state-machine.md, section 13), on its fixture:
+// The 29 scripted cases of the host contract (match-state-machine.md, section 13), on its fixture:
 // seats 0 and 1 are humans, seat 2 is a bot; the clock is 30 s a turn, a 20 s bank and a 5 s increment;
 // default settings with no countdown. Times are milliseconds after the decision opened.
-// After the cases come the paths the 28 do not name: the countdown, cancelling, `hostSync`, misuse.
+// After the cases come the paths the 29 do not name: the countdown, cancelling, `hostSync`, misuse.
 import { describe, expect, it } from 'vitest';
 import { HostError, hostSync, reduceHost, resumeHost, startHost } from '../src/match-core.ts';
 import { finalPlacements } from '../src/placements.ts';
@@ -15,7 +15,7 @@ function placesBySeat(placements: { seat: number; place: number }[]): number[] {
   return out;
 }
 
-describe('host contract section 13, cases 1 to 28', () => {
+describe('host contract section 13, cases 1 to 29', () => {
   it('1 in time: a submission within the turn time costs no bank and gains the increment', () => {
     const table = new Table();
     table.bot(2, 100);   // the bot answers within its budget
@@ -673,7 +673,7 @@ describe('host contract section 13, cases 1 to 28', () => {
     table.playTo(1);
     const state = table.h.state;
     const effects = table.finishStep(100);
-    expect(of(effects, 'abort')).toEqual([{ t: 'abort', reason: 'game-fault', at: table.now }]);
+    expect(of(effects, 'abort')).toEqual([{ t: 'abort', reason: 'game-fault', at: table.now, fault: { fn: 'resolve', message: 'fixture: resolve fails' } }]);
     expect(of(effects, 'persistStep')).toEqual([]);
     expect(of(effects, 'finish')).toEqual([]);
     expect(of(effects, 'schedule').length).toBe(2);   // from the two inputs before the last one
@@ -687,6 +687,26 @@ describe('host contract section 13, cases 1 to 28', () => {
 
     const after = table.feed({ t: 'submit', now: table.now + 10, seat: 0, step: 1, cmdId: 'after', action: { n: 2, tag: 'after' } });
     expect(after).toEqual([{ t: 'reply', seat: 0, cmdId: 'after', reply: { ok: false, code: 'NOT_RUNNING' } }]);
+  });
+
+  it('29 too many steps: a decision still open after maxSteps steps aborts the match, and the step is not written', () => {
+    const table = new Table({ def: { ...tally, maxSteps: () => 3 } });   // the fixture's 40 rounds go on after the third
+    table.playTo(2);
+    const state = table.h.state;
+    const effects = table.finishStep(100);
+    const aborts = of(effects, 'abort');
+    expect(aborts).toEqual([{ t: 'abort', reason: 'game-fault', at: table.now, fault: { fn: 'maxSteps', message: expect.any(String) as string } }]);
+    expect(aborts[0]!.fault!.message).toContain('3');   // the number of steps
+    expect(of(effects, 'persistStep')).toEqual([]);
+    expect(of(effects, 'snapshot')).toEqual([]);
+    expect(of(effects, 'finish')).toEqual([]);
+    expect(sent(effects, 'step')).toEqual([]);
+    expect(effects[effects.length - 1]!.t).toBe('abort');
+    expect(table.h.phase).toBe('aborted');
+    expect(table.h.end).toEqual({ how: 'aborted', reason: 'game-fault', at: table.now });
+    expect(table.h.step).toBe(2);
+    expect(table.h.state).toBe(state);
+    expect(table.steps.map((s) => s.step)).toEqual([1, 2]);
   });
 });
 

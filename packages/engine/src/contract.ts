@@ -111,6 +111,21 @@ export interface GameTesting<G extends GameTypes> {
     { state: G['state']; throughNextStep: boolean } | null;
   // The parts of a view that setup generated from public randomness.
   publicParts?(view: G['view']): unknown;
+  // Another batch for the step about to resolve that `viewer` must not be able to tell from `batch`:
+  // the same seats in the same order, every action legal, at least one action different. null when
+  // that viewer may tell every other batch apart. For a game whose actions stay hidden after they
+  // resolve (a bid laid face down); a game whose steps reveal their actions leaves it out.
+  hiddenBatch?(state: G['state'], viewer: Seat | 'spectator', batch: readonly Move<G['action']>[], rng: Rng):
+    readonly Move<G['action']>[] | null;
+  // The tables the kit and the simulator play when they are given none.
+  tables?: readonly TestTable<G['options']>[];
+}
+
+/** A table for a tool to play: the game's options and each seat's team, by seat (null without teams). */
+export interface TestTable<O> {
+  label: string;
+  options: O;
+  teams: readonly (number | null)[];   // its length is the number of seats
 }
 
 /** Everything that defines a match before its first step. Stored once; server-only until the match ends. */

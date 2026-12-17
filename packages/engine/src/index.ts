@@ -10,4 +10,4 @@ export { checkOutcome, finalPlacements } from './placements.ts';
 export type { OutcomeFault } from './placements.ts';
 export { applyStep, checkConfig, initialState } from './replay.ts';
 export type { ConfigFault } from './replay.ts';
-export { HostError, hostSync, reduceHost, resumeHost, startHost } from './match-core.ts';
+export { DEFAULT_HOST_SETTINGS, HostError, hostGameState, hostSync, reduceHost, resumeHost, startHost } from './match-core.ts';
