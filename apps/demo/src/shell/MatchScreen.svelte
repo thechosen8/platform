@@ -39,15 +39,23 @@
   const myRow = $derived(rows.find((r) => r.seat === session.me));
   const mapBattles = $derived(session.chips.length ? orderBattles(session.chips, session.me) : []);
 
+  let announceTimer: ReturnType<typeof setTimeout> | undefined;
+
   function spotlight(id: number): void {
     spotlightShard = id;
     spotlightSeq += 1;
     const msg = `Showing ${placeName(session.state.map, id, session.me)} on the map.`;
+    if (announceTimer !== undefined) clearTimeout(announceTimer);
     spotlightAnnounce = '';
-    queueMicrotask(() => {
+    announceTimer = setTimeout(() => {
       spotlightAnnounce = msg;
-    });
+      announceTimer = undefined;
+    }, 100);
   }
+
+  $effect(() => () => {
+    if (announceTimer !== undefined) clearTimeout(announceTimer);
+  });
 
   // Clear any read-only Recap spotlight when the Tide or phase changes (so it never lingers into playback).
   $effect(() => {

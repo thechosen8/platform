@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { createMatch } from '@chosen8/conquest-rules';
 import type { BattleEvent } from '@chosen8/conquest-rules';
@@ -8,6 +10,7 @@ import {
   MARKER_BADGE_OFFSET,
   MARKER_BADGE_R,
   MARKER_COLLISION_R,
+  MARKER_DIAMOND_R,
   MARKER_R,
   layoutBattleLabels,
   orderBattles,
@@ -117,10 +120,11 @@ describe('battle result labels and numbered-marker fallback (T037)', () => {
     ];
     for (const [seed, tide, me] of crashCases) {
       const { after, battles } = playTideBattles(seed, tide);
+      assert.equal(after.tide, tide, `playTideBattles(${seed}, ${tide}) reached Tide ${after.tide}`);
       const geom = buildGeometry(after.map, after.seed, me);
       for (const opts of [
         { me, compactOthers: false, scale: 1, halfX: 100, halfY: 100 },
-        { me, compactOthers: true, scale: 1.8, halfX: 100, halfY: 100 },
+        { me, compactOthers: true, scale: 1.8, halfX: 98.15, halfY: 98.15 },
       ]) {
         const placed = layoutBattleLabels(geom, battles, opts);
         assert.equal(placed.length, battles.length);
@@ -143,12 +147,24 @@ describe('battle result labels and numbered-marker fallback (T037)', () => {
       }
     }
 
-    // Phone compact mode (scale 1.8) over 25 seeds: zero full-label-over-marker overlaps AND
-    // marker badges stay clear of neighbouring shards' spark numbers (round-3 #1 & #4).
-    for (let seed = 1; seed <= 25; seed++) {
-      const { after, battles } = playTideBattles(seed, 1);
-      const geom = buildGeometry(after.map, after.seed, 0);
-      const placed = layoutBattleLabels(geom, battles, { me: 0, compactOthers: true, scale: 1.8, halfX: 100, halfY: 100 });
+    // Real phone bounds (98.15) & marker-vs-marker + diamond reach + badge-spark checks (round-4 #1, #2, #3).
+    const PHONE_HALF = 98.15;
+    const phoneCases: Array<[number, number, number]> = [
+      [3, 14, 0], // round-4 repro: adjacent markers #1/#5 at scale 1.8
+      [2, 11, 3], // round-4 repro: marker #5 badge on marker #4 body at 390 px
+      ...Array.from({ length: 30 }, (_, i): [number, number, number] => [i + 1, 1, 0]),
+    ];
+    for (const [seed, tide, me] of phoneCases) {
+      const { after, battles } = playTideBattles(seed, tide);
+      assert.equal(after.tide, tide);
+      const geom = buildGeometry(after.map, after.seed, me);
+      const placed = layoutBattleLabels(geom, battles, {
+        me,
+        compactOthers: true,
+        scale: 1.8,
+        halfX: PHONE_HALF,
+        halfY: PHONE_HALF,
+      });
       const fulls = placed.filter((c) => c.full);
       const markers = placed.filter((c) => !c.full);
       for (const a of fulls) {
@@ -161,20 +177,56 @@ describe('battle result labels and numbered-marker fallback (T037)', () => {
           const ny = Math.max(ay0, Math.min(m.y, ay1));
           assert.ok(
             Math.hypot(nx - m.x, ny - m.y) >= MARKER_COLLISION_R * m.scale - 0.01,
-            `phone seed ${seed}: full label ${a.index} overlaps pre-placed marker ${m.index}`,
+            `phone seed ${seed} T${tide}: full label ${a.index} overlaps pre-placed marker ${m.index}`,
           );
         }
       }
-      for (const m of markers) {
+      for (let i = 0; i < markers.length; i++) {
+        const m = markers[i]!;
+        const mr = (m.result === 'took' ? MARKER_DIAMOND_R : MARKER_R) * m.scale;
         const bx = m.x + MARKER_BADGE_OFFSET * m.scale;
         const by = m.y - MARKER_BADGE_OFFSET * m.scale;
         const br = MARKER_BADGE_R * m.scale;
+        // Board bounds check (using diamond reach for took markers, round-4 #2 & #3).
+        assert.ok(
+          Math.abs(m.x) + mr <= PHONE_HALF + 0.01 && Math.abs(m.y) + mr <= PHONE_HALF + 0.01,
+          `phone seed ${seed} T${tide}: marker ${m.index} body clips phone board edge`,
+        );
+        assert.ok(
+          Math.abs(bx) + br <= PHONE_HALF + 0.01 && Math.abs(by) + br <= PHONE_HALF + 0.01,
+          `phone seed ${seed} T${tide}: marker ${m.index} badge clips phone board edge`,
+        );
+        // Badge vs neighbouring shard spark numbers.
         for (const other of geom.shards) {
           if (other.id === m.battle.shard) continue;
           const dist = Math.hypot(bx - other.c.x, by - other.c.y);
           assert.ok(
             dist >= br + other.r * 0.75 - 0.05,
-            `phone seed ${seed}: marker ${m.index} badge on shard ${m.battle.shard} overlaps shard ${other.id} spark number (dist=${dist.toFixed(2)})`,
+            `phone seed ${seed} T${tide}: marker ${m.index} badge on shard ${m.battle.shard} overlaps shard ${other.id} spark number (dist=${dist.toFixed(2)})`,
+          );
+        }
+        // Marker vs marker (body and badge, round-4 #1).
+        for (let j = i + 1; j < markers.length; j++) {
+          const n = markers[j]!;
+          const nr = (n.result === 'took' ? MARKER_DIAMOND_R : MARKER_R) * n.scale;
+          const nbx = n.x + MARKER_BADGE_OFFSET * n.scale;
+          const nby = n.y - MARKER_BADGE_OFFSET * n.scale;
+          const nbr = MARKER_BADGE_R * n.scale;
+          assert.ok(
+            Math.hypot(m.x - n.x, m.y - n.y) >= mr + nr - 0.05,
+            `phone seed ${seed} T${tide}: marker ${m.index} body overlaps marker ${n.index} body`,
+          );
+          assert.ok(
+            Math.hypot(m.x - nbx, m.y - nby) >= mr + nbr - 0.05,
+            `phone seed ${seed} T${tide}: marker ${m.index} body overlaps marker ${n.index} badge`,
+          );
+          assert.ok(
+            Math.hypot(bx - n.x, by - n.y) >= br + nr - 0.05,
+            `phone seed ${seed} T${tide}: marker ${m.index} badge overlaps marker ${n.index} body`,
+          );
+          assert.ok(
+            Math.hypot(bx - nbx, by - nby) >= br + nbr - 0.05,
+            `phone seed ${seed} T${tide}: marker ${m.index} badge overlaps marker ${n.index} badge`,
           );
         }
       }
@@ -341,8 +393,23 @@ describe('battle result labels and numbered-marker fallback (T037)', () => {
       'All battles list must be numbered 1..N without off-by-one',
     );
     assert.ok(listItems[0]?.text.startsWith('You took'), `item 1 should be player battle, got "${listItems[0]?.text}"`);
-    // PlaybackBar legend matches map shapes (round-3 #2).
-    assert.ok(barHtml.includes('class="ring took'), 'legend must render took diamond class');
-    assert.ok(/<i class="ring tie[^"]*"[^>]*>=<\/i>/.test(barHtml), 'legend must show "=" inside tie icon');
+    // PlaybackBar legend matches map shapes, asserting each icon next to its own word (round-3 #2 & round-4 #4).
+    assert.ok(
+      /<span class="key[^"]*"><i class="ring took[^"]*"[^>]*><\/i>changed hands<\/span>/.test(barHtml),
+      'legend must pair rotated diamond (.ring.took) with "changed hands"',
+    );
+    assert.ok(
+      /<span class="key[^"]*"><i class="ring svelte-[^"]*"[^>]*><\/i>held<\/span>/.test(barHtml),
+      'legend must pair plain circle (.ring without took/tie or "=") with "held"',
+    );
+    assert.ok(
+      /<span class="key[^"]*"><i class="ring tie[^"]*"[^>]*>=<\/i>tie<\/span>/.test(barHtml),
+      'legend must pair dashed circle with "=" (.ring.tie) with "tie"',
+    );
+    const barSrc = readFileSync(resolve('src', 'PlaybackBar.svelte'), 'utf8');
+    assert.ok(
+      /\.ring\.took\s*\{[^}]*transform:\s*rotate\(45deg\)/.test(barSrc),
+      'PlaybackBar.svelte .ring.took must rotate 45deg to form a diamond',
+    );
   });
 });

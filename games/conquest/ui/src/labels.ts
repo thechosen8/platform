@@ -45,8 +45,9 @@ const PAD = 2.1;
 const SIG = 5.0;
 const GAP = 0.9;
 const CHAR = CHIP_FONT * 0.42;
-/** Marker radius (unscaled); badge sits at top-right rim and is enclosed by MARKER_COLLISION_R. */
+/** Marker radius (unscaled); diamond (took) reaches MARKER_DIAMOND_R, and badge sits at top-right rim inside MARKER_COLLISION_R. */
 export const MARKER_R = 3.0;
+export const MARKER_DIAMOND_R = MARKER_R + 0.55;
 export const MARKER_BADGE_R = 2.1;
 export const MARKER_BADGE_OFFSET = MARKER_R * 0.72;
 export const MARKER_COLLISION_R = MARKER_R + 2.3;
@@ -153,6 +154,7 @@ export function layoutBattleLabels(geom: BoardGeom, battles: readonly BattleEven
   const shardCircles: Circle[] = geom.shards.map((s) => ({ x: s.c.x, y: s.c.y, r: s.r * 0.92 }));
   const placedFull: Array<{ layout: ChipLayout; rect: Rect }> = [];
   const markers: Circle[] = [];
+  const placedMarkers: Array<{ mx: number; my: number; mr: number; bx: number; by: number; br: number }> = [];
   const markerLayouts: ChipLayout[] = [];
 
   const base = (b: BattleEvent): Omit<ChipLayout, 'full' | 'x' | 'y' | 'leader'> => {
@@ -172,16 +174,22 @@ export function layoutBattleLabels(geom: BoardGeom, battles: readonly BattleEven
     };
   };
 
-  const markerCircleOf = (b: BattleEvent): { p: { x: number; y: number }; circle: Circle } => {
+  const markerCircleOf = (
+    b: BattleEvent,
+  ): {
+    p: { x: number; y: number };
+    circle: Circle;
+    placed: { mx: number; my: number; mr: number; bx: number; by: number; br: number };
+  } => {
     const s = geom.shards[b.shard] as ShardGeom;
     const badgeDx = MARKER_BADGE_OFFSET * o.scale;
     const badgeDy = -MARKER_BADGE_OFFSET * o.scale;
-    const mr = MARKER_R * o.scale;
+    const mr = (chipResult(b) === 'took' ? MARKER_DIAMOND_R : MARKER_R) * o.scale;
     const br = MARKER_BADGE_R * o.scale;
     let best = markerPos(s);
     let bestClear = -Infinity;
-    const angles = Array.from({ length: 16 }, (_, i) => -Math.PI / 4 + (i * Math.PI) / 8);
-    searchMarker: for (const mult of [1.05, 1.25]) {
+    const angles = Array.from({ length: 24 }, (_, i) => -Math.PI / 4 + (i * Math.PI) / 12);
+    searchMarker: for (const mult of [1.05, 1.25, 1.48]) {
       const dist = s.r * mult;
       for (const a of angles) {
         const mx = s.c.x + Math.cos(a) * dist;
@@ -213,6 +221,15 @@ export function layoutBattleLabels(geom: BoardGeom, battles: readonly BattleEven
             );
           }
         }
+        for (const pm of placedMarkers) {
+          clear = Math.min(
+            clear,
+            Math.hypot(mx - pm.mx, my - pm.my) - (mr + pm.mr),
+            Math.hypot(mx - pm.bx, my - pm.by) - (mr + pm.br),
+            Math.hypot(bx - pm.mx, by - pm.my) - (br + pm.mr),
+            Math.hypot(bx - pm.bx, by - pm.by) - (br + pm.br),
+          );
+        }
         if (clear > bestClear) {
           bestClear = clear;
           best = { x: mx, y: my };
@@ -220,15 +237,20 @@ export function layoutBattleLabels(geom: BoardGeom, battles: readonly BattleEven
         if (clear >= 0) break searchMarker;
       }
     }
-    return { p: best, circle: { x: best.x, y: best.y, r: MARKER_COLLISION_R * o.scale } };
+    return {
+      p: best,
+      circle: { x: best.x, y: best.y, r: MARKER_COLLISION_R * o.scale },
+      placed: { mx: best.x, my: best.y, mr, bx: best.x + badgeDx, by: best.y + badgeDy, br },
+    };
   };
 
   const demoteToMarker = (initial: BattleEvent): void => {
     const queue: BattleEvent[] = [initial];
     while (queue.length > 0) {
       const cur = queue.shift()!;
-      const { p, circle } = markerCircleOf(cur);
+      const { p, circle, placed } = markerCircleOf(cur);
       markers.push(circle);
+      placedMarkers.push(placed);
       markerLayouts.push({ ...base(cur), full: false, x: p.x, y: p.y, leader: null });
       const keep: typeof placedFull = [];
       for (const item of placedFull) {

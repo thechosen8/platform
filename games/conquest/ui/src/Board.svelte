@@ -15,7 +15,7 @@
   import type { PlaybackStep } from './playback.ts';
   import type { BellForecast, BellPhase } from './types.ts';
   import { battleSentence, shardLabel } from './describe.ts';
-  import { CHIP_FONT, MARKER_BADGE_OFFSET, MARKER_BADGE_R, MARKER_R, layoutBattleLabels } from './labels.ts';
+  import { CHIP_FONT, MARKER_BADGE_OFFSET, MARKER_BADGE_R, MARKER_DIAMOND_R, MARKER_R, layoutBattleLabels } from './labels.ts';
   import type { BattleLabelLayout } from './labels.ts';
   import Sigil from './Sigil.svelte';
 
@@ -790,7 +790,7 @@
               <!-- Diamond frame for captures so took vs held never depends on colour alone (FR-016) -->
               <polygon
                 class="marker-bg marker-took"
-                points="0,{fmt(-(MARKER_R + 0.55))} {fmt(MARKER_R + 0.55)},0 0,{fmt(MARKER_R + 0.55)} {fmt(-(MARKER_R + 0.55))},0"
+                points="0,{fmt(-MARKER_DIAMOND_R)} {fmt(MARKER_DIAMOND_R)},0 0,{fmt(MARKER_DIAMOND_R)} {fmt(-MARKER_DIAMOND_R)},0"
               />
             {:else}
               <circle class="marker-bg" r={MARKER_R} />
