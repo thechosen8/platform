@@ -63,3 +63,67 @@ Library names, plugin names and hooks below come from the research notes and the
 - **Options considered**: Better Auth's bearer-token plugin (reported to exist); its native/Expo client support (built for React Native; usefulness depends on the client chosen); a small platform endpoint that issues a token for the current session (fallback). Library support must be confirmed at install time.
 - **Apple rules**: when a store app offers Google or Discord sign-in, Sign in with Apple is required, and account deletion must be reachable inside the app. Better Auth lists Apple as a social provider (confirm at install time). Sign-in methods are rows in `account` keyed by `provider_id`, so adding Apple needs configuration only (FR-033).
 - **Origins**: the server's trusted-origins setting is an allow-list (web origin now; other client origins later), shared with 004.
+
+## Install-time answers (T004, 2026-12-17)
+
+Read from the installed packages, not from memory. Paths are inside the installed package: `better-auth` is `packages/platform/node_modules/better-auth/` (version 1.7.30), `@better-auth/core` is its dependency of the same version (under `node_modules/.bun/`), `nodemailer` is `packages/platform/node_modules/nodemailer/` (version 10.6.7). Line numbers are those of the installed files.
+
+Three answers change what later tasks must do. They are marked **Changes a later task**; `spec.md`, `plan.md`, `data-model.md` and the contract are not edited here and need the lead's update.
+
+### A1. Anonymous plugin and its link hook (R1)
+
+- **Name**: `anonymous`, imported from `better-auth/plugins/anonymous` (plugin id `"anonymous"`). It adds `POST /sign-in/anonymous` and `POST /delete-anonymous-user`, and the user field `isAnonymous` (boolean, not settable by the client). Source: `dist/plugins/anonymous/index.mjs` lines 63-66, `dist/plugins/anonymous/schema.mjs`.
+- **Hook**: the option `onLinkAccount({ anonymousUser, newUser, ctx })` (`dist/plugins/anonymous/types.d.mts`). It runs in an after-hook of every `/sign-in*`, `/sign-up*`, `/callback*` and `/verify-email*` response that sets a session cookie while the request carried an anonymous session (`index.mjs` lines 170-200).
+- **Linking does not keep the id.** A sign-up or sign-in made in a guest session creates or signs in a **different** user row; the hook gets both, and then the plugin **deletes the anonymous user** (`index.mjs` lines 202-206) unless `disableDeleteAnonymousUser` is set. The hook is not in a transaction with the sign-up.
+- **Changes a later task (T007, T043, T041; contract section 1 "Guest upgrade")**: SC-001 and T041 require the same `userId` after the upgrade, so moving records to the new id in the hook does not meet them. The plan's fallback applies: upgrade the anonymous user row in place. What the installed library offers for that, to be proven by the T007 spike:
+  - Email and password: a platform upgrade route that, for the guest's own session, sets the email on the existing `user` row, clears `isAnonymous` and creates the credential account for the same user id. The library's server-only `setPassword` does the last step (`dist/api/routes/update-user.mjs` lines 193-222: it calls `internalAdapter.linkAccount({ userId, providerId: "credential", accountId: userId, password })` when the user has no credential account). The library's own `/sign-up/email` must not be the upgrade path.
+  - Google and Discord: `POST /link-social` in the guest session links the provider account to the current user, so the id stays (`dist/api/routes/account.mjs` lines 212-225). It refuses when the provider's email differs from the user's email unless `account.accountLinking.allowDifferentEmails` is true (line 219), and a guest's email is a placeholder (A6), so the upgrade needs either that option or the email set first. `isAnonymous` is not cleared by linking; the platform clears it.
+  - A plain `/sign-in/social` in a guest session would create a second user and delete the guest. The pages must send a guest through the link route instead, and `onLinkAccount` should refuse (throw) as a safety net so a guest is never silently replaced.
+
+### A2. Bearer-token plugin (R10)
+
+- **Exists**: `bearer`, from `better-auth/plugins/bearer`. It turns `Authorization: Bearer <token>` into the session cookie for the request and returns a new session's token in the `set-auth-token` response header (`dist/plugins/bearer/index.mjs` lines 23-45 and 49-66). No platform token endpoint is needed (the fallback in R10 is dropped).
+- **Use `bearer({ requireSignature: true })`** (T008, T012). Without it the plugin accepts the raw session token and signs it itself (line 36), so the value stored in `session.token` (A5) would be a working credential on its own. With it, only the signed form (`<token>.<HMAC>`, as in the cookie and the `set-auth-token` header) is accepted, which needs the server's secret.
+
+### A3. Delete-user hook (R7)
+
+- **There are hooks, but no soft delete.** `user.deleteUser` has `enabled`, `beforeDelete(user, request)`, `afterDelete(user, request)` and `sendDeleteAccountVerification` (`@better-auth/core` `dist/types/init-options.d.mts`, the `deleteUser` block, lines 910-946). The endpoint `POST /delete-user` then removes the `user` row itself (`dist/api/routes/update-user.mjs` lines 228-237: `internalAdapter.deleteUser(user.id)` and an error if the row still exists).
+- **Consequence for T062, T063**: the tombstone in R7 cannot be done through the library's endpoint. Leave `user.deleteUser.enabled` unset (the endpoint then refuses) and run the deletion transaction from the platform's own `POST /api/me/delete`, as the contract already has it. This is the R7 decision; the alternative in R7 ("use it as the entry point") is ruled out.
+- **Re-authentication (FR-027)**: the library's notion of a fresh session is `session.freshAge` measured from the session's `createdAt` (`update-user.mjs` lines 345-348; default 1 day, `init-options.d.mts` line 1075). A 5-minute rule built on it means "signed in again within 5 minutes"; T063 decides whether to use `freshAge` or its own check.
+
+### A4. Built-in rate limiter (R8)
+
+- **It keys on the client address and the path only**: `createRateLimitKey(ip, path)` (`dist/api/rate-limiter/index.mjs` line 248). `customRules` can change the window and the maximum per path, also by a function of the request (line 269), but not the key. It cannot limit per account.
+- **Decision (as R8 expected)**: the platform's Redis buckets (T015) carry the per-account limits and the guest limit.
+- **To handle in T008, T037**: the built-in limiter is on by default in production only (`dist/context/create-context.mjs` line 173), stores in memory unless told otherwise, and has its own rule of 3 requests per 10 seconds for every `/sign-in*` and `/sign-up*` path (`rate-limiter/index.mjs` lines 305-312). That is stricter in a burst than FR-011's 5 per minute and differs between development and production. Either switch it off (`rateLimit.enabled: false`) and rely on the platform's buckets, or set `customRules` for those paths to FR-011's numbers. Tests must run with the same setting as production.
+- The address comes from `advanced.ipAddress.ipAddressHeaders` (default `x-forwarded-for`) and `trustedProxies` (`init-options.d.mts` lines 240-281); behind Caddy these must be set, or every request shares one bucket (`rate-limiter/index.mjs` lines 242-248).
+
+### A5. Session token hashing (data-model.md `session.token`)
+
+- **Not hashed, and there is no option for it.** `createSession` stores `token: generateId(32)` as it is (`dist/db/internal-adapter.mjs` line 343) and `findSession(token)` looks the row up by that value (line 392). The cookie holds `<token>.<HMAC-SHA-256 signature>` made with the server's secret.
+- **Consequence**: `session.token` holds the plain token (data-model.md says "hashed if the library supports it": it does not). A read of the database alone does not give a usable cookie, because the signature needs the secret; that holds for bearer tokens only with `requireSignature: true` (A2). Session tokens stay out of the export (T057 already says so) and out of logs.
+
+### A6. `user.email` nullability (data-model.md `user.email`)
+
+- **It may not be null.** The library's schema has `email` as required and unique (`@better-auth/core` `dist/db/get-tables.mjs` lines 160-166; `dist/db/schema/user.mjs`: `email: z.string()`), and `name` as required too.
+- Guests get a placeholder address: `<random id>@anonymous.placeholder.invalid`, or one from the plugin's `generateRandomEmail` or `emailDomainName` options (`dist/plugins/anonymous/index.mjs` lines 48-60; `@better-auth/core` `dist/utils/email.mjs`). The `.invalid` domain can never receive mail.
+- A provider sign-in without an email is refused with `email_not_found` (`dist/api/routes/callback.mjs` lines 137-139) unless the provider's `mapProfileToUser` supplies one.
+- **Changes a later task (T009, T054, T062, T061, T026; data-model.md `user.email`, `user.name`)**: the columns stay `NOT NULL`. Where the data model says "null" (guests, a provider without email, after deletion) the row holds a placeholder at `placeholder.invalid` instead: the plugin's for guests, one from `mapProfileToUser` for a Discord account without email (spec edge case), and a per-user one written by the deletion transaction (unique, so it cannot be the same for every tombstone). `name` becomes an empty string where the model says null. One platform helper decides "is this a placeholder", and `GET /api/me`, the export and the mailer treat a placeholder as "no email": nothing is ever sent to it, and it is never shown.
+
+### A7. SMTP on Bun (R5)
+
+- **Nodemailer 10.6.7 works on both runtimes for plain SMTP.** Run on 2026-12-17 against Mailpit v1.35.1 on a loopback port: `verify()` and `sendMail()` with a text and an HTML part were accepted (`250`) and the message was found through Mailpit's API, on Node 24.22.1 and on Bun 1.4.5; a refused connection rejected with `ESOCKET` on both instead of hanging. The package ships its own type declarations (`dist/esm/nodemailer.d.ts`), has no dependencies and is licensed MIT-0 (`package.json`).
+- **Not checked here**: STARTTLS and implicit TLS (port 465) with authentication, which need a server with a certificate. T017 checks them against the provider the owner chooses, on both runtimes. The fallback in R5 (the provider's HTTP API through `fetch`) is not needed so far.
+
+### Also found (not asked by T004, noted for the tasks that need it)
+
+- **FR-013, no automatic linking (T054)**: implicit linking on a matching verified email is on by default; `account.accountLinking.disableImplicitLinking: true` turns it off (`@better-auth/core` `dist/types/init-options.d.mts` lines 1095-1105, `disableImplicitLinking`).
+- **FR-007 (T035)**: password length defaults are 8 and 128, and hashing is scrypt with a salt (`dist/crypto/password.mjs`).
+- **FR-015 (T008)**: `session.expiresIn` is one number for all sessions (default 7 days), and a refresh extends by the same number (`dist/api/routes/session.mjs` line 202). 30 days for accounts and 90 for guests therefore needs more than configuration; T008 works out how (for example the longer lifetime in the library and the platform's session middleware ending account sessions unused for 30 days).
+
+## Choices made while building wave 1 (2026-12-17)
+
+- **Versions** (each the registry's `latest` on 2026-12-17, pinned exactly): `better-auth` 1.7.30 (its Drizzle adapter, the anonymous and bearer plugins and the Google and Discord providers are inside it or its own dependencies; nothing else to install), `nodemailer` 10.6.7, `zod` 4.6.7 (the version the server already pins; Better Auth asks for `^4.6.6`), `@playwright/test` 1.66.0 (the version of `playwright-core` that `apps/demo` pins).
+- **`drizzle-orm` 0.45.4 in `packages/platform`**: the Drizzle adapter (`better-auth/adapters/drizzle`) needs it as a peer (`^0.45.2 || >=1.0.0-rc.1 <2.0.0`). 0.45.4 is the version 001's `packages/db` pins; the two must stay the same version, or the adapter and the schema would use two copies of the library.
+- **Playwright without a browser download**: `apps/web/playwright.config.ts` drives an installed browser by channel (Edge on Windows, as `apps/demo` does; Chrome elsewhere, which GitHub's Ubuntu runners have), one worker. Nothing in CI installs a browser; the job that will run these tests needs none either.
+- **`packages/ui-kit` is plain TypeScript for now** (checked by `tsc`, tested by Vitest). When it gets its first Svelte component it moves to `svelte-check`, as `games/conquest/ui` is.
