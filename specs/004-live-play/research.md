@@ -158,3 +158,42 @@ Made by the implementer of wave 3 (T002, T003, T004, T009) where the documents l
 - **`normaliseRoomCode`** drops every white-space character and hyphen, and upper-cases the letters a to z only, so no other character becomes a letter of the alphabet.
 - **`makeRoomCode`** takes a byte source (a function), not a fixed number of bytes: it reads 5 bits of a byte and draws again for the one value of 32 without a character, which needs more bytes now and then.
 - **fast-check** is a development dependency of `packages/platform` (the same version the property kit uses) for the lobby's property test.
+
+## Choices made while building wave 2
+
+The match tables and their migration (T007). The data model names the columns; these are the details it left open, decided against what is built.
+
+### A started match has no empty seat: two triggers
+
+- **Decision**: A `match_seats` row may have neither `user_id` nor `bot_id` while the match is `waiting` (the lobby of wave 3 holds every seat, the empty ones too) and never both (the check `match_seats_one_occupant`). Once the match is `countdown`, `running` or `finished`, every seat row of it has exactly one. That rule reads two tables, which a check constraint cannot, so two triggers hold it, written by hand at the end of `0002_matches.sql`: `matches` refuses one of the three statuses while a seat row of the match is empty, and `match_seats` refuses an empty row, inserted or updated, for a match in one of them. Both answer as a check does (SQLSTATE 23514, constraint name `match_seats_occupied_once_started`). The seat's trigger locks the match row (`FOR SHARE`), so a start and a seat change in two transactions at once cannot each miss the other.
+- **Rationale**: T007 asks for a database test of "exactly one of `user_id` and `bot_id` once the match has started", and the data model says "at start", so empty rows before the start stay possible. `aborted` is left out: a waiting room that closes is aborted with whatever seats it had.
+- **Not held by the database**: that a started match has a row for each of its `seat_count` seats, and that a seat number is below `seat_count`. The data model does not say that an empty seat has a row at all, so persistence (T008) may store only the occupied ones before the start; the lobby's `start` already needs every seat occupied.
+- **Cost**: the generator does not know triggers. `drizzle-kit generate` neither writes nor drops them, so a later migration that changes the rule writes its own SQL.
+
+### Nothing is removed along with something else
+
+- **Decision**: No reference of the five tables cascades: `match_seats.user_id`, `matches.host_user_id` and every `match_id`. Removing a user who holds a seat or hosts a room is refused, and so is removing a match that has a seat, a step, a leave or a snapshot.
+- **Rationale**: The data model says nothing about deleting. A `user` row is never removed (003 keeps a tombstone, research R7 there), so the question does not arise in normal running, and `profiles.user_id` already refuses the same way. A match with rows under it is what 005 settles and replays from; a stray delete should fail, not take the record with it.
+- **`removed_user_ids`** is a plain list of ids, not references, as the data model's `text[]` says.
+
+### Nullability and defaults the data model leaves unsaid
+
+- **Not null with `now()` as the default**: `matches.created_at`, `match_snapshots.created_at`.
+- **Not null, no default** (the writer says which): `matches.status`, `matches.spectator_delay_steps`, `matches.lobby_changed_at`, and `match_steps.batch`, `match_steps.seats`, `match_steps.resolved_at`, `match_snapshots.host_state`, which the data model lists without a rule and which a row is useless without.
+- **Nullable**: `matches.started_at`, `matches.ended_at`, and `match_seats.joined_at`, which is null for an empty seat as `LobbySeat.joinedAt` is.
+
+### Checks beyond the three the task names
+
+Each restates a rule the data model gives in words, so that a write that breaks it fails wherever it comes from:
+
+- `matches.seat_count` is 2 to 8 (the game's own limits stay the lobby's); `matches.seed` is 64 lower-case hex characters (002's data model says lower case); `matches.room_code` is 6 characters of the room alphabet, the same set as `ROOM_CODE_ALPHABET`; `matches.step` and `matches.spectator_delay_steps` are not negative.
+- `match_seats.controller_final` is `human`, `autopilot` or `bot`; `match_seats.left_how` is one of the three ways of leaving, as `match_leaves.how` is.
+- `match_steps.step` is at least 1; `match_leaves.step` and `match_snapshots.step` are not negative. That steps have no gap, and that snapshots fall on 0 and every 25, is the writer's to hold (`persistStep` in T008, the host's `snapshotEvery`).
+- Not checked: the form of `matches.id` (26 characters), `end_reason`, `placement`, `team`, `left_at_step`, `missed_total`, and anything inside a JSON column.
+
+### Smaller ones
+
+- **The room code's index** covers `waiting`, `countdown` and `running`, as the data model says; R12 above still names `waiting` and `running` only and is the older text.
+- **`matches.next_deadline_at`** has a plain index over every row; most rows of a finished match hold null there, and a partial index can replace it when the table is large enough to matter.
+- **The JSON columns are untyped** in `packages/db` (`unknown`): the package does not import the engine. The server's persistence gives them their 002 types.
+- **The tests of `0001_accounts`** now run that migration from a copy of the folder cut after it, so they keep describing 003's tables alone; the helpers both schema tests use moved to `packages/db/test/helpers/schema-facts.ts`.

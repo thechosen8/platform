@@ -498,7 +498,20 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('what the database refuses of a match
 
     it('holds the rule when a start and a seat change run in two transactions at once, in either order', async () => {
       const other = postgres(scratch.url, { max: 1, onnotice: () => {} });
-      const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      /**
+       * Waits until another session of this database waits for a lock, which is the moment the two
+       * transactions overlap. Gives up after 3 s and goes on, so that a rule that does not wait
+       * shows as a change that was accepted.
+       */
+      async function untilTheOtherWaits(tx: postgres.TransactionSql): Promise<void> {
+        for (let attempt = 0; attempt < 150; attempt += 1) {
+          const waiting = await tx`
+            SELECT 1 FROM pg_stat_activity
+            WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`;
+          if (waiting.length > 0) return;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      }
       async function addFullWaitingMatch(): Promise<string> {
         const matchId = await addMatch({ seat_count: 2 });
         await addSeat(matchId, 0, { user: await addUser() });
@@ -514,7 +527,7 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('what the database refuses of a match
         await sql.begin(async (tx) => {
           await tx`UPDATE matches SET status = 'countdown' WHERE id = ${startedFirst}`;
           seatChange = refusal(() => other`UPDATE match_seats SET bot_id = NULL WHERE match_id = ${startedFirst} AND seat = 1`);
-          await pause(400);
+          await untilTheOtherWaits(tx);
         });
         expect(await seatChange).toEqual({ code: CHECK, constraint: 'match_seats_occupied_once_started' });
 
@@ -524,7 +537,7 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('what the database refuses of a match
         await sql.begin(async (tx) => {
           await tx`UPDATE match_seats SET bot_id = NULL WHERE match_id = ${emptiedFirst} AND seat = 1`;
           start = refusal(() => other`UPDATE matches SET status = 'countdown' WHERE id = ${emptiedFirst}`);
-          await pause(400);
+          await untilTheOtherWaits(tx);
         });
         expect(await start).toEqual({ code: CHECK, constraint: 'match_seats_occupied_once_started' });
 
@@ -536,7 +549,7 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('what the database refuses of a match
       } finally {
         await other.end({ timeout: 5 });
       }
-    });
+    }, 20_000);
 
     it('lets a waiting room have empty seats, change them, and close with them', async () => {
       const user = await addUser();
