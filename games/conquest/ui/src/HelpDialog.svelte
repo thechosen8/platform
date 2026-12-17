@@ -11,7 +11,7 @@
     tailwindRule,
     tidesIn,
     tollRule,
-  } from '../game/rulesText.ts';
+  } from './rulesText.ts';
 
   interface Props {
     open: boolean;

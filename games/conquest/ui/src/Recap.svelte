@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { RecapLine } from '../game/describe.ts';
+  import type { RecapLine } from './describe.ts';
 
   interface Props {
     tide: number;

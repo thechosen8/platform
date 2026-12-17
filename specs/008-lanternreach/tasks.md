@@ -34,7 +34,7 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 - [x] T004 Single-player Svelte demo against 7 bots with a full-match headless browser check (desktop and phone) in apps/demo/ and apps/demo/scripts/verify.ts
 - [ ] T005 Move the game packages to the platform tooling from 001 (Bun workspaces, Vitest with two workers, shared strict tsconfig) and port the 47 `node:test` tests in games/conquest/rules/test/ and games/conquest/bots/test/
 - [ ] T006 [P] Add dependency-cruiser rules for games/conquest (rules → engine only; bots → rules, engine; ui → rules, ui-kit, engine) in packages/config/dependency-cruiser.cjs
-- [ ] T007 [P] Create the `@chosen8/conquest-ui` package skeleton in games/conquest/ui/package.json and games/conquest/ui/src/index.ts
+- [x] T007 [P] Create the `@chosen8/conquest-ui` package skeleton in games/conquest/ui/package.json and games/conquest/ui/src/index.ts
 
 ---
 
@@ -74,7 +74,7 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 - [x] T087 [US1] Round the shard positions that `createMap` computes with `Math.cos` and `Math.sin` to a fixed grid (for example 4 decimals), or keep them out of the state, so a match state is identical on Bun and Node (engine contract version 1, section 3 rule 5); test that every position in the state is on the grid and that the 1,000-match report for a stated seed is unchanged, in games/conquest/rules/src/map.ts and games/conquest/rules/test/map.test.ts. Must land before T020's wrapper is checked on both runtimes
 - [ ] T021 [US1] `bots` record (`expander`, `balanced`, `cautious`) calling `decideOrders(view, seat, name, rng)` with the engine RNG in games/conquest/bots/src/contract.ts
 - [ ] T022 [US1] Registry entry `('conquest', 1)` with definition, ui loader, badges and pool `conquest:ffa:standard` in packages/games-registry/src/index.ts
-- [ ] T023 [US1] Move the board and game panels from apps/demo/src/game/ (Board, Sigil, geometry, guilds, planner, playback, describe) and apps/demo/src/shell/ (OrderTray, BellTrack, Scoreboard, PlaybackBar, Recap, GlowChart, HelpDialog, EndScreen) into games/conquest/ui/src/; keep session.svelte.ts, Opening and MatchScreen in apps/demo; `npm run demo:verify` passes after the move
+- [x] T023 [US1] Move the board and game panels from apps/demo/src/game/ (Board, Sigil, geometry, guilds, planner, playback, describe) and apps/demo/src/shell/ (OrderTray, BellTrack, Scoreboard, PlaybackBar, Recap, GlowChart, HelpDialog, EndScreen) into games/conquest/ui/src/; keep session.svelte.ts, Opening and MatchScreen in apps/demo; `npm run demo:verify` passes after the move
 - [ ] T024 [US1] `GameUi.svelte` with the props and callbacks of contracts/ui-package.md (draft, lock in, unlock, locked seats, deadline) in games/conquest/ui/src/GameUi.svelte
 - [ ] T025 [US1] Mount `GameUi` in the platform match screen through the registry's ui loader with seat bar, clocks and chat from packages/ui-kit in apps/web/src/routes/m/[matchId]/+page.svelte
 - [ ] T026 [US1] Player-readable text, in the game's glossary, for every `OrderErrorCode` in games/conquest/ui/src/describe.ts

@@ -15,6 +15,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 | Engine contract and match state machine, version 1 | Published as documents: `specs/002-engine-core/contracts`; no code yet |
 | Bun workspaces, shared configuration, server skeleton on Bun and Node | Built: 001 wave 1 |
 | CI on Bun and Node (checks, tests on both runtimes) | Built: 001 wave 2 |
+| Import boundaries and the Bun lint, enforced in CI | Built: 001 wave 3 |
 | Engine code | Being built: 002 wave 1 |
 | Everything else (web, database, containers) | Not started |
 
@@ -22,7 +23,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 
 | # | Feature | Acceptance check | State |
 |---|---|---|---|
-| M0 | [001 Foundation](../specs/001-foundation/spec.md): workspaces, CI, import rules, Compose with Caddy, migrations, Bun and Node adapters, backups | `docker compose up` serves healthy HTTPS; CI green on both runtimes; a backup restores | **In progress**: waves 1 and 2 of 6 merged, wave 3 in review, waves 4 and 5 ready: [#1](https://github.com/thechosen8/platform/issues/1), [tasks](../specs/001-foundation/tasks.md) (56) |
+| M0 | [001 Foundation](../specs/001-foundation/spec.md): workspaces, CI, import rules, Compose with Caddy, migrations, Bun and Node adapters, backups | `docker compose up` serves healthy HTTPS; CI green on both runtimes; a backup restores | **In progress**: waves 1 to 3 of 6 merged, waves 4 and 5 ready: [#1](https://github.com/thechosen8/platform/issues/1), [tasks](../specs/001-foundation/tasks.md) (56) |
 | M1 | [002 Engine core](../specs/002-engine-core/spec.md): game contract, match state machine, reference game, bots, simulator | 10,000 simulated matches pass the determinism, round-trip, no-leak and termination tests on Bun and Node | Contract version 1 published; the lead writes wave 1 (contract code) next: [#7](https://github.com/thechosen8/platform/issues/7), [tasks](../specs/002-engine-core/tasks.md) (49) |
 | M2 | [003 Accounts and profiles](../specs/003-accounts-profiles/spec.md) | A guest upgrades keeping the same user id; a profile renders with JavaScript off | Tasked; wave 1 ready, the rest waits for M0's database: [#8](https://github.com/thechosen8/platform/issues/8), [tasks](../specs/003-accounts-profiles/tasks.md) (73) |
 | M3 | [004 Live play](../specs/004-live-play/spec.md): rooms, clocks, reconnect, spectators | 8 browsers finish a match; a reopened tab resumes within 2 s; a server restart mid-match resumes it | Needs tasks; after M1 and M2 |
@@ -33,7 +34,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 
 ## What can start now
 
-- **001 Foundation, waves 4 and 5** ([#1](https://github.com/thechosen8/platform/issues/1)). Waves 1 and 2 (setup, checks and CI) are merged and wave 3 (import boundaries) is in review; waves 4 (Compose stack) and 5 (migrations) are free.
+- **001 Foundation, waves 4 and 5** ([#1](https://github.com/thechosen8/platform/issues/1)). Waves 1 to 3 (setup, checks and CI, import boundaries) are merged; waves 4 (Compose stack) and 5 (migrations) are free.
 - **003 Accounts and profiles, wave 1** ([#8](https://github.com/thechosen8/platform/issues/8)): packages, development mail and configuration, plus three pure-logic tasks (handle rules, avatar, mail templates).
 - **008 Lanternreach, two tracks** ([#2](https://github.com/thechosen8/platform/issues/2)):
   - the game's interface as a package: move the board out of the demo into `games/conquest/ui` (T007, T023), then the phone, keyboard and Tide-summary tasks of phases 4 and 5;

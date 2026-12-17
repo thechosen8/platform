@@ -315,7 +315,7 @@ The game is not told. The stand-in plays the seat on, so the game's state is wha
 For every `finish` the host computes the result the same way:
 
 1. `def.outcome(state)` on the current state, checked with `checkOutcome`.
-2. **Sides.** In free-for-all each seat is a side. With teams each team is a side.
+2. **Sides.** In free-for-all each seat is a side. With teams each team is a side, and a seat without a team is a side of its own.
 3. A side is **out** when it has at least one seat with a human occupant and every such seat has left. Its leave step is the largest `left.step` among them. Every other side is **in**.
 4. Seats on sides that are in keep the game's order among themselves: place = 1 + the number of seats on in-sides that the game placed strictly better.
 5. Seats on sides that are out come below all of them: place = (number of seats on in-sides) + 1 + (number of seats on out-sides with a larger leave step).
@@ -326,7 +326,8 @@ What follows from this:
 - A player who leaves is placed below everyone who was still in at that moment, and an earlier leaver below a later one (spec FR-024). The stand-in's play does not change the leaver's place.
 - **"The same moment" is the same step.** Players who leave between the same two resolutions share a place. Nobody learns anything new within a step, so who clicked first within it should not rank them, and a contest to resign last by a millisecond is pointless.
 - In an `all-left` ending the seats that were bots from the start are the only ones in. They are placed above every leaver, in the game's order.
-- With teams, a player who leaves while a human teammate plays on keeps the team's place; the leave is in the result for 005 to judge.
+- With teams, a player who leaves while a human teammate plays on keeps the team's place; the leave is in the result for 005 to judge. A team whose humans have all left is out together with its bot seats: teammates always share a place.
+- Only a leave of a seat with a human occupant counts, and a seat leaves once: the engine's `finalPlacements(outcome, seats, leaves)` ignores a leave record for a bot's seat and any second record for a seat.
 - The host does not know whether a match is rated. Ending by `all-left` gives a normal result, so leaving together cannot dodge a rating change; what a result does to ratings is 005's.
 
 **`finish` can arrive more than once and is the same each time.** The host emits it once per run. `resumeHost` emits it again when the stored match had already ended but the match was not yet marked finished. Outcome, facts and seats are computed from the stored steps and leaves alone, so both are equal (only `at` may differ). Settlement must count it once (005).
