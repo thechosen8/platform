@@ -1,0 +1,14 @@
+{
+  "name": "@chosen8/sim",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Headless bot-only simulator and balance report for Lanternreach.",
+  "dependencies": {
+    "@chosen8/conquest-bots": "0.1.0",
+    "@chosen8/conquest-rules": "0.1.0"
+  },
+  "scripts": {
+    "sim": "node run.ts"
+  }
+}

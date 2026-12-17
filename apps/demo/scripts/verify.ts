@@ -5,7 +5,7 @@
 //
 //   node apps/demo/scripts/verify.ts          (from the repository root)
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
@@ -29,7 +29,11 @@ function watchErrors(page: Page, label: string): void {
 }
 
 async function startServer(): Promise<{ stop: () => void }> {
-  const vite = join(rootDir, 'node_modules', 'vite', 'bin', 'vite.js');
+  const vite = [
+    join(appDir, 'node_modules', 'vite', 'bin', 'vite.js'),
+    join(rootDir, 'node_modules', 'vite', 'bin', 'vite.js'),
+  ].find((p) => existsSync(p));
+  if (!vite) throw new Error('Could not locate vite/bin/vite.js in app or root node_modules');
   const child = spawn(process.execPath, [vite, 'preview', '--host', '127.0.0.1', '--port', '5180', '--strictPort'], {
     cwd: appDir,
     stdio: ['ignore', 'pipe', 'pipe'],

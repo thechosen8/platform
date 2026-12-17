@@ -25,13 +25,13 @@ description: "Task list for 001-foundation"
 
 **Purpose**: Move the existing npm workspace to the monorepo layout without changing any behaviour.
 
-- [ ] T001 Install Bun on the development machine, confirm the version, and record it in the `packageManager` field of `package.json`
-- [ ] T002 Move `tsconfig.base.json` to `packages/config/tsconfig.base.json` with a `packages/config/package.json`, and update every `tsconfig.json` (root, `apps/demo`, `games/conquest/rules`, `games/conquest/bots`) to extend it
-- [ ] T003 Change the workspace list in `package.json` to `apps/*`, `packages/*`, `games/*/*`, `tools/*` (research R1)
-- [ ] T004 [P] Add `tools/sim/package.json` (`@chosen8/sim`) so the simulator is a workspace, keeping `node tools/sim/run.ts` working
-- [ ] T005 Generate `bun.lock` with `bun install`, delete `package-lock.json`, and confirm `bun install --frozen-lockfile` passes on a clean checkout
-- [ ] T006 Pin every dependency in every `package.json` to an exact version confirmed at install time (FR-004), including TypeScript
-- [ ] T007 [P] Add `node_modules`, `deploy/.env`, build outputs and test scratch folders to `.gitignore`
+- [x] T001 Install Bun on the development machine, confirm the version, and record it in the `packageManager` field of `package.json`
+- [x] T002 Move `tsconfig.base.json` to `packages/config/tsconfig.base.json` with a `packages/config/package.json`, and update every `tsconfig.json` (root, `apps/demo`, `games/conquest/rules`, `games/conquest/bots`) to extend it
+- [x] T003 Change the workspace list in `package.json` to `apps/*`, `packages/*`, `games/*/*`, `tools/*` (research R1)
+- [x] T004 [P] Add `tools/sim/package.json` (`@chosen8/sim`) so the simulator is a workspace, keeping `node tools/sim/run.ts` working
+- [x] T005 Generate `bun.lock` with `bun install`, delete `package-lock.json`, and confirm `bun install --frozen-lockfile` passes on a clean checkout
+- [x] T006 Pin every dependency in every `package.json` to an exact version confirmed at install time (FR-004), including TypeScript
+- [x] T007 [P] Add `node_modules`, `deploy/.env`, build outputs and test scratch folders to `.gitignore`
 
 ---
 
@@ -41,14 +41,14 @@ description: "Task list for 001-foundation"
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete
 
-- [ ] T008 Add shared Vitest config with `maxWorkers: 2` in `packages/config/vitest.config.ts` (FR-008, research R3)
-- [ ] T009 Add root scripts `typecheck`, `test`, `boundaries`, `lint`, `db:generate`, `db:migrate` in `package.json`; `test` runs each workspace's own `test` script so the existing `node:test` suites keep running (contracts/operations.md section 4)
-- [ ] T010 [P] Create `apps/server/package.json` and `apps/server/tsconfig.json` with Hono, `@hono/node-server`, `@hono/node-ws`, `ioredis`, `postgres`, Zod pinned
-- [ ] T011 [P] Implement the environment schema with fail-fast startup in `apps/server/src/env.ts` (FR-018, contracts/operations.md section 2)
-- [ ] T012 Define the `RuntimeAdapter` interface in `apps/server/src/runtime/adapter.ts` (contracts/operations.md section 3)
-- [ ] T013 [P] Implement the Bun adapter in `apps/server/src/runtime/bun.ts`
-- [ ] T014 [P] Implement the Node adapter in `apps/server/src/runtime/node.ts`
-- [ ] T015 Create the Hono app with a placeholder `GET /api/health` in `apps/server/src/app.ts` and the entry point choosing the adapter from `SERVER_RUNTIME` in `apps/server/src/main.ts`
+- [x] T008 Add shared Vitest config with `maxWorkers: 2` in `packages/config/vitest.config.ts` (FR-008, research R3)
+- [x] T009 Add root scripts `typecheck`, `test`, `boundaries`, `lint`, `db:generate`, `db:migrate` in `package.json`; `test` runs each workspace's own `test` script so the existing `node:test` suites keep running (contracts/operations.md section 4)
+- [x] T010 [P] Create `apps/server/package.json` and `apps/server/tsconfig.json` with Hono, `@hono/node-server`, `@hono/node-ws`, `ioredis`, `postgres`, Zod pinned
+- [x] T011 [P] Implement the environment schema with fail-fast startup in `apps/server/src/env.ts` (FR-018, contracts/operations.md section 2)
+- [x] T012 Define the `RuntimeAdapter` interface in `apps/server/src/runtime/adapter.ts` (contracts/operations.md section 3)
+- [x] T013 [P] Implement the Bun adapter in `apps/server/src/runtime/bun.ts`
+- [x] T014 [P] Implement the Node adapter in `apps/server/src/runtime/node.ts`
+- [x] T015 Create the Hono app with a placeholder `GET /api/health` in `apps/server/src/app.ts` and the entry point choosing the adapter from `SERVER_RUNTIME` in `apps/server/src/main.ts`
 
 **Checkpoint**: `bun run typecheck` and `bun run test` pass locally; the server starts on both runtimes.
 

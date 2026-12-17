@@ -1,0 +1,11 @@
+{
+  "name": "@chosen8/config",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared TypeScript and Vitest configuration for the CHOSEN8 monorepo.",
+  "exports": {
+    "./tsconfig.base.json": "./tsconfig.base.json",
+    "./vitest.config.ts": "./vitest.config.ts"
+  }
+}
