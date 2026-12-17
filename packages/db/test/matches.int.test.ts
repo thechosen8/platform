@@ -12,6 +12,7 @@ import {
   onlyTables,
   readColumns,
   refusal,
+  type Refusal,
 } from './helpers/schema-facts.ts';
 
 // The match tables of feature 004 (task T007) on a real PostgreSQL: the migration from an empty
@@ -176,7 +177,7 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('what the database refuses of a match
     return `01JFMADEUPMATCH${String(counter).padStart(11, '0')}`;
   }
 
-  type MatchRow = Record<string, string | number | boolean | Date | null>;
+  type MatchRow = Record<string, string | number | boolean | Date | postgres.Parameter | null>;
 
   /** A waiting room as creating one writes it; `changes` replaces fields, `omit` leaves fields out. */
   function matchRow(changes: MatchRow = {}, omit: readonly string[] = []): MatchRow {
@@ -184,8 +185,8 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('what the database refuses of a match
       id: nextMatchId(),
       game_id: 'conquest',
       rules_version: 1,
-      options: '{}',
-      clock: '{"kind":"made-up"}',
+      options: sql.json({}),
+      clock: sql.json({ kind: 'made-up' }),
       seat_count: 4,
       status: 'waiting',
       spectator_delay_steps: 0,
@@ -233,6 +234,8 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('what the database refuses of a match
       const id = await addMatch();
       const [row] = await sql<Record<string, unknown>[]>`SELECT *, created_at <= now() AS created FROM matches WHERE id = ${id}`;
       expect(row).toMatchObject({
+        options: {},
+        clock: { kind: 'made-up' },
         rated: false,
         spectators_allowed: true,
         removed_user_ids: [],
@@ -493,6 +496,48 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('what the database refuses of a match
       }
     });
 
+    it('holds the rule when a start and a seat change run in two transactions at once, in either order', async () => {
+      const other = postgres(scratch.url, { max: 1, onnotice: () => {} });
+      const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      async function addFullWaitingMatch(): Promise<string> {
+        const matchId = await addMatch({ seat_count: 2 });
+        await addSeat(matchId, 0, { user: await addUser() });
+        await addSeat(matchId, 1, { bot: 'steady' });
+        return matchId;
+      }
+      try {
+        await other`SELECT 1`;
+
+        // The start is not committed yet when the seat is emptied: the seat change waits for it and is refused.
+        const startedFirst = await addFullWaitingMatch();
+        let seatChange: Promise<Refusal> | undefined;
+        await sql.begin(async (tx) => {
+          await tx`UPDATE matches SET status = 'countdown' WHERE id = ${startedFirst}`;
+          seatChange = refusal(() => other`UPDATE match_seats SET bot_id = NULL WHERE match_id = ${startedFirst} AND seat = 1`);
+          await pause(400);
+        });
+        expect(await seatChange).toEqual({ code: CHECK, constraint: 'match_seats_occupied_once_started' });
+
+        // The emptied seat is not committed yet when the match starts: the start waits for it and is refused.
+        const emptiedFirst = await addFullWaitingMatch();
+        let start: Promise<Refusal> | undefined;
+        await sql.begin(async (tx) => {
+          await tx`UPDATE match_seats SET bot_id = NULL WHERE match_id = ${emptiedFirst} AND seat = 1`;
+          start = refusal(() => other`UPDATE matches SET status = 'countdown' WHERE id = ${emptiedFirst}`);
+          await pause(400);
+        });
+        expect(await start).toEqual({ code: CHECK, constraint: 'match_seats_occupied_once_started' });
+
+        const rows = await sql<{ id: string; status: string; empty: number }[]>`
+          SELECT m.id, m.status, (SELECT count(*)::int FROM match_seats s WHERE s.match_id = m.id AND num_nonnulls(s.user_id, s.bot_id) <> 1) AS empty
+          FROM matches m WHERE m.id IN (${startedFirst}, ${emptiedFirst})`;
+        expect(rows.find((row) => row.id === startedFirst)).toMatchObject({ status: 'countdown', empty: 0 });
+        expect(rows.find((row) => row.id === emptiedFirst)).toMatchObject({ status: 'waiting', empty: 1 });
+      } finally {
+        await other.end({ timeout: 5 });
+      }
+    });
+
     it('lets a waiting room have empty seats, change them, and close with them', async () => {
       const user = await addUser();
       const matchId = await addMatch();
@@ -539,12 +584,15 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('what the database refuses of a match
   });
 
   describe('match_steps', () => {
-    const batch = '[{"seat":0,"action":{"made":"up"},"by":"human"},{"seat":1,"action":{"made":"up"},"by":"bot"}]';
-    const seats = '[{"controller":"human"},{"controller":"bot"}]';
+    const batch = [
+      { seat: 0, action: { made: 'up' }, by: 'human' },
+      { seat: 1, action: { made: 'up' }, by: 'bot' },
+    ];
+    const seats = [{ controller: 'human' }, { controller: 'bot' }];
 
     async function addStep(matchId: string, step: number): Promise<void> {
       await sql`INSERT INTO match_steps (match_id, step, batch, seats, resolved_at)
-        VALUES (${matchId}, ${step}, ${batch}::jsonb, ${seats}::jsonb, ${new Date(1_800_000_060_000)})`;
+        VALUES (${matchId}, ${step}, ${sql.json(batch)}, ${sql.json(seats)}, ${new Date(1_800_000_060_000)})`;
     }
 
     it('refuses a step of a match that does not exist', async () => {
@@ -564,13 +612,13 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('what the database refuses of a match
     it('refuses a step without its batch, its seats or its time, and gives back what was stored', async () => {
       const { matchId } = await addStartedMatch('running');
       const at = new Date(1_800_000_060_000);
-      expect((await refusal(() => sql`INSERT INTO match_steps (match_id, step, seats, resolved_at) VALUES (${matchId}, 1, ${seats}::jsonb, ${at})`)).code).toBe(NOT_NULL);
-      expect((await refusal(() => sql`INSERT INTO match_steps (match_id, step, batch, resolved_at) VALUES (${matchId}, 1, ${batch}::jsonb, ${at})`)).code).toBe(NOT_NULL);
-      expect((await refusal(() => sql`INSERT INTO match_steps (match_id, step, batch, seats) VALUES (${matchId}, 1, ${batch}::jsonb, ${seats}::jsonb)`)).code).toBe(NOT_NULL);
+      expect((await refusal(() => sql`INSERT INTO match_steps (match_id, step, seats, resolved_at) VALUES (${matchId}, 1, ${sql.json(seats)}, ${at})`)).code).toBe(NOT_NULL);
+      expect((await refusal(() => sql`INSERT INTO match_steps (match_id, step, batch, resolved_at) VALUES (${matchId}, 1, ${sql.json(batch)}, ${at})`)).code).toBe(NOT_NULL);
+      expect((await refusal(() => sql`INSERT INTO match_steps (match_id, step, batch, seats) VALUES (${matchId}, 1, ${sql.json(batch)}, ${sql.json(seats)})`)).code).toBe(NOT_NULL);
       await addStep(matchId, 1);
       const [row] = await sql<{ batch: unknown; seats: unknown; resolved_at: Date }[]>`SELECT batch, seats, resolved_at FROM match_steps WHERE match_id = ${matchId}`;
-      expect(row?.batch).toEqual(JSON.parse(batch));
-      expect(row?.seats).toEqual(JSON.parse(seats));
+      expect(row?.batch).toEqual(batch);
+      expect(row?.seats).toEqual(seats);
       expect(row?.resolved_at.getTime()).toBe(at.getTime());
     });
   });
