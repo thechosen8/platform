@@ -1,7 +1,14 @@
 {
   "extends": "../config/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler"
+  },
   "include": [
     "src/**/*.ts",
-    "test/**/*.ts"
+    "src/**/*.svelte",
+    "test/**/*.ts",
+    "vitest.config.ts"
   ]
 }

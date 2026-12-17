@@ -6,10 +6,12 @@
   "description": "Registry of games by id and rules version.",
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./ui": "./src/ui.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
+    "check": "svelte-check --tsconfig ./tsconfig.ui.json --fail-on-warnings",
     "test": "vitest run --config ../../packages/config/vitest.config.ts",
     "test:bun": "bun test"
   },
@@ -18,6 +20,12 @@
     "@chosen8/conquest-rules": "0.1.0",
     "@chosen8/engine": "0.1.0",
     "@chosen8/refbid-bots": "0.1.0",
-    "@chosen8/refbid-rules": "0.1.0"
+    "@chosen8/refbid-rules": "0.1.0",
+    "@chosen8/refbid-ui": "0.1.0"
+  },
+  "devDependencies": {
+    "svelte": "5.61.1",
+    "svelte-check": "4.8.1",
+    "typescript": "6.0.3"
   }
 }
