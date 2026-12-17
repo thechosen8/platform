@@ -191,6 +191,12 @@ export async function spawnServer(options: SpawnServerOptions): Promise<SpawnedS
     ...process.env,
     DATABASE_URL: process.env.DATABASE_URL ?? 'postgres://postgres:test-fixture@127.0.0.1:5432/chosen8_test',
     REDIS_URL: process.env.REDIS_URL ?? 'redis://127.0.0.1:6379',
+    // Made-up values for the accounts variables the server refuses to start without.
+    AUTH_SECRET: 'fixture-auth-secret-0123456789-abcdef',
+    ALLOWED_ORIGINS: 'http://127.0.0.1:3001',
+    SMTP_HOST: '127.0.0.1',
+    SMTP_PORT: '1025',
+    MAIL_FROM: 'CHOSEN8 <no-reply@chosen8.example>',
     HOST: '127.0.0.1',
     PORT: String(port),
     SERVER_RUNTIME: options.runtime,
