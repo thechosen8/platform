@@ -58,6 +58,9 @@ Rate-limit buckets live in Redis, with their numbers only in `DEFAULT_LIMITS` (`
 
 ## profiles
 
+The user id is a public identifier: it is the default `avatar_seed` and 004 broadcasts it with the handle in lobbies and matches. Ids are the auth library's random 32-character ids, not sequential, and no HTTP route takes one. A deleted identity's id is never shown again: profiles, match history and leaderboards show a deleted player instead (ruling on PR #47, 2026-12-17).
+
+
 | Column | Type | Rules |
 |---|---|---|
 | `user_id` | text, PK, FK → user | One per identity, guest or account. |
