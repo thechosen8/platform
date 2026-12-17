@@ -29,7 +29,7 @@ jobs:
   compose-smoke:
     name: Compose smoke test (bun & node)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -41,6 +41,26 @@ jobs:
           docker build -t chosen8-web:0.1.0 -f apps/web/Dockerfile .
           docker build -t chosen8-worker:0.1.0 -f apps/worker/Dockerfile .
           docker build -t chosen8-migrate:0.1.0 -f packages/db/Dockerfile .
+          docker build -t chosen8-backup:0.1.0 -f deploy/backup/Dockerfile .
+
+      - name: A throwaway key and a local target for the off-server copy of the backups
+        run: |
+          # The backup step copies each backup "off the server" into a folder of the backup
+          # container, encrypted to a key made here and used nowhere else. The key is not printed.
+          docker run --rm --entrypoint age-keygen chosen8-backup:0.1.0 > "$RUNNER_TEMP/backup-test-key.txt" 2> /dev/null
+          RECIPIENT=$(docker run --rm -i --entrypoint age-keygen chosen8-backup:0.1.0 -y - < "$RUNNER_TEMP/backup-test-key.txt")
+          rm -f "$RUNNER_TEMP/backup-test-key.txt"
+          test -n "$RECIPIENT"
+          echo "::add-mask::$RECIPIENT"
+          {
+            echo "BACKUP_ENCRYPTION_RECIPIENT=$RECIPIENT"
+            echo 'BACKUP_OFFSITE_CMD=mkdir -p /tmp/offsite && cp "$1" /tmp/offsite/'
+            echo "BACKUP_OFFSITE_TARGET=ci-offsite"
+            # The stack's scheduler stays idle (its time is not reached, and it looks at the clock
+            # once a day; see the override file below), so that only the backup steps' own runs
+            # write to the volume. The scheduler itself is run by deploy/backup/test/scheduler.sh.
+            echo "BACKUP_TIME_UTC=23:59"
+          } >> "$GITHUB_ENV"
 
       - name: Bring up stack on Bun and verify health through Caddy on the internal network
         working-directory: deploy
@@ -61,6 +81,9 @@ jobs:
           services:
             caddy:
               ports: !reset []
+            backup:
+              environment:
+                SCHEDULE_TICK_SECONDS: "86400"
             server:
               environment:
                 ROOM_TOOL_GAMES: "1"
@@ -84,6 +107,241 @@ jobs:
           MIG_SECOND=$(docker compose -f compose.yaml -f compose.ci-override.yaml run --rm --no-deps migrate)
           echo "Second migrate run: $MIG_SECOND"
           echo "$MIG_SECOND" | grep -q '"migrations_up_to_date"'
+
+      - name: Backup, restore, drill and the backup state on health, with the failure paths (T044)
+        working-directory: deploy
+        env:
+          DOMAIN: ":80"
+          ACME_EMAIL: "ci@chosen8.example.com"
+          SERVER_RUNTIME: "bun"
+          POSTGRES_PASSWORD: "ci_smoke_password_fixture"
+          DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
+          REDIS_URL: "redis://redis:6379"
+          AUTH_SECRET: "ci_smoke_auth_secret_fixture_0123456789"
+          ALLOWED_ORIGINS: "http://127.0.0.1"
+          SMTP_HOST: "mail.invalid"
+          MAIL_FROM: "no-reply@chosen8.example.com"
+        run: |
+          DC="docker compose -f compose.yaml -f compose.ci-override.yaml"
+          # The server caches its health answer for 5 seconds.
+          backup_health() { sleep 6; $DC exec -T caddy wget -qO- http://127.0.0.1/api/health | jq -c '.backup'; }
+          newest_manifest() { $DC exec -T backup sh -c 'ls /backups/2*Z.json | sort | tail -n 1'; }
+          lock_table() { $DC exec -T -d postgres psql -U postgres -d chosen8 -q -c "BEGIN; LOCK TABLE public.\"smoke rows\" IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep($1);"; sleep 2; }
+
+          # A real table to count, with a name that needs quoting.
+          $DC exec -T postgres psql -U postgres -d chosen8 -q -c 'CREATE TABLE public."smoke rows" (id int); INSERT INTO public."smoke rows" SELECT generate_series(1, 500);'
+
+          echo "::group::A wrong password ends with an error record, not a hang (review of PR #29, blocker 1)"
+          RC=0
+          timeout 60 $DC exec -T -e POSTGRES_PASSWORD=wrong_password_fixture backup /backup/backup.sh 2> wrong-password.err || RC=$?
+          cat wrong-password.err
+          test "$RC" -eq 1
+          grep -q '"msg":"backup_failed","error":"database_auth_failed"' wrong-password.err
+          $DC exec -T backup cat /backups/backup-error.json | jq -e '.error == "database_auth_failed" and (.at | type) == "string"'
+          $DC exec -T backup sh -c 'test -z "$(ls -A /backups | grep -v -e "^backup-error\.json$" -e "^\.backup\.lock$")"'
+          backup_health | jq -e '.state == "failing" and .lastBackupAt == null'
+          echo "::endgroup::"
+
+          echo "::group::A backup with its off-server copy, listed, restored and drilled"
+          BACKUP_OUT=$($DC exec -T backup /backup/backup.sh)
+          echo "Backup output: $BACKUP_OUT"
+          TAKEN_AT=$(echo "$BACKUP_OUT" | jq -r 'select(.msg == "backup_completed") | .takenAt')
+          STEM=$(echo "$TAKEN_AT" | tr -d ':')
+          $DC exec -T backup cat "/backups/$STEM.json" | jq -e '.rowCounts["smoke rows"] == 500 and .offsite.target == "ci-offsite" and (.offsite.copiedAt | type) == "string"'
+          # The dump and then the manifest reached the target under their own names, encrypted.
+          $DC exec -T backup test -s "/tmp/offsite/$STEM.dump.age"
+          $DC exec -T backup test -s "/tmp/offsite/$STEM.json.age"
+          $DC exec -T backup sh -c 'head -c 21 "$1" | grep -q "^age-encryption.org/v1"' sh "/tmp/offsite/$STEM.dump.age"
+          # The manifest as well: it names the tables and their sizes (review round 2, N7).
+          $DC exec -T backup sh -c 'head -c 21 "$1" | grep -q "^age-encryption.org/v1"' sh "/tmp/offsite/$STEM.json.age"
+          $DC exec -T backup sh -c '! grep -q rowCounts "$1"' sh "/tmp/offsite/$STEM.json.age"
+          # A good backup removes the record of the failed one.
+          $DC exec -T backup test ! -e /backups/backup-error.json
+          $DC exec -T backup /backup/list.sh | tee list.out
+          grep "^$TAKEN_AT " list.out | grep -q ' OK '
+          $DC exec -T postgres createdb -U postgres restore_check
+          $DC exec -T backup /backup/restore.sh "$TAKEN_AT" restore_check | jq -e '.msg == "restore_completed" and .tables >= 2'
+          RC=0
+          $DC exec -T backup /backup/restore.sh "$TAKEN_AT" restore_check 2> refusal.err || RC=$?
+          cat refusal.err
+          test "$RC" -eq 1
+          grep -q '"msg":"restore_failed","error":"target_not_empty"' refusal.err
+          $DC exec -T postgres dropdb -U postgres restore_check
+          DRILL_OUT=$($DC exec -T backup /backup/drill.sh)
+          echo "Drill output: $DRILL_OUT"
+          echo "$DRILL_OUT" | jq -e --arg takenAt "$TAKEN_AT" 'select(.msg == "drill_passed") | .backup == $takenAt'
+          $DC exec -T backup cat /backups/drill-latest.json | jq -e '.ok == true and .checks.checksum == true and .checks.schemaVersion == true and .checks.rowCounts == true'
+          test "$($DC exec -T postgres psql -U postgres -At -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'restore\_drill\_%'")" = "0"
+          HEALTH_AFTER=$($DC exec -T caddy wget -qO- http://127.0.0.1/api/health)
+          echo "Health with backup status: $HEALTH_AFTER"
+          echo "$HEALTH_AFTER" | jq -e '.status == "ok"'
+          backup_health | jq -e --arg takenAt "$TAKEN_AT" '.state == "ok" and .lastBackupAt == $takenAt and .lastDrillOk == true'
+          echo "::endgroup::"
+
+          echo "::group::A count that has to wait for a lock is waited for, never written as 0 (blocker 2)"
+          lock_table 8
+          LOCKED_OUT=$($DC exec -T backup /backup/backup.sh)
+          echo "Backup output: $LOCKED_OUT"
+          $DC exec -T backup cat "$(newest_manifest)" | jq -e '.rowCounts["smoke rows"] == 500'
+          # And when the wait outlasts the time limit, the backup fails: no manifest, an error record.
+          BEFORE=$(newest_manifest)
+          lock_table 15
+          RC=0
+          timeout 60 $DC exec -T -e BACKUP_TIMEOUT_SECONDS=3 backup /backup/backup.sh 2> time-limit.err || RC=$?
+          cat time-limit.err
+          test "$RC" -eq 1
+          grep -q '"msg":"backup_failed","error":"time_limit_exceeded"' time-limit.err
+          test "$(newest_manifest)" = "$BEFORE"
+          $DC exec -T backup cat /backups/backup-error.json | jq -e '.error == "time_limit_exceeded"'
+          backup_health | jq -e '.state == "failing"'
+          sleep 10
+          echo "::endgroup::"
+
+          echo "::group::A failed off-server copy keeps the local backup and reports failing (blocker 3)"
+          RC=0
+          timeout 60 $DC exec -T -e BACKUP_OFFSITE_CMD='exit 1' backup /backup/backup.sh > offsite-fail.out 2> offsite-fail.err || RC=$?
+          cat offsite-fail.out offsite-fail.err
+          test "$RC" -eq 1
+          grep -q '"msg":"backup_failed","error":"offsite_copy_failed"' offsite-fail.err
+          KEPT=$(newest_manifest)
+          test "$KEPT" != "$BEFORE"
+          $DC exec -T backup cat "$KEPT" | jq -e '.offsite.copiedAt == null and .offsite.error == "offsite_copy_failed" and .rowCounts["smoke rows"] == 500'
+          KEPT_AT=$($DC exec -T backup cat "$KEPT" | jq -r '.takenAt')
+          $DC exec -T backup /backup/list.sh | tee list.out
+          grep "^$KEPT_AT " list.out | grep ' OK ' | grep -q ' failed$'
+          $DC exec -T backup cat /backups/backup-error.json | jq -e '.error == "offsite_copy_failed"'
+          backup_health | jq -e --arg takenAt "$KEPT_AT" '.state == "failing" and .lastBackupAt == $takenAt'
+          echo "::endgroup::"
+
+          # Nothing is left half-written (the lock files stay), and the table made for this step goes.
+          $DC exec -T backup sh -c 'test -z "$(ls -A /backups | grep "^\." | grep -v "\.lock$")"'
+          $DC exec -T postgres psql -U postgres -d chosen8 -q -c 'DROP TABLE public."smoke rows";'
+          rm -f wrong-password.err refusal.err time-limit.err offsite-fail.out offsite-fail.err list.out
+
+      - name: The backup scripts' own checks, retention, the scheduler and the faults of review round 2 (T044)
+        working-directory: deploy
+        env:
+          DOMAIN: ":80"
+          ACME_EMAIL: "ci@chosen8.example.com"
+          SERVER_RUNTIME: "bun"
+          POSTGRES_PASSWORD: "ci_smoke_password_fixture"
+          DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
+          REDIS_URL: "redis://redis:6379"
+          AUTH_SECRET: "ci_smoke_auth_secret_fixture_0123456789"
+          ALLOWED_ORIGINS: "http://127.0.0.1"
+          SMTP_HOST: "mail.invalid"
+          MAIL_FROM: "no-reply@chosen8.example.com"
+        run: |
+          DC="docker compose -f compose.yaml -f compose.ci-override.yaml"
+          PSQL="$DC exec -T postgres psql -U postgres -q -At"
+          # lock_in DATABASE TABLE SECONDS: holds the table locked for that long, in the background.
+          lock_in() { $DC exec -T -d postgres psql -U postgres -d "$1" -q -c "BEGIN; LOCK TABLE public.\"$2\" IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep($3);"; sleep 2; }
+
+          echo "::group::The checks in deploy/backup/test: the rules, retention on a made-up volume, the scheduler with a short tick (N2)"
+          $DC cp backup/test backup:/tmp/backup-test
+          $DC exec -T backup sh /tmp/backup-test/rules.sh
+          $DC exec -T backup sh /tmp/backup-test/retention.sh
+          $DC exec -T backup sh /tmp/backup-test/scheduler.sh
+          echo "::endgroup::"
+
+          echo "::group::A backup is the database of one moment: rows written while it runs are in neither the counts nor the dump (N7)"
+          $PSQL -d chosen8 -c 'CREATE TABLE public."fault rows" (id int); INSERT INTO public."fault rows" SELECT generate_series(1, 500); CREATE TABLE public."fault lock" (id int);'
+          # The backup's counts wait for the locked table; meanwhile 100 rows are added to the other.
+          lock_in chosen8 "fault lock" 12
+          $DC exec -T backup /backup/backup.sh > snapshot.out &
+          BACKUP_PID=$!
+          sleep 5
+          $PSQL -d chosen8 -c 'INSERT INTO public."fault rows" SELECT generate_series(501, 600);'
+          wait "$BACKUP_PID"
+          cat snapshot.out
+          TAKEN_AT=$(jq -r 'select(.msg == "backup_completed") | .takenAt' < snapshot.out)
+          STEM=$(echo "$TAKEN_AT" | tr -d ':')
+          $DC exec -T backup cat "/backups/$STEM.json" | jq -e '.rowCounts["fault rows"] == 500'
+          test "$($PSQL -d chosen8 -c 'SELECT count(*) FROM public."fault rows"')" = "600"
+          # The drill restores the dump and counts it: 500 only when the dump is of the same moment as the counts.
+          $DC exec -T backup /backup/drill.sh | jq -e --arg takenAt "$TAKEN_AT" 'select(.msg == "drill_passed") | .backup == $takenAt'
+          echo "::endgroup::"
+
+          echo "::group::The drill drops only the scratch databases it made itself (N1)"
+          $DC exec -T postgres createdb -U postgres restore_drill_mine
+          $DC exec -T postgres createdb -U postgres restore_drill_20200101000000_1
+          $DC exec -T backup /backup/drill.sh | tee drill.out
+          jq -e 'select(.msg == "drill_stale_scratch_dropped") | .database == "restore_drill_20200101000000_1"' < drill.out
+          jq -e 'select(.msg == "drill_passed")' < drill.out
+          test "$($PSQL -c "SELECT string_agg(datname, ',') FROM pg_database WHERE datname LIKE 'restore\_drill\_%'")" = "restore_drill_mine"
+          $DC exec -T postgres dropdb -U postgres restore_drill_mine
+          echo "::endgroup::"
+
+          echo "::group::A dump that changed after its backup is not restored (N7)"
+          $DC exec -T postgres createdb -U postgres fault_restore
+          $DC exec -T backup cp "/backups/$STEM.dump" /tmp/kept.dump
+          $DC exec -T backup sh -c 'printf x >> "$1"' sh "/backups/$STEM.dump"
+          RC=0
+          $DC exec -T backup /backup/restore.sh "$TAKEN_AT" fault_restore 2> checksum.err || RC=$?
+          cat checksum.err
+          test "$RC" -eq 1
+          grep -q '"msg":"restore_failed","error":"checksum_mismatch"' checksum.err
+          test "$($PSQL -d fault_restore -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")" = "0"
+          $DC exec -T backup cp /tmp/kept.dump "/backups/$STEM.dump"
+          echo "::endgroup::"
+
+          echo "::group::restore.sh: a function alone makes a target non-empty; a restore has a time limit and runs one at a time (N8)"
+          $PSQL -d fault_restore -c "CREATE FUNCTION public.kept() RETURNS int LANGUAGE sql AS 'SELECT 1';"
+          RC=0
+          $DC exec -T backup /backup/restore.sh "$TAKEN_AT" fault_restore 2> function.err || RC=$?
+          cat function.err
+          test "$RC" -eq 1
+          grep -q '"msg":"restore_failed","error":"target_not_empty"' function.err
+          $PSQL -d fault_restore -c 'DROP FUNCTION public.kept(); CREATE TABLE public."fault rows" (id int); INSERT INTO public."fault rows" SELECT generate_series(1, 7);'
+          # Over a table that stays locked, the restore ends at its limit and leaves the table as it was.
+          lock_in fault_restore "fault rows" 10
+          RC=0
+          timeout 60 $DC exec -T -e BACKUP_TIMEOUT_SECONDS=3 backup /backup/restore.sh "$TAKEN_AT" fault_restore --force 2> restore-limit.err || RC=$?
+          cat restore-limit.err
+          test "$RC" -eq 1
+          grep -q '"msg":"restore_failed","error":"time_limit_exceeded"' restore-limit.err
+          sleep 10
+          test "$($PSQL -d fault_restore -c 'SELECT count(*) FROM public."fault rows"')" = "7"
+          # While one restore waits for the lock, a second one is refused; the first then completes.
+          lock_in fault_restore "fault rows" 12
+          $DC exec -T backup /backup/restore.sh "$TAKEN_AT" fault_restore --force > restore-first.out &
+          RESTORE_PID=$!
+          sleep 4
+          RC=0
+          $DC exec -T backup /backup/restore.sh "$TAKEN_AT" fault_restore --force 2> restore-second.err || RC=$?
+          cat restore-second.err
+          test "$RC" -eq 1
+          grep -q '"msg":"restore_failed","error":"restore_already_running"' restore-second.err
+          wait "$RESTORE_PID"
+          jq -e '.msg == "restore_completed"' < restore-first.out
+          test "$($PSQL -d fault_restore -c 'SELECT count(*) FROM public."fault rows"')" = "500"
+          $DC exec -T postgres dropdb -U postgres fault_restore
+          echo "::endgroup::"
+
+          echo "::group::A second container on the same volume is refused while a backup runs, and records nothing (N5, N10)"
+          $DC exec -T backup test ! -e /backups/backup-error.json
+          lock_in chosen8 "fault lock" 25
+          $DC exec -T backup /backup/backup.sh > first.out &
+          BACKUP_PID=$!
+          sleep 3
+          RC=0
+          $DC run --rm --no-deps -T backup /backup/backup.sh > second.out 2> second.err || RC=$?
+          cat second.out second.err
+          test "$RC" -eq 1
+          grep -q '"msg":"backup_failed","error":"backup_already_running"' second.err
+          # The refusal left no record and did not touch the running backup's files.
+          $DC exec -T backup test ! -e /backups/backup-error.json
+          wait "$BACKUP_PID"
+          # The running backup lost nothing to the refused one: it completed, and its dump is whole.
+          FIRST_AT=$(jq -r 'select(.msg == "backup_completed") | .takenAt' < first.out)
+          test -n "$FIRST_AT"
+          $DC exec -T backup /backup/list.sh | grep "^$FIRST_AT " | grep -q ' OK '
+          $DC exec -T backup test ! -e /backups/backup-error.json
+          echo "::endgroup::"
+
+          $DC exec -T backup sh -c 'test -z "$(ls -A /backups | grep "^\." | grep -v "\.lock$")"'
+          $PSQL -d chosen8 -c 'DROP TABLE public."fault rows"; DROP TABLE public."fault lock";'
+          rm -f snapshot.out drill.out checksum.err function.err restore-limit.err restore-first.out restore-second.err first.out second.out second.err
 
       - name: Switch server runtime to Node and verify health through Caddy on the internal network
         working-directory: deploy

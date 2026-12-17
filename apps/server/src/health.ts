@@ -1,5 +1,6 @@
 import { Redis } from 'ioredis';
 import postgres from 'postgres';
+import { readBackupStatus, type BackupStatus } from './backup-status.ts';
 
 export interface DependencyCheckResult {
   readonly ok: boolean;
@@ -12,6 +13,7 @@ export interface HealthSnapshot {
     readonly database: DependencyCheckResult;
     readonly cache: DependencyCheckResult;
   };
+  readonly backup?: BackupStatus;
 }
 
 export interface HealthChecker {
@@ -22,6 +24,7 @@ export interface HealthChecker {
 export interface HealthCheckerOptions {
   readonly databaseUrl: string;
   readonly redisUrl: string;
+  readonly backupDir?: string;
   readonly timeoutMs?: number;
   readonly cacheTtlMs?: number;
   readonly now?: () => number;
@@ -181,6 +184,9 @@ export function createHealthChecker(options: HealthCheckerOptions): HealthChecke
         database: dbOutcome.result,
         cache: cacheOutcome.result,
       },
+      ...(options.backupDir !== undefined
+        ? { backup: readBackupStatus(options.backupDir, now) }
+        : {}),
     };
     cached = { snapshot, expiresAt: now() + cacheTtlMs };
     return snapshot;

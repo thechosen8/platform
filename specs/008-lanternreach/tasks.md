@@ -215,6 +215,20 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 
 ---
 
+## Phase 10a: User Story 9 - Sound and an opening theme (Priority: P3)
+
+**Goal**: cues and an original opening theme, synthesised in the browser, on after the first click, mutable and remembered (Mihailo's decisions of 2026-12-17 on [#17](https://github.com/thechosen8/platform/issues/17)). The contributor's prototype attached to #17 may be used as a starting point; it is not code of this repository until it lands through a PR.
+
+**Independent Test**: User Story 9's scenarios in the demo; `demo:verify` with zero console errors.
+
+- [ ] T088 [US9] The audio engine in games/conquest/ui/src/sound/engine.ts: one lazily made `AudioContext`, created or resumed on the first click or tap and never before; a master gain for mute and volume; the muted choice in `localStorage`; a silent no-op where audio is missing or refused (FR-041, FR-045). Tests in games/conquest/ui/test/sound.test.ts with a fake context: nothing is made before a gesture, mute is remembered, a missing context throws nothing
+- [ ] T089 [US9] Cues as pure functions from what the interface already knows (planning actions, playback steps, Bell phases) to a list of timed notes, in games/conquest/ui/src/sound/cues.ts, and their scheduling on the engine following playback speed, pause, hold and reduced motion (FR-042, FR-043). Tests: each cue is chosen for its event and for no other, a paused playback schedules nothing, reduced motion gives no repeated loop
+- [ ] T090 [US9] The opening theme in games/conquest/ui/src/sound/theme.ts, looping on the opening screen only and stopping when a match starts or sound is muted
+- [ ] T091 [US9] The mute control (`SoundToggle.svelte`: a real button with its state in words, reachable by keyboard, at least 44 px on a phone) on the opening screen and in the match header of the demo and the platform's match page; the cues wired at the existing hooks of the board, the playback and the Bell
+- [ ] T092 [US9] Originality check of the theme and the cues by ear against well-known film and game scores, and the provenance line "synthesised in this repository" in games/conquest/ORIGINALITY.md (FR-044); `demo:verify` passes with zero console errors and a check that no sound starts before the first gesture (FR-045)
+
+---
+
 ## Phase 11: Polish & Cross-Cutting Concerns
 
 - [ ] T066 [P] Rewrite help text in the game's own words from RULES.md, without numbers that can drift from the rules, in games/conquest/ui/src/HelpDialog.svelte
@@ -238,6 +252,7 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 - **US6 (Phase 8)**: T053-T056 can start now; T057 must finish before public launch, not before beta.
 - **US7 (Phase 9)**: needs T015 and 006/007 contracts; T083-T084 use the strong bot of T081 (done).
 - **US8 (Phase 10)**: needs US1, US2, T047, T074 and 005-007 live.
+- **US9 (Phase 10a)**: after wave A3 (the same package and the same playback hooks); needs nothing from the platform.
 - **Polish (Phase 11)**: last.
 
 ### User Story Dependencies

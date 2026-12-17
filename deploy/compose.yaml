@@ -83,6 +83,7 @@ services:
       SERVER_RUNTIME: ${SERVER_RUNTIME:?SERVER_RUNTIME is required}
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
       REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
+      BACKUP_DIR: "/backups"
       PORT: "3000"
       LOG_LEVEL: ${LOG_LEVEL:-info}
       AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET is required}
@@ -100,6 +101,8 @@ services:
       MIN_ACCOUNT_AGE: ${MIN_ACCOUNT_AGE:-16}
       TERMS_VERSION: ${TERMS_VERSION:-draft-1}
       PRIVACY_VERSION: ${PRIVACY_VERSION:-draft-1}
+    volumes:
+      - backups_data:/backups:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -124,6 +127,32 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - internal
+
+  backup:
+    image: chosen8-backup:${APP_VERSION:-0.1.0}
+    build:
+      context: ..
+      dockerfile: deploy/backup/Dockerfile
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: chosen8
+      BACKUP_TIME_UTC: ${BACKUP_TIME_UTC:-02:00}
+      BACKUP_TIMEOUT_SECONDS: ${BACKUP_TIMEOUT_SECONDS:-7200}
+      BACKUP_OFFSITE_CMD: ${BACKUP_OFFSITE_CMD:-}
+      BACKUP_OFFSITE_TARGET: ${BACKUP_OFFSITE_TARGET:-offsite}
+      BACKUP_ENCRYPTION_RECIPIENT: ${BACKUP_ENCRYPTION_RECIPIENT:-}
+    volumes:
+      - backups_data:/backups
+    depends_on:
+      postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
@@ -172,3 +201,4 @@ volumes:
   redis_data:
   caddy_data:
   caddy_config:
+  backups_data:
