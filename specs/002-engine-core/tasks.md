@@ -110,10 +110,10 @@ description: "Task list for 002-engine-core"
 ### Implementation for User Story 3
 
 - [ ] T028 [P] [US3] Canonical JSON and SHA-256 state hash in `packages/engine-testkit/src/canonical-hash.ts` (research R5)
-- [ ] T029 [US3] Match driver that plays one match through `startHost` and `reduceHost` with bots from the `GameEntry` and simulated time (time stands still while a bot thinks), recording step records, leave records and snapshots, in `packages/engine-testkit/src/driver.ts`
+- [ ] T029 [US3] Match driver that plays one match through `startHost` and `reduceHost` with bots from the `GameEntry` and simulated time (time stands still while a bot thinks), recording step records, leave records and snapshots, in `packages/engine-testkit/src/driver.ts`. The driver builds a config's seats and the game's options from one input, so they cannot disagree (refbid's `setup` throws when the option `teams` and the seats' teams differ; review of PR #27)
 - [ ] T030 [US3] Properties: determinism, round trip with the object keys reordered before the match continues, snapshot-resume through `resumeHost`, termination within `maxSteps`, valid placements, `validate` robustness with fast-check generated actions, bot validity, arguments of every rules call frozen deeply so a write throws, non-interference through `GameTesting.hiddenVariant` (for every viewer, views and decisions identical between the state and its variant; when the variant says `throughNextStep` and the next batch is legal in both, that viewer's events and next view identical too), public-seed independence (same public seed, different match seeds, identical `publicParts(view)` for games that export `publicParts`; engine contract, section 5) in `packages/engine-testkit/src/properties.ts`
 - [ ] T031 [US3] Failure reports with game, options, seat count, seed, step and a reproduce command in `packages/engine-testkit/src/report.ts` (FR-030)
-- [ ] T032 [US3] Run the kit on refbid from its own test suite in `games/refbid/rules/test/properties.test.ts`
+- [ ] T032 [US3] Run the kit on refbid from its own test suite in `games/refbid/rules/test/properties.test.ts`, and write refbid's `GameTesting` export for it (`hiddenVariant` and `publicParts`, engine contract section 11 and the refbid section) in `games/refbid/rules/src/testing.ts`; the deck variant needs at least three cards left in the deck. With random variants this covers the deck-order check that the fixed pairs of `rules.test.ts` leave open. The hand-written match loop in `games/refbid/rules/test/helpers.ts` and the general checks of `contract.test.ts` are replaced by the kit here (review of PR #27, findings 4, 5 and 11)
 
 **Checkpoint**: The kit is reusable by any game with one test file.
 
@@ -131,7 +131,7 @@ description: "Task list for 002-engine-core"
 
 ### Implementation for User Story 4
 
-- [ ] T034 [US4] Generic runner CLI (`--game`, `--variant`, `--seats`, `--matches`, `--total`, `--seed`, `--replay-seed`, `--out`) using `packages/engine-testkit/src/driver.ts` and the registry, in `tools/sim/match.ts` (data-model.md `SimulationRun`)
+- [ ] T034 [US4] Generic runner CLI (`--game`, `--variant`, `--seats`, `--matches`, `--total`, `--seed`, `--replay-seed`, `--out`) using `packages/engine-testkit/src/driver.ts` and the registry, in `tools/sim/match.ts` (data-model.md `SimulationRun`). Like the driver, it builds seats and options from one input (see T029)
 - [ ] T035 [US4] Summary statistics (finish rate, places per seat, steps, rejected bot actions, autopilot uses) in `tools/sim/stats.ts`
 - [ ] T036 [US4] CI job: 100 matches per seat count per variant per registered game on `bun` and `node`, compare hash files, in `.github/workflows/ci.yml` (FR-033)
 - [ ] T037 [US4] Nightly job: 10,000 matches on both runtimes, compare hash files, upload summaries, in `.github/workflows/nightly.yml`
@@ -171,6 +171,7 @@ description: "Task list for 002-engine-core"
 - [ ] T045 [P] Confirm `packages/engine/package.json` has no dependencies (SC-008) and the boundary check passes
 - [ ] T046 Re-run the plan's Constitution Check and update `specs/002-engine-core/plan.md`
 - [ ] T047 Remove `.scratch/sim-*` output folders and any scratch branches
+- [ ] T050 [P] Lint for impurity in rules: forbid `Math.random`, `Date`, `performance`, timers and the `crypto` global in `games/*/rules/src` and `packages/engine/src`, with fixtures that prove each is reported, in `packages/config` (today the lint flags none of them and only tests enforce purity; found in the review of PR #27)
 
 ---
 
