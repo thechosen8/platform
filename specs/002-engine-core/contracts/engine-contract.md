@@ -392,6 +392,8 @@ Corrections to v0 beyond the notes:
 Changed on the day of publication (2026-12-17, lead), before anything was built against version 1: a player who runs out of time is played by the stand-in in that same decision, and `defaultAction` is only the fallback for a failing bot (sections 4 and 7). The specs disagreed on this (002 and 004: default action; 008 FR-007: stand-in), so it is owner question 6 on issue #7.
 Clarified when the first engine code was reviewed (2026-12-17, lead, additive): `deriveSeed` refuses domain 0, and arguments outside the definitions throw (section 5); `checkOutcome` has four refusal codes (section 8); `finalPlacements` is listed among the engine functions (section 2).
 
+Settled when the match host was reviewed (2026-12-17, lead, additive): `checkConfig` never throws and refuses with one of ten codes, checked in this order: `CONFIG_SHAPE`, `CONFIG_VERSION`, `CONFIG_GAME`, `CONFIG_SEATS`, `CONFIG_TEAMS`, `CONFIG_BOTS`, `CONFIG_OPTIONS`, `CONFIG_CLOCK`, `CONFIG_SEED`, `CONFIG_SETTINGS`. It accepts any clock whose values are in range (a preset is what a lobby offers, not a limit of the engine) and any key of the entry's `bots` as `standInBot` (a shell normally copies the entry's). A leave record now also says whether the player had acted (`Leave.acted`, host contract section 2); `finalPlacements` still needs only `seat` and `step`.
+
 ## 13. Left for later, additively
 
 - A decision with one seat on the clock and others able to interrupt at the same moment.
