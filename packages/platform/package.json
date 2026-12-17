@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Platform domain logic: accounts, handles, mail, privacy and rate limits. Imports no game and no app.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./handles": "./src/handles/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
