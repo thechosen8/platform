@@ -69,8 +69,9 @@ test('the scan covers player-visible texts, metadata and the game folder, never 
   for (const f of [
     'apps/demo/index.html',
     'apps/demo/package.json',
-    'apps/demo/src/game/guilds.ts',
-    'apps/demo/src/shell/HelpDialog.svelte',
+    'apps/demo/src/shell/Opening.svelte',
+    'games/conquest/ui/src/guilds.ts',
+    'games/conquest/ui/src/HelpDialog.svelte',
     'games/conquest/RULES.md',
     'games/conquest/ORIGINALITY.md',
     'games/conquest/rules/src/validate.ts',

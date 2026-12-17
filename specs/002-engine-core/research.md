@@ -4,6 +4,8 @@
 
 Library versions are not verified here; confirm and pin each at install time.
 
+**Versions confirmed at install (2026-12-17, wave 1, T002):** `fast-check` 5.0.0 (the registry's `latest`) and Vitest 5.1.2 (the version the repository root already pins, also the registry's `latest`), both pinned exactly in `packages/engine-testkit/package.json`. `packages/engine` and `games/refbid/rules` have no third-party dependency.
+
 ## R1. Build our own engine
 
 - **Decision**: Write the engine as a small, dependency-free TypeScript package: a game contract, a seeded random source, and a pure match state machine.

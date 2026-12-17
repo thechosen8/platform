@@ -4,14 +4,10 @@ FROM oven/bun:1.4.5-alpine AS deps
 WORKDIR /app
 
 COPY package.json bun.lock ./
-COPY packages/config/package.json packages/config/package.json
-COPY apps/server/package.json apps/server/package.json
-COPY apps/worker/package.json apps/worker/package.json
-COPY apps/web/package.json apps/web/package.json
-COPY apps/demo/package.json apps/demo/package.json
-COPY games/conquest/rules/package.json games/conquest/rules/package.json
-COPY games/conquest/bots/package.json games/conquest/bots/package.json
-COPY tools/sim/package.json tools/sim/package.json
+COPY apps ./apps
+COPY packages ./packages
+COPY games ./games
+COPY tools ./tools
 
 RUN bun install --frozen-lockfile --production
 

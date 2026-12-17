@@ -103,3 +103,9 @@ jobs:
           DATABASE_URL: postgres://postgres:postgres_ci_fixture@127.0.0.1:5432/chosen8_test
           REDIS_URL: redis://127.0.0.1:6379
         run: bun run --filter @chosen8/server test:int
+
+      # The engine's unit tests run on Node in `checks` (Vitest). The server runs on Bun, and the
+      # random source is frozen, so the same test files also run under Bun's own runner here.
+      - name: Engine tests on Bun
+        if: matrix.runtime == 'bun'
+        run: bun run --filter @chosen8/engine test:bun

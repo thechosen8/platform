@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { RuleParams } from '@chosen8/conquest-rules';
-  import { ROMAN } from '../game/guilds.ts';
-  import { BELLS, bellRhythm, isLastBell, multiplierTag } from '../game/rulesText.ts';
+  import { ROMAN } from './guilds.ts';
+  import { BELLS, bellRhythm, isLastBell, multiplierTag } from './rulesText.ts';
 
   interface Props {
     rung: number;

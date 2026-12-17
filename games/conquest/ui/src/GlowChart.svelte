@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { BellRecord, RuleParams } from '@chosen8/conquest-rules';
-  import Sigil from '../game/Sigil.svelte';
-  import { ROMAN, guild } from '../game/guilds.ts';
-  import { BELLS, SEATS, multiplierTag } from '../game/rulesText.ts';
+  import Sigil from './Sigil.svelte';
+  import { ROMAN, guild } from './guilds.ts';
+  import { BELLS, SEATS, multiplierTag } from './rulesText.ts';
 
   interface Props {
     bells: readonly BellRecord[];
