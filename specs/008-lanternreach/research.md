@@ -57,6 +57,19 @@ Phase 0 of the plan. Based on the existing code (`games/conquest/rules/src/types
 
 A second interface round covering the four weak spots, the Dim and Toll display, and the owner's first feedback (layout, rule numbers from parameters) is in progress on 2026-12-17; its result is reviewed by the coordinator before the corresponding tasks are ticked.
 
+### Details chosen while building wave A2 (review round 1, 2026-12-17)
+
+The plan left these open; each choice fits the behaviour the spec approves.
+
+- **Guild names on the map (FR-016, T034)**: FR-016 and T034 both ask for sigil and name "on the map", and acceptance scenario 4 of story 2 asks for the sigil on every shard and the guild's name in the shard's description. A name on each of 48 shards cannot be read at phone size, so the map shows each guild's name once, with its sigil, on the rim outside its Reach; every owned shard carries the owner's sigil, and the shard's description names the owner and the Reach. The rim names are the legend that ties a sigil to its name without colour. On the phone the board's frame grew by 5 to 7% (depending on the sky) so the rim names are not cut off; the shards keep their positions relative to each other and the 45 px spacing, and the tap-target check passes unchanged.
+- **Arrow keys (FR-014, T031)**: an arrow moves to the linked shard closest to the arrow's direction, when one lies within 60 degrees of it; otherwise to the nearest shard that way (within 70 degrees, as before). With this rule the worst case over 320 layouts (10 seeds, 8 viewing seats, 4 stretches) is 8 presses between any two shards, inside SC-006's 12.
+- **Letter keys (T031, T032)**: K and B act on the focused shard when it is the player's, otherwise on the selected shard; D acts like Enter but never deselects; R works only while Adrift and never takes a planned Rekindle back; Escape deselects. The decision is a pure function (`boardShortcutEffect`) so it is tested without a browser. The Drift amount and removing an order stay with the tray's controls, reached by Tab; when an order's button disappears, the focus moves to the list of planned orders.
+- **Heartring zoom (T029)**: on the phone a tap on the free circle at the centre of the Heartring zooms the map 1.25 times and centres it; a second tap zooms back. The circle touches no shard's tap area. The corner button stays as the way in for keyboard and assistive technology.
+- **Reduced motion (FR-015, T033)**: playback and the Bell are still frames that no timer moves on. "Next step" walks through each playback step, then the Bell's score (already counted and reordered), then its toll (already paid), then the settled board; Skip still jumps to the end. The speed buttons are hidden, since nothing plays.
+- **Planned Kindle in a shard's description (T035)**: the description says the sparks on the shard now and the Kindle once, with its total ("5 sparks, ..., kindling +2 to make 7"), although the numeral drawn on the shard is the total.
+- **Tap-target script (T027)**: it lives in `apps/demo/scripts`, next to the browser check, because it drives the demo with the demo's Playwright; the ui package needs no browser dependency.
+- **Render test without a browser (T086, T034)**: the ui package's tests compile its components with the Svelte compiler for server rendering and read the HTML (`test/render.ts`); no new dependency.
+
 ## R7. Balance: two tuning passes and what remains
 
 - **Draft 2** (evidence in RULES.md, "Tuning record") answered draft 1's clustering of owned shards at 0 and at the cap and its compounding early leads: Dim shards score no Glow, slower income growth from territory and complete Reaches, the Toll, and the Tailwind.

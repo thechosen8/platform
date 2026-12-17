@@ -14,6 +14,7 @@ export * from './chips.ts';
 export * from './describe.ts';
 export * from './geometry.ts';
 export * from './guilds.ts';
+export * from './keyboard.ts';
 export * from './planner.ts';
 export * from './playback.ts';
 export * from './rulesText.ts';

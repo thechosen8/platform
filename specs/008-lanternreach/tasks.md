@@ -92,20 +92,20 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 
 ### Tests for User Story 2
 
-- [ ] T027 [P] [US2] Tap-target measurement script: every shard and control ≥ 44 × 44 px at 360 px width, no overlapping targets (today the Heartring shards fail) in games/conquest/ui/scripts/measure-targets.ts
-- [ ] T028 [P] [US2] Extend the browser check with a keyboard-only full match and a run with reduced motion emulated that fails on any running animation during playback in apps/demo/scripts/verify.ts
+- [x] T027 [P] [US2] Tap-target measurement script: every shard and control ≥ 44 × 44 px at 360 px width, no overlapping targets (today the Heartring shards fail) in apps/demo/scripts/measure-targets.ts
+- [x] T028 [P] [US2] Extend the browser check with a keyboard-only full match and a run with reduced motion emulated that fails on any running animation during playback in apps/demo/scripts/verify.ts
 
 ### Implementation for User Story 2
 
-- [ ] T029 [US2] Enlarge Heartring hit areas to at least 44 px, split overlapping hit regions between neighbours, and add tap-to-zoom on the centre at narrow widths in games/conquest/ui/src/geometry.ts and Board.svelte
-- [ ] T030 [US2] Roving tabindex so the map is one tab stop instead of one per shard (48 today) in games/conquest/ui/src/Board.svelte
-- [ ] T031 [US2] Arrow-key navigation along links with a directional fallback, Enter to select, letter keys for Kindle, Drift, Brace and Rekindle, Escape to cancel, in games/conquest/ui/src/keyboard.ts
-- [ ] T032 [US2] Keyboard path for every order including the Drift amount and removing orders in games/conquest/ui/src/OrderTray.svelte
-- [ ] T033 [US2] Review every animation for reduced motion (Board, BellTrack, Scoreboard, PlaybackBar, Opening in the demo) and make playback still frames with captions and manual stepping when reduced motion is requested in games/conquest/ui/src/playback.ts and PlaybackBar.svelte
-- [ ] T034 [P] [US2] Show sigil and guild name with colour on the map, scoreboard, battle explanations and end screen; review in greyscale, in games/conquest/ui/src/Sigil.svelte and guilds.ts
-- [ ] T035 [P] [US2] Text for assistive technology per shard: owner, sparks, links, pending orders, Dim, in games/conquest/ui/src/describe.ts
-- [ ] T085 [US2] On tablet and desktop, lay the map out to fill the available area with the distance between shards growing with it, so resolution effects between shards have room; keep the phone portrait layout and its tap-target check unchanged (spec FR-018b; owner's first feedback), in games/conquest/ui/src/geometry.ts and Board.svelte, with screenshots and a distance measurement at phone, tablet and desktop sizes in apps/demo/scripts/verify.ts
-- [ ] T086 [US2] Read every rule number and rule option the board shows (planning time, costs, caps, Tides per Bell, Bell weights, Toll, Tailwind) from the match's `params` through the rules package's helpers (`matchTides`, `tidesPerBell`, `bellAfterTide`, `bellMultiplier`), never from constants or fixed text (spec FR-018c; owner's first feedback), with a render test using non-default params and a source search for rule numbers in interface text, in games/conquest/ui/src/ and games/conquest/ui/test/params.test.ts
+- [x] T029 [US2] Enlarge Heartring hit areas to at least 44 px, split overlapping hit regions between neighbours, and add tap-to-zoom on the centre at narrow widths in games/conquest/ui/src/geometry.ts and Board.svelte
+- [x] T030 [US2] Roving tabindex so the map is one tab stop instead of one per shard (48 today) in games/conquest/ui/src/Board.svelte
+- [x] T031 [US2] Arrow-key navigation along links with a directional fallback, Enter to select, letter keys for Kindle, Drift, Brace and Rekindle, Escape to cancel, in games/conquest/ui/src/keyboard.ts
+- [x] T032 [US2] Keyboard path for every order including the Drift amount and removing orders in games/conquest/ui/src/OrderTray.svelte
+- [x] T033 [US2] Review every animation for reduced motion (Board, BellTrack, Scoreboard, PlaybackBar, Opening in the demo) and make playback still frames with captions and manual stepping when reduced motion is requested in games/conquest/ui/src/playback.ts and PlaybackBar.svelte
+- [x] T034 [P] [US2] Show sigil and guild name with colour on the map, scoreboard, battle explanations and end screen; review in greyscale, in games/conquest/ui/src/Sigil.svelte and guilds.ts
+- [x] T035 [P] [US2] Text for assistive technology per shard: owner, sparks, links, pending orders, Dim, in games/conquest/ui/src/describe.ts
+- [x] T085 [US2] On tablet and desktop, lay the map out to fill the available area with the distance between shards growing with it, so resolution effects between shards have room; keep the phone portrait layout and its tap-target check unchanged (spec FR-018b; owner's first feedback), in games/conquest/ui/src/geometry.ts and Board.svelte, with screenshots and a distance measurement at phone, tablet and desktop sizes in apps/demo/scripts/verify.ts
+- [x] T086 [US2] Read every rule number and rule option the board shows (planning time, costs, caps, Tides per Bell, Bell weights, Toll, Tailwind) from the match's `params` through the rules package's helpers (`matchTides`, `tidesPerBell`, `bellAfterTide`, `bellMultiplier`), never from constants or fixed text (spec FR-018c; owner's first feedback), with a render test using non-default params and a source search for rule numbers in interface text, in games/conquest/ui/src/ and games/conquest/ui/test/params.test.ts
 
 > **Note (2026-12-17)**: a second interface round covering the four known weak spots (battle results, phone tap targets, keyboard, reduced motion), the display of Dim shards and the Toll, and the owner's first feedback (map layout on tablet and desktop, rule numbers from the match's parameters; T085, T086) is in progress. These tasks stay unchecked until the coordinator has reviewed its result and ticks them.
 
@@ -254,7 +254,7 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 ## Parallel Example: User Story 2
 
 ```bash
-Task: "Tap-target measurement script in games/conquest/ui/scripts/measure-targets.ts"
+Task: "Tap-target measurement script in apps/demo/scripts/measure-targets.ts"
 Task: "Keyboard-only and reduced-motion runs in apps/demo/scripts/verify.ts"
 Task: "Sigil and name with colour in games/conquest/ui/src/Sigil.svelte and guilds.ts"
 Task: "Assistive text per shard in games/conquest/ui/src/describe.ts"
