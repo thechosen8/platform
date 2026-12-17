@@ -59,7 +59,7 @@ export const USAGE = [
   '  --game <id|all>        a registered game (its newest rules version), or every registered entry',
   '  --rules-version <n>    that rules version of the game',
   '  --variant <v|all>      tables whose options have the value v, or k=v for the option k; several with commas',
-  '  --seats <n|a-b|a,b>    tables with that many seats',
+  '  --seats <n|a-b|a,b>    tables with that many seats; the game needs a table for every count named',
   '  --table <n|a,b>        tables by their index in the game\'s list, instead of --variant and --seats',
   '  --matches <n>          matches per table (default 10)',
   '  --total <n>            matches in the whole run, spread evenly over the tables, instead of --matches',
@@ -68,7 +68,7 @@ export const USAGE = [
   '  --properties <a,b>     only these properties of the kit (default: all)',
   '  --fuzz-runs <n>        generated actions per match for the validate property (default 20)',
   '  --out <dir>            write hashes.txt and summary.json there',
-  '  --golden <dir>         write every match there as a golden replay',
+  '  --golden <dir>         write every match without a problem there as a golden replay',
 ].join('\n');
 
 /** The simulator was asked for a run it cannot play. */
@@ -212,7 +212,8 @@ export function chooseEntries(args: SimArgs, games: SimGames): Entry[] {
 /** The tables of a game a run plays, with their indexes in the game's own list. */
 export function chooseTables(args: SimArgs, entry: Entry, testing: Testing | undefined): { index: number; table: Table }[] {
   const id = entry.definition.id;
-  const all = testing?.tables ?? [];
+  if (testing === undefined) throw new SimError(`${id} has no testing hooks in the registry.`);
+  const all = testing.tables ?? [];
   if (all.length === 0) throw new SimError(`${id} gives the simulator no tables to play (GameTesting.tables).`);
   const indexed = all.map((table, index) => ({ index, table }));
   if (args.tables !== null) {
@@ -220,9 +221,17 @@ export function chooseTables(args: SimArgs, entry: Entry, testing: Testing | und
     if (missing !== undefined) throw new SimError(`${id} has tables 0 to ${all.length - 1}, not ${missing}.`);
     return args.tables.map((index) => indexed[index]!);
   }
-  const chosen = indexed.filter(({ table }) => fitsVariant(table, args.variant) && (args.seats === null || args.seats.includes(table.teams.length)));
-  if (chosen.length === 0) throw new SimError(`${id} has no table for --variant ${args.variant.join(',') || 'all'} and --seats ${args.seats?.join(',') ?? 'all'}.`);
-  return chosen;
+  const variant = args.variant.join(',') || 'all';
+  const ofVariant = indexed.filter(({ table }) => fitsVariant(table, args.variant));
+  if (ofVariant.length === 0) throw new SimError(`${id} has no table for --variant ${variant}.`);
+  if (args.seats === null) return ofVariant;
+  // Every seat count named is played, or the run is refused: a range that reaches past the game's
+  // tables is not cut short without a word.
+  const has = [...new Set(ofVariant.map(({ table }) => table.teams.length))].sort((a, b) => a - b);
+  const missing = args.seats.filter((count) => !has.includes(count));
+  if (missing.length > 0) throw new SimError(`${id} has no table of ${missing.join(', ')} seats for --variant ${variant} (it has tables of ${has.join(', ')} seats).`);
+  const { seats } = args;
+  return ofVariant.filter(({ table }) => seats.includes(table.teams.length));
 }
 
 /** How many matches each of `tables` tables gets: `matches` each, or `total` spread evenly, the first tables one more. */
@@ -236,7 +245,8 @@ export function matchesPerTable(args: SimArgs, tables: number): number[] {
 export interface SimFailure {
   match: number;       // the match's number in the run
   table: number;       // index in the game's tables
-  property: string;    // a property of the kit, or `hash` or `golden` for a match that could not be written
+  property: string;    // a property of the kit; `match` for a match that could not be played, `hash` or
+                       // `golden` for one that could not be written
   seed: string;        // the match seed
   step: number;
   message: string;
@@ -279,7 +289,12 @@ export function matchHash(run: MatchRun<GameTypes>): string {
   });
 }
 
-function factsOf(run: MatchRun<GameTypes>): MatchFacts {
+/**
+ * What the statistics take from a match: whether it ended by the game's own end, its length, the
+ * place of every seat when it gave a result, and the host's two counts of answers that were not a
+ * seat's own (summed over the seats, from the result or else from the last step written).
+ */
+export function factsOf<G extends GameTypes>(run: MatchRun<G>): MatchFacts {
   const result = run.end.how === 'finished' ? run.end.result : null;
   const ledgers = result?.seats ?? run.steps[run.steps.length - 1]?.seats ?? [];
   let places: number[] | null = null;
@@ -299,8 +314,8 @@ function factsOf(run: MatchRun<GameTypes>): MatchFacts {
 /** Plays one game's part of a run. Nothing is printed or written here. */
 export async function simulateGame(args: SimArgs, entry: Entry, testing: Testing | undefined): Promise<{ run: SimulationRun; golden: { name: string; text: string }[] }> {
   const def = entry.definition;
-  const chosen = chooseTables(args, entry, testing);
   if (testing === undefined) throw new SimError(`${def.id} has no testing hooks in the registry.`);
+  const chosen = chooseTables(args, entry, testing);
   if (args.replaySeed !== null && chosen.length !== 1) {
     throw new SimError(`--replay-seed plays one match at one table, and ${chosen.length} tables are chosen: name it with --table.`);
   }
@@ -330,16 +345,27 @@ export async function simulateGame(args: SimArgs, entry: Entry, testing: Testing
       // Every bot of the entry gets its turn: the deal starts with a bot the match seed picks, so a
       // match replayed from its seed alone seats the same bots.
       const first = createRng(deriveSeed(seed, D_BOTS)).int(botIds.length);
-      const checked = await checkMatchProperties(entry, testing, {
-        play: { table, seed, bots: botIds.map((_, turn) => botIds[(first + turn) % botIds.length]!), settings: SETTINGS },
-        only: args.properties, fuzzRuns: args.fuzzRuns, draws: DRAWS, tables: testing.tables ?? [], counts: kit,
-      });
-      const played = checked.baseline;
-      for (const { occupant } of played.config.seats) if (occupant.kind === 'bot') run.bots[occupant.bot] = (run.bots[occupant.bot] ?? 0) + 1;
-      addMatch(perTable[at]!, factsOf(played));
       const failed = (property: string, step: number, message: string): void => {
         run.failures.push({ match, table: index, property, seed, step, message, reproduce: reproduce(index, seed, property) });
       };
+      let checked: Awaited<ReturnType<typeof checkMatchProperties<GameTypes>>>;
+      try {
+        checked = await checkMatchProperties(entry, testing, {
+          play: { table, seed, bots: botIds.map((_, turn) => botIds[(first + turn) % botIds.length]!), settings: SETTINGS },
+          only: args.properties, fuzzRuns: args.fuzzRuns, draws: DRAWS, tables: testing.tables ?? [], counts: kit,
+        });
+      } catch (error) {
+        // A match the driver or the kit cannot play (a `maxSteps` that throws, a match that stalls)
+        // is a failure of that match, with its line like any other. The run goes on.
+        if (!(error instanceof DriverError || error instanceof KitError)) throw error;
+        failed('match', 0, `the match cannot be played: ${error.message}`);
+        addMatch(perTable[at]!, { finished: false, steps: 0, places: null, rejectedBotActions: 0, autopilotUses: 0 });
+        run.hashes.push({ match, table: index, seed, sha256: 'unplayable' });
+        continue;
+      }
+      const played = checked.baseline;
+      for (const { occupant } of played.config.seats) if (occupant.kind === 'bot') run.bots[occupant.bot] = (run.bots[occupant.bot] ?? 0) + 1;
+      addMatch(perTable[at]!, factsOf(played));
       for (const problem of checked.problems) failed(problem.property, problem.step, problem.message);
       let sha256 = 'unhashable';
       try {
@@ -395,14 +421,28 @@ export async function main(argv: readonly string[], games: SimGames = REGISTRY, 
   let args: SimArgs;
   try {
     args = parseArgs(argv);
-    for (const entry of chooseEntries(args, games)) {
+    const entries = chooseEntries(args, games);
+    // Everything that can refuse the run does so before a folder is made or a match played: the
+    // tables of every game first, then the folders, so a run is not played to find at its end that
+    // it cannot be written.
+    for (const entry of entries) chooseTables(args, entry, games.testingOf(entry));
+    for (const [flag, dir] of [['out', args.out], ['golden', args.golden]] as const) {
+      if (dir === null) continue;
+      try {
+        mkdirSync(dir, { recursive: true });
+      } catch (error) {
+        throw new SimError(`--${flag}: the folder ${dir} cannot be made: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    for (const entry of entries) {
       const made = await simulateGame(args, entry, games.testingOf(entry));
       runs.push(made.run);
       golden.push(...made.golden);
     }
   } catch (error) {
-    // A run that cannot be played: the simulator's own refusal, or the driver's or the kit's.
-    if (!(error instanceof SimError || error instanceof DriverError || error instanceof KitError)) throw error;
+    // A run that cannot be played: the simulator's own refusal. What the driver or the kit refuses
+    // is one match's failure, recorded where the match is played.
+    if (!(error instanceof SimError)) throw error;
     print(`sim: ${error.message}`);
     print(USAGE);
     return 2;
@@ -410,14 +450,12 @@ export async function main(argv: readonly string[], games: SimGames = REGISTRY, 
   for (const run of runs) report(run, print);
   const failures = runs.reduce((sum, run) => sum + run.failures.length, 0);
   if (args.out !== null) {
-    mkdirSync(args.out, { recursive: true });
     writeFileSync(join(args.out, 'hashes.txt'), runs.flatMap(hashLines).map((line) => `${line}\n`).join(''));
     // The hashes are in their own file, which is the one two runtimes are compared by.
     writeFileSync(join(args.out, 'summary.json'), `${JSON.stringify({ runs: runs.map(({ hashes, ...rest }) => ({ ...rest, hashes: hashes.length })) }, null, 2)}\n`);
     print(`sim: ${runs.reduce((sum, run) => sum + run.hashes.length, 0)} hashes in ${join(args.out, 'hashes.txt')}, the summary in ${join(args.out, 'summary.json')}`);
   }
   if (args.golden !== null) {
-    mkdirSync(args.golden, { recursive: true });
     for (const file of golden) writeFileSync(join(args.golden, file.name), file.text);
     print(`sim: ${golden.length} golden ${golden.length === 1 ? 'replay' : 'replays'} in ${args.golden}`);
   }

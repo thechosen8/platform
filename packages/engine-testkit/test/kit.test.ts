@@ -32,8 +32,10 @@ describe('the property kit', () => {
     expect(report.variants).toBeGreaterThan(1000);
     expect(report.throughNextStep).toBeGreaterThan(500);
     expect(report.throughNextStep).toBeLessThan(report.variants);
-    // Refbid gives other batches for the steps of its sequential tables: two of the three tables here.
-    expect(report.hiddenBatches).toBeGreaterThan(1000);
+    // Refbid gives other batches for the steps of its sequential tables, two of the three tables here
+    // (four and five seats): the first n - 1 bids of twelve rounds, for the n viewers who are not
+    // the bidder (the spectator among them), three times, in two matches.
+    expect(report.hiddenBatches).toBe(12 * (3 * 4 + 4 * 5) * 3 * 2);
     expect(report.publicParts).toBeGreaterThan(0);
     expect(report.defaultActions).toBeGreaterThan(100);
     // Both bots of the entry played, in turn: 24 seats in all.
@@ -228,6 +230,31 @@ describe('the property kit', () => {
     }
     const all = [...asked.values()].flatMap((viewers) => [...viewers.values()].flat());
     expect(new Set(all).size).toBe(14 * 4 * 3);
+  }, LONG);
+
+  it('asks for three other batches of every step for every viewer, each with a random source of its own', async () => {
+    const asked = new Map<RefbidState, Map<number | 'spectator', number[]>>();
+    const testing: GameTesting<RefbidTypes> = {
+      hiddenVariant: () => null,
+      hiddenBatch(state, viewer, batch, rng) {
+        const mine = asked.get(state) ?? new Map<number | 'spectator', number[]>();
+        asked.set(state, mine);
+        mine.set(viewer, [...(mine.get(viewer) ?? []), rng.next()]);
+        return refbidTesting.hiddenBatch!(state, viewer, batch, rng);
+      },
+    };
+    const report = await checkGameProperties(refbidEntry, testing, { ...smallConfig, tables: [refbidTable('sequential', 3)], matches: 1, only: ['nonInterference'] });
+    expect(report.failures).toEqual([]);
+    expect(asked.size).toBe(39);   // one state before each of 39 steps: thirteen rounds of three bids
+    for (const viewers of asked.values()) {
+      // Every seat and the spectator: a leak to the spectator alone is one too.
+      expect([...viewers.keys()]).toEqual([0, 1, 2, 'spectator']);
+      for (const draws of viewers.values()) expect(new Set(draws).size).toBe(3);
+    }
+    const all = [...asked.values()].flatMap((viewers) => [...viewers.values()].flat());
+    expect(new Set(all).size).toBe(39 * 4 * 3);
+    // What the game gave was counted: the first two bids of twelve rounds, for the three viewers who are not the bidder, three times.
+    expect(report.hiddenBatches).toBe(12 * 2 * 3 * 3);
   }, LONG);
 
   it('refuses a run it cannot repeat: a seed that is not 64 hex characters, or no table', async () => {

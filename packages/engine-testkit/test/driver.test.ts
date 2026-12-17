@@ -229,6 +229,32 @@ describe('playMatch', () => {
     expect(hostSync(short.host, neverEnds.entry.definition, 'spectator').phase).toBe('running');
   });
 
+  it('notes a validate and a defaultAction that threw, which the host absorbs without a word', () => {
+    // `validate` throws on every bot answer: the host counts each as an incident and plays on, so
+    // only the driver's note says that the game threw (two bots, thirteen rounds, asked twice each).
+    const noVerdict: GameEntry<RefbidTypes> = { ...refbidEntry, definition: { ...refbid, validate: () => { throw new Error('no verdict'); } } };
+    const refused = playMatch(noVerdict, { table: refbidTable('sealed', 2), seed: SEED });
+    expect(refused.end.how).toBe('finished');
+    expect(refused.end.how === 'finished' && refused.end.result.seats.map((seat) => seat.incidents)).toEqual([13, 13]);
+    expect(refused.faults).toHaveLength(52);
+    expect(refused.faults[0]).toEqual({ fn: 'validate', step: 0, message: 'Error: no verdict' });
+    expect(refused.faults.every((fault) => fault.fn === 'validate')).toBe(true);
+    expect(refused.faults[51]!.step).toBe(12);
+
+    // `defaultAction` throws whenever the host asks it for the seat of a bot that failed: the seat
+    // passes, the match plays on, and the note names every step at which it happened.
+    const failing = { label: 'Failing', strength: 0, decide: () => { throw new Error('bot down'); } };
+    const noDefault: GameEntry<RefbidTypes> = {
+      ...refbidEntry, bots: { ...refbidEntry.bots, failing }, definition: { ...refbid, defaultAction: () => { throw new Error('no default'); } },
+    };
+    const passed = playMatch(noDefault, { table: refbidTable('sealed', 2), seed: SEED, bots: ['failing', 'random'] });
+    expect(passed.end.how).toBe('finished');
+    expect(passed.steps[0]!.batch.map((move) => move.seat)).toEqual([1]);
+    expect(passed.faults).toEqual(Array.from({ length: 13 }, (_, step) => ({ fn: 'defaultAction', step, message: 'Error: no default' })));
+    // A game that throws nowhere has no note.
+    expect(playMatch(refbidEntry, { table: refbidTable('sealed', 2), seed: SEED }).faults).toEqual([]);
+  });
+
   it('reports a rules function that fails, with what it said', () => {
     // A table built by hand whose option and seats disagree: refbid's setup refuses it.
     const run = playMatch(refbidEntry, { table: { label: 'disagreeing', options: { variant: 'sealed', teams: true }, teams: [null, null] }, seed: SEED });

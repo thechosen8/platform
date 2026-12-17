@@ -187,6 +187,7 @@ jobs:
           path: sim-out/${{ matrix.runtime }}/
           if-no-files-found: error
           retention-days: 7
+          overwrite: true   # a re-run of a failed job replaces the artifact of its first attempt
 
   # The two runtimes must agree on every match: their hash files are compared byte for byte.
   simulator-hashes:

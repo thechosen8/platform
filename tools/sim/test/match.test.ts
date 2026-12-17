@@ -8,13 +8,13 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { deriveSeed } from '@chosen8/engine';
-import type { GameEntry, GameTypes } from '@chosen8/engine';
-import { checkGolden, sha256Hex } from '@chosen8/engine-testkit';
+import type { GameEntry, GameTypes, Seat } from '@chosen8/engine';
+import { checkGolden, playMatch, sha256Hex } from '@chosen8/engine-testkit';
 import type { GoldenReplay } from '@chosen8/engine-testkit';
 import { findGame, games } from '@chosen8/games-registry';
 import { testingOf } from '@chosen8/games-registry/testing';
 import { afterAll, describe, expect, it } from 'vitest';
-import { USAGE, chooseTables, main, matchesPerTable, parseArgs, runSeedOf } from '../match.ts';
+import { USAGE, chooseTables, factsOf, main, matchesPerTable, parseArgs, runSeedOf } from '../match.ts';
 import type { SimGames } from '../match.ts';
 
 const ROOT = resolve(import.meta.dirname, '..', '..', '..');
@@ -140,19 +140,22 @@ describe('a run of the simulator', () => {
 describe('a failing property', () => {
   it('ends the run with a failure, names the match and prints a line that plays it again', async () => {
     const out = join(SCRATCH, 'failing');
-    const { code, lines } = await run(['--game', 'refbid', '--table', '0', '--matches', '2', '--seed', '7', '--out', out], broken);
+    // Tables 3 and 9 of the game's list: the second match is at table 9, which is the second of the
+    // tables chosen. The line names the table as the game lists it.
+    const { code, lines } = await run(['--game', 'refbid', '--table', '3,9', '--matches', '1', '--seed', '7', '--out', out], broken);
     expect(code).toBe(1);
     expect(lines[lines.length - 1]).toBe('sim: 2 failures.');
     const seed = deriveSeed(runSeedOf('7'), 100, 1);
-    const at = lines.findIndex((line) => line.startsWith(`FAILED: property "determinism" in match 1 (table 0: sealed, 2 seats), seed ${seed}, step 1: played a second time, the events of step 1 differ at `));
+    const at = lines.findIndex((line) => line.startsWith(`FAILED: property "determinism" in match 1 (table 9: sequential, 6 seats), seed ${seed}, step 1: played a second time, the events of step 1 differ at `));
     expect(at).toBeGreaterThan(0);
-    const reproduce = `${RUNTIME} tools/sim/match.ts --game refbid --rules-version 1 --table 0 --replay-seed ${seed} --properties determinism`;
+    const reproduce = `${RUNTIME} tools/sim/match.ts --game refbid --rules-version 1 --table 9 --replay-seed ${seed} --properties determinism`;
     expect(lines[at + 1]).toBe(`  reproduce: ${reproduce}`);
     // The hash file is still written, one line per match, and the summary lists the failures.
-    expect(linesOf(out)).toHaveLength(2);
+    expect(linesOf(out).map((line) => Number(HASH_LINE.exec(line)![2]))).toEqual([3, 9]);
     const summary = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as { runs: { failures: Record<string, unknown>[] }[] };
-    expect(summary.runs[0]!.failures.map((failure) => [failure['match'], failure['property'], failure['step']])).toEqual([[0, 'determinism', 1], [1, 'determinism', 1]]);
-    expect(summary.runs[0]!.failures[1]).toMatchObject({ table: 0, seed, reproduce });
+    expect(summary.runs[0]!.failures.map((failure) => [failure['match'], failure['table'], failure['property'], failure['step']])).toEqual([[0, 3, 'determinism', 1], [1, 9, 'determinism', 1]]);
+    expect(summary.runs[0]!.failures[0]!['reproduce']).toContain(' --table 3 --replay-seed ');
+    expect(summary.runs[0]!.failures[1]).toMatchObject({ table: 9, seed, reproduce });
 
     // The line's arguments play that one match and fail the same property at the same step.
     const again = await run(reproduce.split(' ').slice(2), broken);
@@ -165,6 +168,34 @@ describe('a failing property', () => {
     expect((await run(reproduce.split(' ').slice(2))).code).toBe(0);
   }, LONG);
 
+  it('records a match that cannot be played as a failure with its line, and plays the others', async () => {
+    // A game whose maxSteps throws at tables of three seats: the driver refuses those matches.
+    const throwing: GameEntry<GameTypes> = {
+      ...refbid,
+      definition: {
+        ...refbid.definition,
+        maxSteps(setup) {
+          if (setup.seats.length === 3) throw new Error('no limit for three');
+          return refbid.definition.maxSteps(setup);
+        },
+      },
+    };
+    const out = join(SCRATCH, 'unplayable');
+    const { code, lines } = await run(['--game', 'refbid', '--table', '0,2,4', '--matches', '1', '--seed', '7', '--out', out], { entries: [throwing], testingOf: () => testingOf(refbid) });
+    expect(code).toBe(1);
+    expect(lines).not.toContain(USAGE);
+    const seed = deriveSeed(runSeedOf('7'), 100, 1);
+    const at = lines.findIndex((line) => line.startsWith('FAILED'));
+    expect(lines[at]).toBe(`FAILED: property "match" in match 1 (table 2: sealed, 3 seats), seed ${seed}, step 0: the match cannot be played: The game's maxSteps threw: Error: no limit for three`);
+    expect(lines[at + 1]).toBe(`  reproduce: ${RUNTIME} tools/sim/match.ts --game refbid --rules-version 1 --table 2 --replay-seed ${seed}`);
+    expect(lines[lines.length - 1]).toBe('sim: 1 failure.');
+    // One line per match all the same; the match that was not played has no hash and counts as not finished.
+    expect(linesOf(out).map((line) => line.split(' ').slice(1, 3).join(' '))).toEqual(['0 0', '1 2', '2 4']);
+    expect(linesOf(out)[1]).toBe(`refbid@1 1 2 ${seed} unplayable`);
+    const summary = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as { runs: { stats: Record<string, unknown> }[] };
+    expect(summary.runs[0]!.stats).toMatchObject({ matches: 3, finished: 2 });
+  }, LONG);
+
   it('a replayed match is the match the run played: the same bots in the same seats, the same hash', async () => {
     const whole = join(SCRATCH, 'replay-run');
     const alone = join(SCRATCH, 'replay-one');
@@ -173,6 +204,67 @@ describe('a failing property', () => {
     expect(fifth[2]).toBe('9');
     expect((await run(['--game', 'refbid', '--table', '9', '--replay-seed', fifth[3]!, '--out', alone])).code).toBe(0);
     expect(linesOf(alone)).toEqual([`refbid@1 0 9 ${fifth[3]} ${fifth[4]}`]);
+  }, LONG);
+});
+
+describe('what the statistics take from a match', () => {
+  const failing = { label: 'Failing', strength: 0, decide: () => { throw new Error('bot down'); } };
+  const table = (index: number) => testingOf(refbid)!.tables![index]!;
+  const SEED = deriveSeed(runSeedOf('7'), 100, 0);
+
+  it('the place of every seat as the outcome gives it, for a match played to its end', () => {
+    const played = playMatch(refbid, { table: table(6), seed: SEED });   // sealed, 5 seats
+    if (played.end.how !== 'finished') throw new Error('the match did not finish');
+    const { placements } = played.end.result.outcome;
+    const bySeat = new Map<Seat, number>(placements.map(({ seat, place }) => [seat, place]));
+    const facts = factsOf(played);
+    expect(facts).toEqual({ finished: true, steps: 13, places: [0, 1, 2, 3, 4].map((seat) => bySeat.get(seat)), rejectedBotActions: 0, autopilotUses: 0 });
+    // The places are not all one, and not the seats' own order: a place at the wrong seat would show.
+    expect(new Set(facts.places).size).toBeGreaterThan(1);
+    expect(facts.places).not.toEqual([...facts.places!].sort((a, b) => a - b));
+  });
+
+  it('a match the driver left running is not finished and has no places', () => {
+    expect(factsOf(playMatch(refbid, { table: table(2), seed: SEED, maxSteps: 4 }))).toEqual({ finished: false, steps: 4, places: null, rejectedBotActions: 0, autopilotUses: 0 });
+  });
+
+  it('a match that ended by the clock is not finished, though it has a result', () => {
+    const entry = { ...refbid, bots: { failing }, standInBot: 'failing' };
+    const capped = playMatch(entry, { table: table(2), seed: SEED, clock: { turnMs: 30_000, bankMs: 0, incrementMs: 0, matchCapMs: 1000 } });
+    expect(capped.end.how === 'finished' && capped.end.result.end).toBe('cap');
+    const facts = factsOf(capped);
+    expect(facts.finished).toBe(false);
+    expect(facts.places).toHaveLength(3);
+  });
+
+  it('counts a bot answer the host refused, and apart from it a decision the stand-in answered for a player', () => {
+    // Seat 0 is a bot that throws at every one of thirteen decisions.
+    const refusedBot = factsOf(playMatch({ ...refbid, bots: { ...refbid.bots, failing } }, { table: table(2), seed: SEED, bots: ['failing', 'random', 'random'] }));
+    expect(refusedBot).toMatchObject({ finished: true, rejectedBotActions: 13, autopilotUses: 0 });
+    // Seat 1 is a player who bids in the first round and never again: the host answers the twelve
+    // rounds after for it, and no bot is refused.
+    const once = (view: unknown): unknown => { const { hand } = view as { hand: number[] }; return hand.length === 13 ? { bid: hand[0] } : null; };
+    const absent = factsOf(playMatch(refbid, { table: table(2), seed: SEED, scripts: { 1: once } }));
+    expect(absent).toMatchObject({ finished: true, rejectedBotActions: 0, autopilotUses: 12 });
+  });
+
+  it('reaches the summary of a run: refused bot answers, and matches that did not finish', async () => {
+    const stubborn: SimGames = {
+      entries: [{ ...refbid, bots: { stubborn: { label: 'Stubborn', strength: 0, decide: () => ({ bid: 13 }) } }, standInBot: 'stubborn' }],
+      testingOf: () => testingOf(refbid),
+    };
+    const short: SimGames = {
+      entries: [{ ...refbid, definition: { ...refbid.definition, maxSteps: (setup) => refbid.definition.maxSteps(setup) - 1 } }],
+      testingOf: () => testingOf(refbid),
+    };
+    const statsOf = async (games: SimGames, name: string): Promise<Record<string, unknown>> => {
+      const out = join(SCRATCH, name);
+      expect((await run(['--game', 'refbid', '--table', '0', '--matches', '2', '--seed', '7', '--properties', 'determinism', '--out', out], games)).code).toBe(0);
+      return (JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as { runs: { stats: Record<string, unknown> }[] }).runs[0]!.stats;
+    };
+    // Two seats bid 13 in every round: accepted in the first, refused in the twelve after, in two matches.
+    expect(await statsOf(stubborn, 'stubborn')).toMatchObject({ matches: 2, finished: 2, finishRate: 1, rejectedBotActions: 2 * 2 * 12, autopilotUses: 0 });
+    expect(await statsOf(short, 'short')).toMatchObject({ matches: 2, finished: 0, finishRate: 0, rejectedBotActions: 0 });
   }, LONG);
 });
 
@@ -192,6 +284,14 @@ describe('golden replays from the simulator', () => {
     // No hash file unless asked for.
     expect(existsSync(join(dir, 'hashes.txt'))).toBe(false);
   }, LONG);
+
+  it('writes none for a match with a problem', async () => {
+    const dir = join(SCRATCH, 'golden-of-broken');
+    const { code, lines } = await run(['--game', 'refbid', '--table', '0', '--matches', '2', '--seed', '7', '--golden', dir], broken);
+    expect(code).toBe(1);
+    expect(lines).toContain(`sim: 0 golden replays in ${dir}`);
+    expect(readdirSync(dir, { withFileTypes: true })).toEqual([]);
+  }, LONG);
 });
 
 describe('the arguments', () => {
@@ -205,6 +305,10 @@ describe('the arguments', () => {
     expect(labels(['--variant', 'teams=true', '--seats', '5'])).toEqual(['sealed, 5 seats in teams 0 0 0 1 1', 'sequential, 5 seats in teams 0 0 0 1 1']);
     expect(labels(['--table', '26,0'])).toEqual(['sealed, 2 seats', 'sequential, 8 seats in teams 0 0 0 0 0 0 0 0']);
     expect(() => labels(['--variant', 'open'])).toThrow(/no table for --variant open/);
+    // Every seat count named has a table, or the run is refused: no count is dropped silently.
+    expect(() => labels(['--seats', '2-9'])).toThrow(/refbid has no table of 9 seats for --variant all \(it has tables of 2, 3, 4, 5, 6, 7, 8 seats\)/);
+    expect(() => labels(['--seats', '1,4,12'])).toThrow(/no table of 1, 12 seats/);
+    expect(() => labels(['--variant', 'teams=true', '--seats', '2-4'])).toThrow(/no table of 3 seats for --variant teams=true \(it has tables of 2, 4, 5, 6, 8 seats\)/);
     expect(() => labels(['--table', '27'])).toThrow(/tables 0 to 26, not 27/);
   });
 
@@ -233,7 +337,10 @@ describe('the arguments', () => {
       [['--game', 'refbid', '--matches'], /--matches needs a value/],
       [['--game', 'refbid', '--matches', '0'], /--matches takes a whole number of at least 1/],
       [['--game', 'refbid', '--matches', '2', '--total', '9'], /give one of them/],
-      [['--game', 'refbid', '--seats', '9'], /no table for --variant all and --seats 9/],
+      [['--game', 'refbid', '--seats', '9'], /refbid has no table of 9 seats for --variant all/],
+      [['--game', 'refbid', '--seats', '2-9'], /refbid has no table of 9 seats for --variant all/],
+      [['--game', 'refbid', '--table', '0', '--out', 'package.json/out'], /--out: the folder package\.json\/out cannot be made: /],
+      [['--game', 'refbid', '--table', '0', '--golden', 'package.json/golden'], /--golden: the folder package\.json\/golden cannot be made: /],
       [['--game', 'refbid', '--seats', '8-2'], /runs backwards/],
       [['--game', 'refbid', '--table', '1', '--seats', '2'], /leave out --variant and --seats/],
       [['--game', 'refbid', '--seed', 'one'], /--seed takes a whole number or 64 lower-case hex characters/],
@@ -252,5 +359,9 @@ describe('the arguments', () => {
     const bare = await run(['--game', 'refbid'], { entries: [refbid], testingOf: () => ({ hiddenVariant: () => null }) });
     expect(bare.code).toBe(2);
     expect(bare.lines[0]).toBe('sim: refbid gives the simulator no tables to play (GameTesting.tables).');
+    // Nor can an entry the registry has no hooks for.
+    const none = await run(['--game', 'refbid'], { entries: [refbid], testingOf: () => undefined });
+    expect(none.code).toBe(2);
+    expect(none.lines[0]).toBe('sim: refbid has no testing hooks in the registry.');
   });
 });

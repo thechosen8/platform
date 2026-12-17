@@ -155,6 +155,7 @@ jobs:
           path: sim-out/${{ matrix.runtime }}/
           if-no-files-found: error
           retention-days: 30
+          overwrite: true   # a re-run of a failed job replaces the artifact of its first attempt
 
   simulator-hashes:
     name: simulator hashes (bun = node)

@@ -1,9 +1,10 @@
 // Golden replays of refbid version 1 (engine contract, section 9; tasks T049): how the freeze of the
-// published rules version is checked. Each file in `golden/` is one recorded match: its config, its
-// steps, the hash of the state and of the events after every step, the outcome and the facts. Each
-// is replayed here through `initialState` and `applyStep`, the functions the host uses, and any
-// difference fails. A change that makes this fail changes what refbid version 1 does: it belongs in
-// a new rules version, not in this one.
+// published rules version is checked. Each file in `golden/` is one recorded match: its config, the
+// version's `maxSteps` for it, its steps, and before the first step and after every step the hash of
+// the state, one hash over every viewer's view and the hash of the decision; the hash of every
+// step's events; the outcome and the facts. Each is replayed here through `initialState` and
+// `applyStep`, the functions the host uses, and any difference fails. A change that makes this fail
+// changes what refbid version 1 does: it belongs in a new rules version, not in this one.
 //
 // The files were made by the simulator from a made-up run seed and the registry's bots, never from
 // a live match (engine contract, section 6, rule 7):
@@ -37,6 +38,7 @@ describe('refbid version 1 against its golden replays', () => {
     ]);
     // Whole matches: thirteen rounds each, one step a round when sealed and one a bid when sequential.
     expect(replays.map(({ golden }) => golden.steps.length)).toEqual([13, 65, 13, 52, 13]);
+    expect(replays.map(({ golden }) => golden.maxSteps)).toEqual([13, 65, 13, 52, 13]);
     for (const { golden } of replays) {
       expect(golden.config).toMatchObject({ v: 1, gameId: 'refbid', rulesVersion: 1 });
       // Bots in every seat: nothing here was played by a person.
@@ -76,5 +78,24 @@ describe('refbid version 1 against its golden replays', () => {
     // A changed number is caught as well: fourteen cards in a hand, so another first state.
     const moreCards = { ...refbid, setup: (...args: Parameters<typeof refbid.setup>) => { const state = refbid.setup(...args); return { ...state, hands: state.hands.map((hand) => [...hand, 14]) }; } };
     for (const { golden } of replays) expect(checkGolden(moreCards, golden)).toBe('the state before the first step differs');
+  });
+
+  it('a change that no state, event or outcome shows fails every one of them too: a view, a decision, maxSteps', () => {
+    // What a viewer is shown: the round counted from 0. No state changes with it.
+    const roundFromZero = { ...refbid, view: (...args: Parameters<typeof refbid.view>) => { const view = refbid.view(...args); return { ...view, round: view.round - 1 }; } };
+    for (const { golden } of replays) expect(checkGolden(roundFromZero, golden)).toBe('the views before the first step differ');
+    // The spectator alone, and only once a round has been revealed: its winner is kept back.
+    const spectator = { ...refbid, view: (...args: Parameters<typeof refbid.view>) => {
+      const view = refbid.view(...args);
+      return args[1] === 'spectator' ? { ...view, rounds: view.rounds.map((round) => ({ ...round, winner: null })) } : view;
+    } };
+    const shown = replays.map(({ golden }) => checkGolden(spectator, golden));
+    for (const difference of shown) expect(difference).toMatch(/^the views after step \d+ differ$/);
+    // The content of a decision (R9, R10): a bid may be taken back in the sequential variant, and not in the sealed one.
+    const revisable = { ...refbid, decision: (...args: Parameters<typeof refbid.decision>) => { const open = refbid.decision(...args); return open === null ? null : { ...open, revisable: !open.revisable }; } };
+    for (const { golden } of replays) expect(checkGolden(revisable, golden)).toBe('the decision before the first step differs');
+    // The step limit of the version, one more.
+    const longer = { ...refbid, maxSteps: (...args: Parameters<typeof refbid.maxSteps>) => refbid.maxSteps(...args) + 1 };
+    expect(replays.map(({ golden }) => checkGolden(longer, golden))).toEqual([13, 65, 13, 52, 13].map((steps) => `maxSteps differs: ${steps + 1} for this table, ${steps} in the replay`));
   });
 });

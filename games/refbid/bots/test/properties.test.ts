@@ -40,8 +40,14 @@ describe('refbid under the property kit', () => {
         expect(report.variants).toBeGreaterThan(10_000);
         expect(report.throughNextStep).toBeGreaterThan(5000);
         // The sequential variant lays bids face down, so the game gives other batches for its steps
-        // (`hiddenBatch`), and each was resolved and compared with the batch the match played.
-        expect(report.hiddenBatches).toBeGreaterThan(5000);
+        // (`hiddenBatch`), and each was resolved and compared with the batch the match played. The
+        // count is exact, so a viewer left out (the spectator, say) shows: at a sequential table of n
+        // seats, the first n - 1 bids of twelve rounds each have n viewers who are not the bidder,
+        // the spectator among them, asked three times, in two matches.
+        const sequential = tables.filter((table) => table.options.variant === 'sequential').map((table) => table.teams.length);
+        expect(sequential).toHaveLength(14);
+        expect(report.hiddenBatches).toBe(sequential.reduce((sum, n) => sum + 12 * (n - 1) * n * 3 * 2, 0));
+        expect(report.hiddenBatches).toBe(28_800);
       }
       if (property === 'publicSeed') expect(report.publicParts).toBeGreaterThan(0);
       if (property === 'validate') expect(report.defaultActions).toBeGreaterThan(1000);

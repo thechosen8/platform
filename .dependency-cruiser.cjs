@@ -82,6 +82,21 @@ module.exports = {
       },
     },
     {
+      name: 'registry-testing-only-tools-and-tests',
+      comment: 'FR-009: the registry\'s testing hooks (@chosen8/games-registry/testing) are for tools and for tests. Nothing under apps/ and no package\'s or game\'s source may import them, so no server loads a game\'s testing hooks.',
+      severity: 'error',
+      from: {
+        pathNot: [
+          '^tools/',
+          '^(packages/[^/]+|games/[^/]+/[^/]+)/test/',
+          '^packages/games-registry/src/testing\\.ts$',
+        ],
+      },
+      to: {
+        path: '^(packages/games-registry/src/testing(\\.ts)?$|@chosen8/games-registry/testing($|/))',
+      },
+    },
+    {
       name: 'packages-no-app-imports',
       comment: 'FR-009: no package may import from an app (except a type-only import of server route types by packages/api-client).',
       severity: 'error',

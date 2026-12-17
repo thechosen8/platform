@@ -47,7 +47,7 @@ Expected: exit code 0 on both, identical hash files (one line per match), and a 
 
 Reproducing a failure: copy the printed `reproduce` line, for example `bun tools/sim/match.ts --game refbid --rules-version 1 --table 10 --replay-seed <seed> --properties determinism`, and it fails the same property at the same step. The line is the same in a POSIX shell and in PowerShell.
 
-Golden replays of refbid version 1 are checked with the rules package's tests (`bun run --filter @chosen8/refbid-rules test`, and `test:bun`); the command that made them is at the top of `games/refbid/rules/test/golden.test.ts`.
+Golden replays of refbid version 1 are checked with the rules package's tests (`bun run --filter @chosen8/refbid-rules test`, and `test:bun`); the command that made them is at the top of `games/refbid/rules/test/golden.test.ts`. A replay holds the state, every viewer's view and the decision before the first step and after every step, each step's events, `maxSteps`, the outcome and the facts, so a change to any of them in a published version fails that test.
 
 ## D. Contract check against Lanternreach (Story 5)
 
