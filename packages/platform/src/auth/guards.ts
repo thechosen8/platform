@@ -5,6 +5,7 @@ import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/a
 import { setRequestCookie } from 'better-auth/cookies';
 import { eq } from 'drizzle-orm';
 import { isPlaceholderEmail } from './placeholder.ts';
+import { insideSignUp } from './signup.ts';
 
 // Nothing in a guest session can create a second user, and a guest cannot take over another
 // identity's address by linking a provider account (research.md D1, spec FR-019). Proven against
@@ -72,6 +73,10 @@ export const INVALID_EMAIL = 'INVALID_EMAIL';
  *   and `deleted-<id>@placeholder.invalid` is what a deleted identity holds (research.md D5).
  * - `/sign-in/anonymous` from a request that already has a session, a guest's or an account's:
  *   otherwise an account's browser would silently become a new guest.
+ * - `/sign-up/email` that did not come through `signUpInOneTransaction` (./signup.ts): only there
+ *   are the handle, the terms and the age confirmation checked and the profile written, so no
+ *   other way into the library may create an account. This is a programming error, not a
+ *   player's, and is thrown as one.
  * - `/sign-up/email`, and a provider sign-in that asks for a new account
  *   (`requestSignUp: true`), when the request carries a guest session: the guest upgrades instead.
  */
@@ -80,6 +85,10 @@ export const refuseBeforeRoute = createAuthMiddleware(async (ctx) => {
 
   if ((ctx.path === '/sign-in/social' || ctx.path === '/link-social') && body['idToken'] !== undefined && body['idToken'] !== null) {
     throw new APIError('BAD_REQUEST', { code: ID_TOKEN_NOT_SUPPORTED, message: 'Sign in through the provider\'s page.' });
+  }
+
+  if (ctx.path === '/sign-up/email' && !insideSignUp()) {
+    throw new Error('an account is created only through the sign-up wrapper');
   }
 
   if (ctx.path === '/sign-up/email' && typeof body['email'] === 'string' && isPlaceholderEmail(body['email'].trim())) {

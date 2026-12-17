@@ -16,16 +16,45 @@ export interface RateLimit {
   readonly windowMs: number;
 }
 
-export type LimitName = 'guestCreation' | 'signIn' | 'verificationResend' | 'upgrade';
+export type LimitName =
+  | 'guestCreation'
+  | 'signUp'
+  | 'signUpNotice'
+  | 'signIn'
+  | 'signInAccount'
+  | 'signInAccountFromAddress'
+  | 'resetRequest'
+  | 'resetRequestAccount'
+  | 'verificationResend'
+  | 'upgrade';
 
 const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
 
 /** The spec's numbers. A deployment may change a number, never switch a limit off. */
 export const DEFAULT_LIMITS: Readonly<Record<LimitName, RateLimit>> = {
   /** Guests per network address (FR-003). */
-  guestCreation: { name: 'guest-creation', limit: 3, windowMs: 60 * MINUTE_MS },
-  /** Sign-in attempts, per account and per address (FR-011). */
+  guestCreation: { name: 'guest-creation', limit: 3, windowMs: HOUR_MS },
+  /** Accounts asked for with email and password, per client address (review of PR #38, finding 4). */
+  signUp: { name: 'sign-up', limit: 5, windowMs: HOUR_MS },
+  /** Notices to the owner of an address someone tried to sign up with again, per address (finding 7). */
+  signUpNotice: { name: 'sign-up-notice', limit: 1, windowMs: HOUR_MS },
+  // Failed sign-in attempts (FR-011) are counted in three buckets, and an attempt is refused when
+  // one of them is full. These three lines are the only place the numbers stand, so the owner's
+  // answer on locking an account for everyone (research.md D8) changes values here and no code:
+  // today the account's bucket is as small as the other two, so five wrong passwords a minute
+  // close the account to every address, as the spec says; with `signInAccount` at 20 the bucket
+  // per account and address is the one that binds.
+  /** Failed sign-in attempts from one client address, whatever the account. */
   signIn: { name: 'sign-in', limit: 5, windowMs: MINUTE_MS },
+  /** Failed attempts on one account from all addresses; wrong current passwords on a password change count here too. */
+  signInAccount: { name: 'sign-in-account', limit: 5, windowMs: MINUTE_MS },
+  /** Failed attempts on one account from one client address. */
+  signInAccountFromAddress: { name: 'sign-in-account-address', limit: 5, windowMs: MINUTE_MS },
+  /** Password reset requests from one client address, whatever the account (finding 4). */
+  resetRequest: { name: 'reset-request', limit: 5, windowMs: HOUR_MS },
+  /** Reset mails per account asked for; past it the answer stays the same and nothing is mailed (finding 4). */
+  resetRequestAccount: { name: 'reset-request-account', limit: 3, windowMs: HOUR_MS },
   /** Verification mails per account (FR-008). */
   verificationResend: { name: 'verification-resend', limit: 1, windowMs: MINUTE_MS },
   /** Upgrade attempts, per guest and per address, like sign-in (research.md D8). */
@@ -58,6 +87,23 @@ export interface BucketTake {
  */
 export interface BucketStore {
   take(buckets: readonly BucketTake[], now: number | null, id: string): Promise<TakeResult>;
+  /**
+   * Puts back what the take with this `id` spent in these buckets, as if it had not been made.
+   * A take that is unknown there (refused, already given back, or older than the window) changes
+   * nothing.
+   */
+  giveBack(keys: readonly string[], id: string): Promise<void>;
+}
+
+/** A take that can be undone: for limits that count failures only. */
+export interface RefundableTake extends TakeResult {
+  /**
+   * Gives the tokens of this take back. The caller spends first and calls this when the attempt
+   * succeeded, so attempts made at the same moment are all counted while they are undecided and
+   * only the failed ones stay counted. It never rejects: when the store cannot be reached the
+   * tokens simply stay spent until their window has passed.
+   */
+  giveBack(): Promise<void>;
 }
 
 /** The store could not answer, or not in time. The limiter does not guess: the caller refuses the request. */
@@ -105,6 +151,8 @@ export interface RateLimiter {
    * up an account's tokens.
    */
   takeAll(takes: ReadonlyArray<readonly [limit: LimitName, subject: string]>): Promise<TakeResult>;
+  /** `takeAll`, with the means to give the tokens back when the attempt they were spent for succeeds. */
+  takeRefundable(takes: ReadonlyArray<readonly [limit: LimitName, subject: string]>): Promise<RefundableTake>;
 }
 
 const KEY_PREFIX = 'c8:rl';
@@ -153,13 +201,13 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
   };
 
   /** One call to the store, bounded in time. A late answer is ignored; a take it made still counts. */
-  const spend = async (buckets: readonly BucketTake[]): Promise<TakeResult> => {
+  const bounded = async <T>(work: () => Promise<T>): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tooLate = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
     });
     try {
-      const answer = options.store.take(buckets, clock === undefined ? null : clock(), crypto.randomUUID());
+      const answer = work();
       // The slower of the two is left behind; its rejection must not go unhandled.
       answer.catch(() => {});
       return await Promise.race([answer, tooLate]);
@@ -170,12 +218,35 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
     }
   };
 
+  const spend = (buckets: readonly BucketTake[], id: string = crypto.randomUUID()): Promise<TakeResult> =>
+    bounded(() => options.store.take(buckets, clock === undefined ? null : clock(), id));
+
+  const bucketsOf = async (takes: ReadonlyArray<readonly [limit: LimitName, subject: string]>): Promise<BucketTake[]> => {
+    if (takes.length === 0) throw new RangeError('rate limit: takeAll needs at least one bucket');
+    return Promise.all(takes.map(([name, subject]) => bucketOf(name, subject)));
+  };
+
   return {
     limits,
     take: async (name, subject) => spend([await bucketOf(name, subject)]),
-    takeAll: async (takes) => {
-      if (takes.length === 0) throw new RangeError('rate limit: takeAll needs at least one bucket');
-      return spend(await Promise.all(takes.map(([name, subject]) => bucketOf(name, subject))));
+    takeAll: async (takes) => spend(await bucketsOf(takes)),
+    takeRefundable: async (takes) => {
+      const buckets = await bucketsOf(takes);
+      const id = crypto.randomUUID();
+      const result = await spend(buckets, id);
+      let given = !result.allowed;
+      return {
+        ...result,
+        giveBack: async () => {
+          if (given) return;
+          given = true;
+          try {
+            await bounded(() => options.store.giveBack(buckets.map((bucket) => bucket.key), id));
+          } catch {
+            // The tokens stay spent until their window has passed; the attempt itself succeeded.
+          }
+        },
+      };
     },
   };
 }
@@ -219,6 +290,14 @@ end
 return {1, remaining, 0}
 `;
 
+// KEYS: the buckets. ARGV[1]: the id of the take to undo.
+const GIVE_BACK_SCRIPT = `
+for i = 1, #KEYS do
+  redis.call('ZREM', KEYS[i], ARGV[1])
+end
+return 1
+`;
+
 /**
  * Buckets in Redis. One script call per take, so a take is atomic across server processes, also
  * a take from several buckets. With no time given the script reads the clock of Redis, so server
@@ -241,6 +320,10 @@ export function createRedisBucketStore(client: RedisEvalClient): BucketStore {
       }
       const [allowed, remaining, retryAfterMs] = answer as [number, number, number];
       return { allowed: allowed === 1, remaining, retryAfterMs };
+    },
+    giveBack: async (keys, id) => {
+      if (keys.length === 0) return;
+      await client.eval(GIVE_BACK_SCRIPT, keys.length, ...keys, id);
     },
   };
 }

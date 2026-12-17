@@ -7,7 +7,16 @@ const REFUSALS: Readonly<Record<string, string>> = {
   failed: 'That did not work. Try again.',
 };
 
+/** Fixed texts for what just happened on another page; the address carries only the key. */
+const NOTICES: Readonly<Record<string, string>> = {
+  'signed-out': 'You are signed out.',
+};
+
 export const load: PageServerLoad = ({ url }) => {
   const key = url.searchParams.get('guest') ?? '';
-  return { refusal: Object.hasOwn(REFUSALS, key) ? (REFUSALS[key] ?? null) : null };
+  const done = url.searchParams.get('done') ?? '';
+  return {
+    refusal: Object.hasOwn(REFUSALS, key) ? (REFUSALS[key] ?? null) : null,
+    notice: Object.hasOwn(NOTICES, done) ? (NOTICES[done] ?? null) : null,
+  };
 };

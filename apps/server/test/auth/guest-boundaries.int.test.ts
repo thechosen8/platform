@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { freshAddress, OTHER_CLIENT_ORIGIN, PASSWORD, selectedRuntimes, SESSION_COOKIE, skipAccountsTests, startAccountsServer, type AccountsServer, type SignedIn } from '../helpers/accounts-server.ts';
+import { freshAddress, OTHER_CLIENT_ORIGIN, PASSWORD, selectedRuntimes, signUpBody, SESSION_COOKIE, skipAccountsTests, startAccountsServer, type AccountsServer, type SignedIn } from '../helpers/accounts-server.ts';
 
 // T021: what a guest must not see or do, and what one session must not get about another
 // identity from `GET /api/me` (spec FR-004). Every value here is made up.
@@ -20,7 +20,7 @@ for (const runtime of selectedRuntimes()) {
     let app: AccountsServer;
     let guestA: SignedIn;
     let guestB: SignedIn;
-    let account: SignedIn & { email: string };
+    let account: SignedIn & { email: string; handle: string };
     let handleA: string;
     let handleB: string;
 
@@ -96,7 +96,7 @@ for (const runtime of selectedRuntimes()) {
     describe('GET /api/me never returns another identity\'s data', () => {
       const others = () => [
         { name: 'guest B', userId: guestB.userId, handle: handleB },
-        { name: 'the account', userId: account.userId, handle: null },
+        { name: 'the account', userId: account.userId, handle: account.handle },
       ];
 
       async function expectOnlyA(response: Response): Promise<void> {
@@ -116,7 +116,7 @@ for (const runtime of selectedRuntimes()) {
         const c = (await (await me({ cookie: account.cookie })).json()) as Me;
         expect(a).toMatchObject({ userId: guestA.userId, handle: handleA, isGuest: true });
         expect(b).toMatchObject({ userId: guestB.userId, handle: handleB, isGuest: true });
-        expect(c).toMatchObject({ userId: account.userId, handle: null, isGuest: false });
+        expect(c).toMatchObject({ userId: account.userId, handle: account.handle, isGuest: false });
       });
 
       it('nothing in the request can name another identity', async () => {
@@ -199,7 +199,7 @@ for (const runtime of selectedRuntimes()) {
         const response = await app.request('/api/auth/sign-up/email', {
           method: 'POST',
           headers: { origin: app.webOrigin, cookie: guestA.cookie, 'x-forwarded-for': freshAddress() },
-          body: { name: '', email: 'guest-a-wants-in@chosen8.example', password: PASSWORD },
+          body: signUpBody('guest-a-wants-in@chosen8.example'),
         });
         expect(response.status).toBe(403);
         expect(((await response.json()) as { code: string }).code).toBe('GUEST_USE_UPGRADE');

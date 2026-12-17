@@ -16,6 +16,20 @@ export const ERRORS = {
   ORIGIN_NOT_ALLOWED: { status: 403, message: 'This request did not come from an allowed origin.' },
   NOT_FOUND: { status: 404, message: 'Not found.' },
   CONFLICT: { status: 409, message: 'That is not possible right now.' },
+  /** A verification link that is unknown, used, replaced by a newer one or older than its 24 hours. One answer for all of them. */
+  INVALID_TOKEN: { status: 400, message: 'This link does not work any more. Ask for a new one.' },
+  /** An address that is not one, or that nobody may have (a placeholder). The library's own code for a malformed one. */
+  INVALID_EMAIL: { status: 400, message: 'Use another email address.' },
+  /** An email change to the address the account already has. */
+  EMAIL_UNCHANGED: { status: 400, message: 'That is the address your account already has.' },
+  /** A wrong current password where one is asked for again (an email change). The library's own code on a password change. */
+  INVALID_PASSWORD: { status: 400, message: 'That is not your current password.' },
+  /** A new verification link asked for by an account whose address is confirmed. */
+  EMAIL_ALREADY_VERIFIED: { status: 400, message: 'Your email address is already confirmed.' },
+  /** What a guest is told where an account is needed: the guest upgrades instead (research.md D1). */
+  GUEST_USE_UPGRADE: { status: 403, message: 'You are playing as a guest. Create your account from the guest session to keep your progress.' },
+  /** A request about the account's address from an account that has none (a provider account without one). */
+  EMAIL_MISSING: { status: 409, message: 'This account has no email address.' },
   /** The library's own code for a guest sign-in from a request that has a session. */
   ALREADY_SIGNED_IN: { status: 409, message: 'This browser already has a session.' },
   UNPROCESSABLE: { status: 422, message: 'The request could not be processed.' },
