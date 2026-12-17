@@ -23,8 +23,19 @@ describe('avatar: the same on every visit (spec FR-024)', () => {
   it('is pinned: this exact picture for this seed, so a change to the generator is noticed', () => {
     const model = avatarModel('user_0001_fixture', 'lumen_fox');
     expect(model.letter).toBe('L');
-    expect(model.cells.map((row) => row.map((cell) => (cell ? '#' : '.')).join(''))).toMatchInlineSnapshot();
-    expect(model.paletteIndex).toMatchInlineSnapshot();
+    expect(model.cells.map((row) => row.map((cell) => (cell ? '#' : '.')).join(''))).toMatchInlineSnapshot(`
+      [
+        ".######.",
+        ".#....#.",
+        ".#....#.",
+        "........",
+        "........",
+        "##....##",
+        "...##...",
+        "#.#..#.#",
+      ]
+    `);
+    expect(model.paletteIndex).toMatchInlineSnapshot(`7`);
   });
 
   it('is a complete SVG document without scripts, links or outside references', () => {
