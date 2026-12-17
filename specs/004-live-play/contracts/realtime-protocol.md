@@ -111,6 +111,8 @@ type MatchSync = {
 - **`userId`** is the platform's public identifier of an identity, the one profile links use (003). No email, no session data.
 - A player's two connections (two tabs, two devices) get the same messages; `match.locked` tells the other tab that this seat has answered, and `sync` gives it `mine`.
 
+A connection whose `match.sync` shows a match that has ended (phase `finished` or `aborted`) is sent the stored `match.end` right after it, so a client that arrives late can show the result (ruling on PR #45, 2026-12-17).
+
 ## 6. Error codes
 
 | Code | Meaning |
@@ -132,8 +134,8 @@ The first seven are the host's `ReplyCode`s, passed on unchanged. `message` is E
 ## 7. Sequencing, liveness and backpressure
 
 - **Order is by `step`.** Every match message says which step it belongs to. A client that receives a `match.step` whose `step` is not the last one it saw plus one (or the same step again when a decision opens) sends `sync` and replaces what it holds with `match.sync` (FR-017, FR-020).
-- **Unanswered commands are resent** with the same `id` after a reconnect (FR-018). A client whose `act` was acknowledged and whose `match.sync` then shows `mine: null` for the same step sends it again with the same `id`: the server restarted in between.
-- **Liveness.** The client sends `ping` every 20 s. The server closes a connection that has sent nothing for 40 s. The client reconnects after 0.5 s, doubling to 10 s, each delay varied by ±50%, and asks `connect` for a new ticket each time (FR-019).
+- **Unanswered commands are resent** with the same `id` after a reconnect (FR-018), except `chat.send` (the server remembers no chat ids: a chat whose answer was lost counts as not sent) and a command that closed the connection with 1009 (it is settled with a local error). An `ack`, `err` or `pong` whose payload a client does not understand, such as an error code added later, still settles the command its `re` names. A client whose `act` was acknowledged and whose `match.sync` then shows `mine: null` for the same step sends it again with the same `id`: the server restarted in between.
+- **Liveness.** The client sends `ping` every 20 s. The server closes a connection that has sent nothing for 40 s. A client treats its connection as dead when a `ping` has had no `pong` or `err` within 20 s. The client reconnects with a base delay `b` of 0.5 s that doubles up to 10 s; each delay is drawn uniformly from [max(0.5 s, b/2), min(10 s, 1.5·b)], and `b` returns to 0.5 s only after a connection has stayed open 10 s. After close code 1013 it waits at least 5 s. It asks `connect` for a new ticket each time, and honours `Retry-After` on a `429` (FR-019; ruling on PR #45, 2026-12-17).
 - **Commands are limited** to 20 a second per connection (`RATE_LIMITED`); chat has its own limit (section 8).
 - **Backpressure.** When a connection's unsent data exceeds 1 MB: a spectator's connection is closed with 1013; a player's queue is dropped and replaced by one `match.sync` (FR-020). Other connections are not affected.
 - **Clock display.** The client keeps `offset = now + rtt / 2 − local time`, from the `pong` that answers each `ping` (`rtt` from its own `t0`), smoothed over the last 5 samples, and shows `dueAt − (local time + offset)` (FR-015, research R7).
@@ -144,6 +146,8 @@ The first seven are the host's `ReplyCode`s, passed on unchanged. `message` is E
 - Two channels per match: `players` (seated players only) and `spectators` (spectators only). A player never receives a spectator message (FR-027).
 - Content at this milestone is a quick phrase by id from the fixed list in `packages/protocol/src/phrases.ts`: `gl`, `wp`, `moment`, `thanks`, `oops`. The client shows its own text for the id; an id is never reused for another meaning, and a new phrase is a new id at the end of the list. Free text is not in protocol version 1: whether private rooms get it before 006 and 007 is an open owner question on the feature's issue, and it would be an additive `text` field.
 - Limits per sender: 1 message per 1.5 s and 5 per 10 s; beyond that `err RATE_LIMITED` (FR-028). Messages are not stored.
+
+- Before the start, `chat.send` is answered `NOT_RUNNING`: there is no lobby chat in version 1 (ruling on PR #45, 2026-12-17).
 
 ## 9. Which games a room can be made for
 
@@ -164,5 +168,6 @@ A room can be made for the newest rules version of an entry that the registry of
 - **Corrections before the first implementation merged (2026-12-17, from the review of PR #42).** The HTTP error body is 003's `{ code, message }` with an optional `detail` (the draft of this version wrote a nested `error` object that 003 never had), and a caller without a session gets 003's `UNAUTHENTICATED` (not a code of its own); `ROOM_INVALID` names the failing field in `detail.field`; `pong` is the one answer to a `ping` and carries `re`, and `re` is on `ack`, `err` and `pong` only; a frame with a usable `id` is always answered with `re`; `LobbyState.options` is `unknown` like every value of the game's; the list of quick phrases, the limits and the shape of the schema documents are stated; the documents' hashes are recorded below and checked.
 - **From the review of PR #41 (2026-12-17), before the first implementation of the room.** A seated player may send `lobby.seat` to move; the rules for bot seats and for the host removing themselves; the three forms of `ROOM_INVALID`'s `detail`.
 - **From the review of PR #46 (2026-12-17), wording only, no schema change.** Close code 1012 also for a room stopped after a failed write; visitors closed with 1000 when a match starts with spectators off; the step-0 `match.step` takes the place of a `match.sync` at the start.
+- **From the review of PR #45 (2026-12-17), wording only, no schema change.** The reconnect delay's bounds and when it resets, 1013's wait of at least 5 s, the 20 s liveness rule for clients, `Retry-After` on `connect`, chat and 1009-closed commands not resent, unknown answer payloads still settle their command, `match.end` after the `match.sync` of an ended match, `NOT_RUNNING` for chat before the start.
 - **Document `match.json`**: SHA-256 `bd817e76f5c9adc30a9297d09cf8f9f5f10b67defe48cfc1d52502a72fcf627f`
 - **Document `http.json`**: SHA-256 `a023e187697fb51ae12c0a2e8c7696775619f097c3306a717a3aea65c977c35e`

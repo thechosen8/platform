@@ -127,6 +127,7 @@ A player downloads a copy of all personal data the platform holds about them in 
 - A provider returns no email address (possible with Discord): the account is still created, verified by the provider; password reset is unavailable until an email is added and verified.
 - A session cookie is stolen: the player can sign out all other sessions from settings; password reset does this automatically.
 - Deletion requested while the player is in a running match (once 004 exists): the seat is handed to a bot as a forfeit and deletion proceeds.
+- A password change, a reset, or "sign out other devices" also ends every pending email link of the account, the verification link included; the user asks for a new one (at most one a minute). Two reset requests at the same moment may both stay valid; both go to the same mailbox and the account limit of 3 an hour bounds them (rulings on PR #38, 2026-12-17).
 
 ## Requirements *(mandatory)*
 
