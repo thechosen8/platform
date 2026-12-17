@@ -1,7 +1,8 @@
 import { createDatabase, type DatabaseHandle } from '@chosen8/db/client';
 import { runMigrations } from '@chosen8/db/migrate';
 import { createScratchDatabase, type ScratchDatabase } from '@chosen8/db/testing';
-import { AUTH_BASE_PATH, createAuth, type Auth, type AuthConfig } from '../../src/auth/index.ts';
+import { betterAuth, type BetterAuthOptions } from 'better-auth';
+import { AUTH_BASE_PATH, buildAuthOptions, createAuth, type Auth, type AuthConfig } from '../../src/auth/index.ts';
 
 export const baseDatabaseUrl = process.env['DATABASE_URL'];
 export const requireDatabase = process.env['REQUIRE_DB_TESTS'] === '1';
@@ -49,21 +50,26 @@ export interface AuthFixture {
 }
 
 /** A migrated scratch database with the real configuration of `createAuth` on top. */
-export async function createAuthFixture(overrides: Partial<AuthConfig> = {}): Promise<AuthFixture> {
+export async function createAuthFixture(
+  overrides: Partial<AuthConfig> = {},
+  /** Changes the platform's configuration before the library gets it, to show what one setting alone does. */
+  alter?: (options: ReturnType<typeof buildAuthOptions>) => BetterAuthOptions,
+): Promise<AuthFixture> {
   if (!baseDatabaseUrl) throw new Error('DATABASE_URL must be set in CI for the auth tests');
   const scratch = await createScratchDatabase(baseDatabaseUrl);
   await runMigrations({ databaseUrl: scratch.url });
   const database = createDatabase({ databaseUrl: scratch.url, maxConnections: 4 });
   const baseUrl = overrides.baseUrl ?? 'http://127.0.0.1:3000';
   const logs: string[] = [];
-  const auth = createAuth({
+  const config: AuthConfig = {
     db: database.db,
     secret: FIXTURE_SECRET,
     baseUrl,
     allowedOrigins: [baseUrl],
     log: (line) => logs.push(line),
     ...overrides,
-  });
+  };
+  const auth = alter === undefined ? createAuth(config) : (betterAuth(alter(buildAuthOptions(config))) as unknown as Auth);
   const root = `${baseUrl}${AUTH_BASE_PATH}`;
   let seq = 0;
 

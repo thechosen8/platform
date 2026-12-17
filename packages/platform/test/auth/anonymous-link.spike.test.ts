@@ -3,20 +3,16 @@ import { runMigrations } from '@chosen8/db/migrate';
 import * as schema from '@chosen8/db/schema';
 import { createScratchDatabase, type ScratchDatabase } from '@chosen8/db/testing';
 import { betterAuth } from 'better-auth';
-import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
-import { anonymous } from 'better-auth/plugins/anonymous';
-import { bearer } from 'better-auth/plugins/bearer';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { buildAuthOptions } from '../../src/auth/index.ts';
 
 // T007, the spike for research.md D1: does the installed library (Better Auth 1.7.30) let a guest
 // be upgraded on its own `user` row? Everything here goes through the library's real request
 // handler against a real PostgreSQL; only the provider's two HTTP answers are made up.
 //
-// The configuration below is the smallest that shows the four parts of the task. T008's
-// configuration (packages/platform/src/auth/index.ts) carries the same settings, and the
-// integration tests of T041 and T042 repeat the upgrade against it.
+// The library runs with the platform's own configuration (`buildAuthOptions`, T008), so the
+// before-hook and the gate under test are the ones the server uses.
 
 const baseDatabaseUrl = process.env['DATABASE_URL'];
 const isCi = process.env['REQUIRE_DB_TESTS'] === '1';
@@ -62,50 +58,25 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('T007 spike: a guest is upgraded on i
   const validations: string[] = [];
 
   function createSpikeAuth(db: DatabaseHandle['db']) {
-    return betterAuth({
-      baseURL: BASE_URL,
+    // The platform's own configuration, so the hook and the gate under test are the real ones
+    // (packages/platform/src/auth/guards.ts). Only the gate is wrapped, to record when it runs.
+    const options = buildAuthOptions({
+      db,
       secret: FIXTURE_SECRET,
-      trustedOrigins: [BASE_URL],
-      database: drizzleAdapter(db, { provider: 'pg', schema, transaction: true }),
-      emailAndPassword: { enabled: true },
-      rateLimit: { enabled: false },
-      logger: { disabled: true },
-      plugins: [anonymous({ disableDeleteAnonymousUser: true }), bearer({ requireSignature: true })],
-      socialProviders: {
-        discord: { clientId: 'fixture-client-id', clientSecret: 'fixture-client-secret', disableImplicitSignUp: true },
-      },
-      account: { accountLinking: { allowDifferentEmails: true, disableImplicitLinking: true } },
+      baseUrl: BASE_URL,
+      allowedOrigins: [BASE_URL],
+      discord: { clientId: 'fixture-client-id', clientSecret: 'fixture-client-secret' },
+      log: () => {},
+    });
+    const gate = options.user.validateUserInfo;
+    return betterAuth({
+      ...options,
       user: {
-        // Part (b): the hook that runs before a link is written, and part (d)'s net under the before-hook.
+        ...options.user,
         validateUserInfo: async (data, ctx) => {
           validations.push(`${data.source.action}:${data.source.method}`);
-          if (data.source.action === 'link-account') {
-            const email = typeof data.user.email === 'string' ? data.user.email.toLowerCase() : undefined;
-            if (email === undefined) return;
-            const [owner] = await db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.email, email));
-            if (owner !== undefined && owner.id !== data.user.id) {
-              return { error: 'UPGRADE_CONFLICT', errorDescription: 'This address already has an account.' };
-            }
-            return;
-          }
-          if (data.source.action === 'create-user' && data.source.method !== 'anonymous') {
-            const session = await getSessionFromCtx(ctx);
-            if (session?.user['isAnonymous'] === true) return { error: 'GUEST_USE_UPGRADE' };
-          }
-          return;
+          return gate(data, ctx);
         },
-      },
-      hooks: {
-        // Part (d): refuse account creation in a guest session before the route runs.
-        before: createAuthMiddleware(async (ctx) => {
-          const body = ctx.body as { requestSignUp?: unknown } | undefined;
-          const creates = ctx.path === '/sign-up/email' || (ctx.path === '/sign-in/social' && body?.requestSignUp === true);
-          if (!creates) return;
-          const session = await getSessionFromCtx(ctx);
-          if (session?.user['isAnonymous'] === true) {
-            throw new APIError('FORBIDDEN', { code: 'GUEST_USE_UPGRADE', message: 'A guest creates an account by upgrading.' });
-          }
-        }),
       },
     });
   }
@@ -182,7 +153,13 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('T007 spike: a guest is upgraded on i
     vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
       if (url === 'https://discord.com/api/oauth2/token') {
-        return Response.json({ access_token: 'fixture-access-token', token_type: 'Bearer', expires_in: 600, scope: 'identify email' });
+        return Response.json({
+          access_token: 'fixture-access-token',
+          refresh_token: 'fixture-refresh-token',
+          token_type: 'Bearer',
+          expires_in: 600,
+          scope: 'identify email',
+        });
       }
       if (url.startsWith('https://discord.com/api/users/')) {
         return Response.json({
@@ -453,6 +430,25 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('T007 spike: a guest is upgraded on i
         .from(schema.account)
         .where(and(eq(schema.account.providerId, 'discord'), eq(schema.account.accountId, '900000000000000008')));
       expect((await sessionOf(browser))?.user.id).toBe(created[0]?.userId);
+    });
+  });
+
+  describe('what the provider round trips above left in the database (review of PR #33)', () => {
+    it('no provider token in any account row', async () => {
+      const accounts = await database.db.select().from(schema.account);
+      const viaProvider = accounts.filter((account) => account.providerId === 'discord');
+      expect(viaProvider.length).toBeGreaterThan(2);
+      for (const account of viaProvider) {
+        expect(account).toMatchObject({ accessToken: null, refreshToken: null, idToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null });
+      }
+      expect(JSON.stringify(accounts)).not.toContain('fixture-access-token');
+      expect(JSON.stringify(accounts)).not.toContain('fixture-refresh-token');
+    });
+
+    it('no name and no picture on any user, also those a provider sign-up made', async () => {
+      const users = await database.db.select().from(schema.user);
+      expect(users.length).toBeGreaterThan(5);
+      for (const row of users) expect(row).toMatchObject({ name: '', image: null });
     });
   });
 });

@@ -69,8 +69,8 @@ describe('the library configuration (T008)', () => {
       discord: { clientId: 'fixture-discord-id', clientSecret: 'fixture-discord-secret' },
     });
     expect(both.socialProviders).toEqual({
-      google: { clientId: 'fixture-google-id', clientSecret: 'fixture-google-secret', disableImplicitSignUp: true },
-      discord: { clientId: 'fixture-discord-id', clientSecret: 'fixture-discord-secret', disableImplicitSignUp: true },
+      google: { clientId: 'fixture-google-id', clientSecret: 'fixture-google-secret', disableImplicitSignUp: true, disableIdTokenSignIn: true },
+      discord: { clientId: 'fixture-discord-id', clientSecret: 'fixture-discord-secret', disableImplicitSignUp: true, disableIdTokenSignIn: true },
     });
     const one = buildAuthOptions({ ...base, discord: { clientId: 'fixture-discord-id', clientSecret: 'fixture-discord-secret' } });
     expect(Object.keys(one.socialProviders)).toEqual(['discord']);
