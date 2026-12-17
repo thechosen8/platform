@@ -48,7 +48,12 @@ export interface SeatLedger {
   hasActed: boolean;      // the player has had a submission of their own accepted
   incidents: number;      // bot answers that were late or illegal
 }
-export interface Leave { how: LeaveHow; step: number; at: number }   // step: steps resolved when the player left
+export interface Leave {
+  how: LeaveHow;
+  step: number;          // steps resolved when the player left
+  at: number;
+  acted: boolean;        // the player had had a submission of their own accepted by then
+}
 export interface SeatState extends SeatLedger {
   connected: boolean;
   offlineSince: number | null;
@@ -72,12 +77,13 @@ export interface HostState<G extends GameTypes> {
   phase: Phase;
   now: number;                    // latest time seen
   startedAt: number;
-  runningSince: number | null;    // when the first decision opened
+  runningSince: number | null;    // when the countdown was due to end: `startedAt + countdownMs`; null before that
   step: number;                   // steps resolved so far; the open decision is "decision `step`"
   state: G['state'];
   seats: SeatState[];
+  written: SeatLedger[];          // every seat's ledger as written with the last step; as started, before the first
   open: OpenDecision<G['action']> | null;
-  replies: Record<string, { step: number; reply: Reply }>;   // by command id, for this step and the one before
+  replies: Record<string, { step: number; reply: Reply }>;   // by seat and command id, for this step and the one before
   end: { how: EndKind | 'aborted'; reason: string; at: number } | null;
 }
 
@@ -132,7 +138,7 @@ export interface MatchResult<G extends GameTypes> {
   step: number;                    // steps resolved
   outcome: Outcome;                // final placements (section 9); `reason` is the game's
   facts: G['facts'][] | null;      // by seat; null when the game has no `facts`
-  seats: (SeatLedger & { left: Leave | null })[];
+  seats: (SeatLedger & { left: Leave | null })[];   // as written with the last step, plus the leaves (section 9)
   seed: string;                    // the match seed, public from now on
 }
 
@@ -191,7 +197,8 @@ function own<T>(record: Record<string, T>, key: string): T | undefined {
 
 /**
  * A copy that can be changed without touching `h`: the seats, the slots and the reply memory are
- * copied; the config, the game's state, leaves and answers are shared and only ever replaced.
+ * copied; the config, the game's state, the written ledgers, leaves and answers are shared and only
+ * ever replaced.
  */
 function draftOf<G extends GameTypes>(h: HostState<G>): HostState<G> {
   return {
@@ -294,15 +301,28 @@ function runBots<G extends GameTypes>(w: Work<G>): void {
   for (const slot of w.h.open?.slots ?? []) if (slot.actor === 'bot' && slot.answer === null) runBot(w, slot.seat);
 }
 
-/** Answers a command and remembers the answer for a repeat of the same command (section 5). */
+/** How many replies the host remembers for one seat (section 5). */
+const REPLIES_PER_SEAT = 32;
+
+/**
+ * Answers a command and remembers the answer for a repeat of the same command (section 5): at most
+ * the 32 newest of a seat, so a client cannot make a room's memory grow by sending commands.
+ * The memory is one plain record; a record lists its keys in the order they were added, so the
+ * oldest reply of a seat is the first of its keys. It never holds more than 32 entries per seat,
+ * which keeps the copy made for every input small.
+ */
 function reply<G extends GameTypes>(w: Work<G>, seat: Seat, cmdId: string, answer: Reply): void {
-  w.h.replies[replyKey(seat, cmdId)] = { step: w.h.step, reply: answer };
+  const { replies } = w.h;
+  replies[replyKey(seat, cmdId)] = { step: w.h.step, reply: answer };
+  const mine = Object.keys(replies).filter((key) => key.startsWith(`${seat}:`));
+  for (let i = 0; i < mine.length - REPLIES_PER_SEAT; i++) delete replies[mine[i]!];
   w.effects.push({ t: 'reply', seat, cmdId, reply: answer });
   w.replied = true;
 }
 
-// Replies are remembered per seat: a command id is chosen by a client, and a reply can carry what the
-// game said about that seat's own action, which is nobody else's to read.
+// Replies are remembered per seat: a command id is the client's choice, and a reply can carry what the
+// game said about that seat's own action, so a seat that uses another seat's id gets its own answer.
+// A seat number is one digit, so the prefix before the colon names exactly one seat.
 function replyKey(seat: Seat, cmdId: string): string {
   return `${seat}:${cmdId}`;
 }
@@ -353,7 +373,9 @@ function openDecision<G extends GameTypes>(w: Work<G>, decision: Decision, resum
 /** The end of the countdown: the first decision opens (section 4, second row). */
 function beginRunning<G extends GameTypes>(w: Work<G>): void {
   w.h.phase = 'running';
-  w.h.runningSince = w.now;
+  // The planned end of the countdown, not the time of the tick that noticed it: a snapshot of step 0
+  // can give that back, so the cap does not move with a late tick or a restart.
+  w.h.runningSince = w.h.startedAt + w.h.config.settings.countdownMs;
   const decision = askDecision(w);
   if (decision === null) {
     finishMatch(w, 'complete');
@@ -369,6 +391,19 @@ function abortMatch<G extends GameTypes>(w: Work<G>, reason: string): void {
   w.h.open = null;
   w.h.end = { how: 'aborted', reason, at: w.now };
   w.effects.push({ t: 'abort', reason, at: w.now });
+}
+
+/**
+ * The seats of a result (section 9): each ledger as written with the last step, plus the leaves.
+ * What a decision that never resolved did to a seat is not in it, so the same stored match always
+ * gives the same seats.
+ */
+function writtenSeats<G extends GameTypes>(h: HostState<G>): MatchResult<G>['seats'] {
+  return h.written.map((ledger) => {
+    const left = h.seats[ledger.seat]!.left;
+    if (left === null) return { ...ledger, left: null };
+    return { ...ledger, controller: 'bot', hasActed: ledger.hasActed || left.acted, left };
+  });
 }
 
 /** The result of a match that ends now (section 9): the game's ranking, then the leaver rule, then facts. */
@@ -388,7 +423,7 @@ function resultOf<G extends GameTypes>(w: Work<G>, end: EndKind): MatchResult<G>
   }
   return {
     end, at: w.now, step: w.h.step, outcome, facts,
-    seats: w.h.seats.map((seat) => ({ ...ledgerOf(seat), left: seat.left })),
+    seats: writtenSeats(w.h),
     seed: config.seed,
   };
 }
@@ -401,11 +436,15 @@ function finishMatch<G extends GameTypes>(w: Work<G>, end: EndKind): void {
   w.effects.push({ t: 'finish', result });
 }
 
-/** 'all-left' or 'never-started' when every seat with a human occupant has left; otherwise null. */
+/**
+ * 'all-left' or 'never-started' when every seat with a human occupant has left; otherwise null.
+ * Whether a human ever acted is read from what is written: a written ledger, or a leave record
+ * (a player who submitted and left before that step resolved has acted).
+ */
 function leftEnding<G extends GameTypes>(h: HostState<G>): 'all-left' | 'never-started' | null {
   const humans = h.seats.filter((seat) => isHumanSeat(h.config, seat.seat));
   if (humans.length === 0 || humans.some((seat) => seat.left === null)) return null;
-  return humans.some((seat) => seat.hasActed) ? 'all-left' : 'never-started';
+  return humans.some((seat) => h.written[seat.seat]!.hasActed || seat.left!.acted) ? 'all-left' : 'never-started';
 }
 
 function endAs<G extends GameTypes>(w: Work<G>, ending: EndKind | 'never-started'): void {
@@ -425,9 +464,9 @@ function takeSlot<G extends GameTypes>(w: Work<G>, slot: Slot<G['action']>): voi
  * human is left, and otherwise the stand-in takes a slot the player had not answered.
  */
 function leaveSeat<G extends GameTypes>(w: Work<G>, seat: SeatState, how: LeaveHow, cmdId?: string): void {
-  seat.left = { how, step: w.h.step, at: w.now };
+  seat.left = { how, step: w.h.step, at: w.now, acted: seat.hasActed };
   seat.controller = 'bot';
-  w.effects.push({ t: 'persistLeave', record: { seat: seat.seat, how, step: w.h.step, at: w.now } });
+  w.effects.push({ t: 'persistLeave', record: { seat: seat.seat, ...seat.left } });
   if (cmdId !== undefined) reply(w, seat.seat, cmdId, { ok: true });
   sendSeat(w, seat);
   const ending = leftEnding(w.h);
@@ -626,16 +665,17 @@ function resolveOpen<G extends GameTypes>(w: Work<G>, answered: readonly Slot<G[
   for (const key of Object.keys(h.replies)) if (h.replies[key]!.step < n - 1) delete h.replies[key];
 
   // 5. The step is written before anything about it is sent.
-  w.effects.push({ t: 'persistStep', record: { step: n, at: w.now, batch, seats: h.seats.map(ledgerOf) } });
+  h.written = h.seats.map(ledgerOf);
+  w.effects.push({ t: 'persistStep', record: { step: n, at: w.now, batch, seats: h.written } });
   if (n % config.settings.snapshotEvery === 0) w.effects.push({ t: 'snapshot', snapshot: snapshotOf(h) });
 
   // 6. Forfeits: on autopilot, offline, and the missed limit reached.
   const forfeited: SeatState[] = [];
   for (const seat of h.seats) {
     if (seat.controller === 'autopilot' && !seat.connected && seat.missed >= config.settings.forfeitMissed) {
-      seat.left = { how: 'forfeited', step: n, at: w.now };
+      seat.left = { how: 'forfeited', step: n, at: w.now, acted: seat.hasActed };
       seat.controller = 'bot';
-      w.effects.push({ t: 'persistLeave', record: { seat: seat.seat, how: 'forfeited', step: n, at: w.now } });
+      w.effects.push({ t: 'persistLeave', record: { seat: seat.seat, ...seat.left } });
       forfeited.push(seat);
     }
   }
@@ -820,7 +860,7 @@ export function startHost<G extends GameTypes>(
   });
   const h: HostState<G> = {
     v: 1, config, phase: 'countdown', now, startedAt: now, runningSince: null, step: 0,
-    state: null as G['state'], seats, open: null, replies: {}, end: null,
+    state: null as G['state'], seats, written: seats.map(ledgerOf), open: null, replies: {}, end: null,
   };
   const w: Work<G> = { def, h, effects: [], now, replied: false };
   try {
@@ -893,7 +933,6 @@ export function resumeHost<G extends GameTypes>(
   // 1. Start from the snapshot.
   const h = draftOf(snapshot.host);
   const { config } = h;
-  const inCountdown = h.phase === 'countdown' && steps.length === 0;
   let latest = Math.max(stored.now, h.now);
   for (const record of steps) latest = Math.max(latest, record.at);
   const w: Work<G> = { def, h, effects: [], now: latest, replied: false };
@@ -914,9 +953,10 @@ export function resumeHost<G extends GameTypes>(
         if (ledger.seat !== seat.seat) throw new HostError(`resumeHost: step record ${record.step} has no ledger for seat ${seat.seat}.`);
         return { ...seat, ...ledgerOf({ ...seat, ...ledger }) };
       });
-      // The first decision opened when the countdown ended. A snapshot from before that cannot say
-      // when; the planned moment is the nearest that is stored.
-      if (h.runningSince === null) h.runningSince = Math.min(h.startedAt + config.settings.countdownMs, record.at);
+      h.written = h.seats.map(ledgerOf);
+      // A snapshot taken at step 0 has no `runningSince`; once a step follows it, it is the planned
+      // end of that snapshot's countdown.
+      if (h.runningSince === null) h.runningSince = h.startedAt + config.settings.countdownMs;
     }
 
     // 3. The leaves. A seat leaves once; a record for a bot's seat counts for nothing.
@@ -924,8 +964,10 @@ export function resumeHost<G extends GameTypes>(
       const seat = h.seats[leave.seat];
       if (seat === undefined) throw new HostError(`resumeHost: a leave record names seat ${String(leave.seat)}, which does not exist.`);
       if (!isHumanSeat(config, seat.seat) || seat.left !== null) continue;
-      seat.left = { how: leave.how, step: leave.step, at: leave.at };
+      const acted = leave.acted === true;
+      seat.left = { how: leave.how, step: leave.step, at: leave.at, acted };
       seat.controller = 'bot';
+      if (acted) seat.hasActed = true;
     }
 
     // 4. What is not stored is reset.
@@ -946,13 +988,16 @@ export function resumeHost<G extends GameTypes>(
     }
 
     // 6. Otherwise the match goes on at `now`. Nothing is sent.
-    if (inCountdown && config.settings.countdownMs > 0) {
+    if (h.step === 0) {
+      // No step was resolved: the match starts over. The host cannot tell a countdown from a first
+      // decision that was already open. With no countdown the first decision opens at once.
+      h.startedAt = latest;
+      h.runningSince = config.settings.countdownMs === 0 ? latest : null;
+    }
+    if (h.runningSince === null) {
       h.phase = 'countdown';
-      h.startedAt = latest;   // the countdown starts again
-      h.runningSince = null;
     } else {
       h.phase = 'running';
-      if (h.runningSince === null) h.runningSince = latest;
       openDecision(w, decision!, true);
       runBots(w);
     }

@@ -557,15 +557,17 @@ describe('host contract section 13, cases 1 to 28', () => {
   });
 
   it('26 restart after the end: a cap ending gives the same result, whatever the last decision had changed', () => {
-    const table = new Table({ clock: { matchCapMs: 51_000 }, settings: { snapshotEvery: 2 } });
-    table.playTo(3);
+    const table = new Table({ clock: { matchCapMs: 66_000 }, settings: { snapshotEvery: 2 } });
+    table.playTo(3);                  // three answers in time: the banks stand at 35 s
     // The last decision: an accepted submission, a bot incident, a timeout, a reclaim. None is written.
     table.submit(0, 1000);
     table.tick(2000);
-    table.tick(50_000);
-    table.reclaim(1, 50_500);
-    expect(table.h.seats.map((s) => [s.bankMs, s.incidents])).not.toEqual(table.h.written.map((s) => [s.bankMs, s.incidents]));
-    const effects = table.tick(51_000);
+    table.tick(65_000);
+    table.reclaim(1, 65_500);
+    expect(table.seat(1)).toMatchObject({ bankMs: 0, controller: 'human' });
+    expect(table.seat(2).incidents).toBe(1);
+    expect(table.h.written[1]).toMatchObject({ bankMs: 35_000 });
+    const effects = table.tick(66_000);
     const live = of(effects, 'finish')[0]!.result;
     expect(live.end).toBe('cap');
     expect(live.seats).toEqual(table.steps[2]!.seats.map((ledger) => ({ ...ledger, left: null })));
@@ -582,12 +584,13 @@ describe('host contract section 13, cases 1 to 28', () => {
     table.playTo(3);
     table.submit(0, 1000);            // accepted, never resolved
     table.tick(2000);                 // the bot is late: an incident
-    table.tick(50_000);               // seat 1 runs out of time: bank 0, autopilot
-    table.reclaim(1, 50_500);
+    table.tick(65_000);               // seat 1 runs out of turn time and its 35 s bank: bank 0, autopilot
+    expect(table.seat(1)).toMatchObject({ bankMs: 0, controller: 'autopilot' });
+    table.reclaim(1, 65_500);
     expect(table.seat(1)).toMatchObject({ bankMs: 0, controller: 'human' });
     expect(table.seat(2).incidents).toBe(1);
-    table.resign(1, 50_600);
-    const effects = table.resign(0, 50_700);
+    table.resign(1, 65_600);
+    const effects = table.resign(0, 65_700);
     const live = of(effects, 'finish')[0]!.result;
     expect(live.end).toBe('all-left');
     // The seats are the ledgers written with step 3 plus the leaves, not what the last decision did to them.
@@ -1050,8 +1053,10 @@ describe('the host beyond the 28 cases', () => {
     // Restarted from the step-0 snapshot, which was taken in the countdown: the same start.
     const resumed = resumeHost(tally, { snapshot: table.snapshots[0]!, steps: table.steps, leaves: [], now: T0 + 100_000 });
     expect(resumed.h.runningSince).toBe(T0 + 5000);
-    expect(of(reduceHost(resumed.h, { t: 'tick', now: T0 + 604_999 }, tally).effects, 'finish')).toEqual([]);
-    expect(of(reduceHost(resumed.h, { t: 'tick', now: T0 + 605_000 }, tally).effects, 'finish')[0]!.result.end).toBe('cap');
+    let back = reduceHost(resumed.h, { t: 'conn', now: T0 + 100_001, seat: 0, up: true }, tally).h;
+    back = reduceHost(back, { t: 'conn', now: T0 + 100_002, seat: 1, up: true }, tally).h;
+    expect(of(reduceHost(back, { t: 'tick', now: T0 + 604_999 }, tally).effects, 'finish')).toEqual([]);
+    expect(of(reduceHost(back, { t: 'tick', now: T0 + 605_000 }, tally).effects, 'finish')[0]!.result.end).toBe('cap');
 
     expect(of(table.feed({ t: 'tick', now: T0 + 604_999 }), 'finish')).toEqual([]);
     const live = of(table.feed({ t: 'tick', now: T0 + 605_000 }), 'finish')[0]!.result;
