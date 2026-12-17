@@ -16,7 +16,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 | Bun workspaces, shared configuration, server skeleton on Bun and Node | Built: 001 wave 1 |
 | CI on Bun and Node (checks, tests on both runtimes) | Built: 001 wave 2 |
 | Import boundaries and the Bun lint, enforced in CI | Built: 001 wave 3 |
-| Compose stack: Caddy with HTTPS, web, server (Bun or Node image), worker, PostgreSQL, Redis; real health checks; nightly smoke test | Built: 001 wave 4; not yet run on the real server. Not to be put on a public address before 003's sign-in limits exist (003 T024, T035, T037) |
+| Compose stack: Caddy with HTTPS, web, server (Bun or Node image), worker, PostgreSQL, Redis; real health checks; nightly smoke test | Built: 001 wave 4; not yet run on the real server. Not to be put on a public address before 003's sign-in limits exist (T024 is built; T035 and T037 are in wave 4). The server image could not start from #33 until #35 and no check on a pull request saw it; the nightly test now also plays as a guest through the stack, and 001 T059 brings the test to pull requests that change an image |
 | Versioned migrations: one transaction each, under a lock, checked against the ledger; the one-shot `migrate` service | Built: 001 wave 5 |
 | Engine package: contract types, the frozen random source with its vectors, placements | Built: 002 wave 1 |
 | The game's interface as its own package (`games/conquest/ui`) | Built: 008 wave A1 |
@@ -26,8 +26,9 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 | Property kit (`packages/engine-testkit`): ten properties checked on whole matches under the real host, 31 broken copies of the reference game that each fail their property, a reproduce line for every failure | Built: 002 wave 4 (#32) |
 | Simulator on the engine | Not started: 002 wave 5 is ready, with T052 (the kit using the engine additions of #34) |
 | The accounts tables (the auth library's four, `profiles`, `handle_holds`) and their migration | Built: 003 wave 2, first part |
-| The auth core: the library configured as decided, guest upgrade in place proven, sessions by cookie and by signed token, the origin rule, Redis rate-limit buckets, the SMTP mailer, the typed client | Built: 003 wave 2 (#33). The limits are not yet connected to a route, and no page exists |
-| Everything else (the site's pages, guest play, sign-up and sign-in flows, live play) | Not started: 003 waves 3, 4, 6 and 7 are ready |
+| The auth core: the library configured as decided, guest upgrade in place proven, sessions by cookie and by signed token, the origin rule, Redis rate-limit buckets, the SMTP mailer, the typed client | Built: 003 wave 2 (#33). Of the limits only guest creation is connected to its route (wave 3); the sign-in limits follow in wave 4 (T035, T037) |
+| Play as a guest: one press on the home page makes a guest with a generated handle, 3 an hour per client address counted before anything is created; the web app shows the identity on the server-rendered page, forwards the client address from the proxy, refuses requests that change something from another origin; `last_seen_at` kept without holding up a request | Built: 003 wave 3 (#35), shown through Caddy, web and server together on both runtimes |
+| Everything else (sign-up and sign-in flows, saving a guest's progress, profiles, the site's other pages, live play) | Not started: 003 waves 4, 6 and 7 are ready |
 
 ## Milestones
 
@@ -35,7 +36,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 |---|---|---|---|
 | M0 | [001 Foundation](../specs/001-foundation/spec.md): workspaces, CI, import rules, Compose with Caddy, migrations, Bun and Node adapters, backups | `docker compose up` serves healthy HTTPS; CI green on both runtimes; a backup restores | **In progress**: waves 1 to 5 of 6 merged, wave 6 (backups, polish) ready: [#1](https://github.com/thechosen8/platform/issues/1), [tasks](../specs/001-foundation/tasks.md) (58) |
 | M1 | [002 Engine core](../specs/002-engine-core/spec.md): game contract, match state machine, reference game, bots, simulator | 10,000 simulated matches pass the determinism, round-trip, no-leak and termination tests on Bun and Node | Contract version 1 published; waves 1 to 3 of 6 merged (engine package, reference game, match host), wave 4 (property kit) ready: [#7](https://github.com/thechosen8/platform/issues/7), [tasks](../specs/002-engine-core/tasks.md) (50) |
-| M2 | [003 Accounts and profiles](../specs/003-accounts-profiles/spec.md) | A guest upgrades keeping the same user id; a profile renders with JavaScript off | Tasked; wave 1 of 8 merged, wave 2 being built (schema merged; auth core, sessions next): [#8](https://github.com/thechosen8/platform/issues/8), [tasks](../specs/003-accounts-profiles/tasks.md) (73) |
+| M2 | [003 Accounts and profiles](../specs/003-accounts-profiles/spec.md) | A guest upgrades keeping the same user id; a profile renders with JavaScript off | Tasked; waves 1 to 3 of 8 merged (schema, auth core and sessions, guest play); waves 4, 6 and 7 ready: [#8](https://github.com/thechosen8/platform/issues/8), [tasks](../specs/003-accounts-profiles/tasks.md) (73) |
 | M3 | [004 Live play](../specs/004-live-play/spec.md): rooms, clocks, reconnect, spectators | 8 browsers finish a match; a reopened tab resumes within 2 s; a server restart mid-match resumes it | Needs tasks; after M1 and M2 |
 | M4 | [005 Competitive play](../specs/005-competitive-play/spec.md): queue, settlement, ratings, history, replays, leaderboards | Crashing and retrying settlement gives exactly one rating event per player; every finished match replays | Needs tasks; after M3 |
 | M5 | [006 Social](../specs/006-social/spec.md): friends, blocks, chat, presence, notifications, badges | A block applies everywhere; badge backfill equals live awards | Needs tasks; after M4 |
@@ -65,7 +66,7 @@ Two things set the pace more than the number of agents: the engine contract, whi
 ## What waits
 
 - **002 Engine core.** The lead's side writes the engine contract (`GameDefinition` and its types) and the pure match state machine; version 1 of both was published in `specs/002-engine-core/contracts/` on 2026-12-17, and later changes are additive. The contract code is merged (wave 1). The match host (wave 3) and the reference game (wave 2) are merged; the property kit (wave 4) is ready to build, then the simulator.
-- **003 Accounts and profiles** ([#8](https://github.com/thechosen8/platform/issues/8)) is tasked. Wave 1 is merged. Wave 2 is being built: its schema and migration are merged, the auth core and sessions follow; 001's waves 4 and 5, which it needs, are merged. The installed auth library changed how several tasks are built; `specs/003-accounts-profiles/research.md` ("Decisions from the install-time answers") says how.
+- **003 Accounts and profiles** ([#8](https://github.com/thechosen8/platform/issues/8)) is tasked. Waves 1 to 3 are merged (packages and mail, the schema with the auth core and sessions, guest play). Waves 4 (sign-up, sign-in and their limits), 6 and 7 are ready; wave 5 (saving a guest's progress) needs wave 4. The installed auth library changed how several tasks are built; `specs/003-accounts-profiles/research.md` ("Decisions from the install-time answers") says how.
 - **004 to 007** get their task lists and issues when their turn comes.
 - **008's platform parts** (porting the rules to the engine contract, the board as a platform game) wait for M1 and M3.
 

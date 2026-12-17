@@ -46,6 +46,8 @@ Listed in `deploy/.env.example`. Missing required values stop the service at sta
 | `POSTGRES_PASSWORD` | postgres, backup | yes | Database superuser password. |
 | `REDIS_URL` | server, worker | yes | Redis connection string (internal network). |
 | `PORT` | server, web | no | Listen port for a run outside the stack; defaults 3000 (server) and 3001 (web). In the stack the Compose file sets these two ports and the proxy routes to them, so `PORT` is not in `.env`. |
+| `API_URL` | web | yes in the stack | Where the web app reaches the server for its own calls while it renders a page (003): `http://server:3000` in the Compose file, not in `.env`. |
+| `ADDRESS_HEADER`, `XFF_DEPTH`, `PROTOCOL_HEADER`, `HOST_HEADER` | web | set by the Compose file | The headers in which the web app reads the client address and the public origin from the proxy: `x-forwarded-for` at depth 1, `x-forwarded-proto`, `x-forwarded-host`. The proxy replaces whatever a client sent in them. The web app passes the address on to the server, which limits guest creation by it, and refuses a request that changes something unless its `Origin` is that public origin. Not in `.env`; a run without the proxy leaves them unset. |
 | `HOST` | server | no | Address the server binds to. Unset in the stack, where it listens on every interface of its container; tests set `127.0.0.1`. |
 | `LOG_LEVEL` | server, worker | no | `info` by default. |
 | `AUTH_SECRET` | server | yes | Signs session cookies and tokens: a random value of at least 32 characters. Empty in `.env.example` on purpose; the server refuses a blank or placeholder value. Changing it signs everyone out. |
