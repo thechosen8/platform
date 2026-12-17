@@ -83,6 +83,18 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
+      # The mail server of the account tests (verification, reset, email change): they send through
+      # it and read the mail back over its API. The same image as deploy/compose.dev.yaml.
+      mailpit:
+        image: axllent/mailpit:v1.35.1
+        ports:
+          - 1025:1025
+          - 8025:8025
+        options: >-
+          --health-cmd="/mailpit readyz"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -104,6 +116,8 @@ jobs:
           REQUIRE_DB_TESTS: "1"
           DATABASE_URL: postgres://postgres:postgres_ci_fixture@127.0.0.1:5432/chosen8_test
           REDIS_URL: redis://127.0.0.1:6379
+          MAILPIT_SMTP_PORT: "1025"
+          MAILPIT_API_URL: http://127.0.0.1:8025
         run: |
           bun run --filter @chosen8/server test:int
           bun run --filter @chosen8/db test
@@ -117,6 +131,8 @@ jobs:
           TEST_RUNTIME: ${{ matrix.runtime }}
           DATABASE_URL: postgres://postgres:postgres_ci_fixture@127.0.0.1:5432/chosen8_test
           REDIS_URL: redis://127.0.0.1:6379
+          MAILPIT_SMTP_PORT: "1025"
+          MAILPIT_API_URL: http://127.0.0.1:8025
         run: bun run --filter @chosen8/web test:e2e
 
       # The engine's unit tests run on Node in `checks` (Vitest). The server runs on Bun, and the
