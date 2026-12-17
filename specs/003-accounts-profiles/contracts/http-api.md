@@ -34,7 +34,7 @@ The library's own delete routes (`/delete-user`, `/delete-anonymous-user`) are s
 
 Also closed, answering `404 NOT_FOUND`: `/get-access-token`, `/refresh-token`, `/account-info` (the platform keeps no provider tokens), `/verify-password` and `/update-user` (nobody sets `user.name` or `user.image`).
 
-Refusals the platform adds to the library's routes (review of PR #33):
+Refusals the platform adds to the library's routes (reviews of PR #33 and PR #35):
 
 | Code | Status | When |
 |---|---|---|
@@ -42,6 +42,11 @@ Refusals the platform adds to the library's routes (review of PR #33):
 | `INVALID_EMAIL` | 400 | Sign-up with an address at the placeholder domain. |
 | `ALREADY_SIGNED_IN` | 409 | `/sign-in/anonymous` from a request that already has a session, a guest's or an account's, by cookie or by token. |
 | `GUEST_USE_UPGRADE` | 403 | Sign-up, or a provider sign-in asking for a new account, from a guest session, by cookie or by token. |
+| `CLIENT_ADDRESS_MISSING` | 400 | `/sign-in/anonymous` from a request for which the server knows no single client address. Such a request is neither counted in a bucket shared by all of them nor let through uncounted. |
+| `RATE_LIMITED` | 429 | `/sign-in/anonymous` beyond 3 guests an hour from one client address (FR-003). The answer carries `Retry-After` in whole seconds, at least 1. |
+| `UNAVAILABLE` | 503 | `/sign-in/anonymous` while the limit cannot be counted, because Redis is down or slow (research D8). |
+
+On `/sign-in/anonymous` they are checked in this order: `ALREADY_SIGNED_IN` (which spends nothing of the limit), `CLIENT_ADDRESS_MISSING`, `UNAVAILABLE`, `RATE_LIMITED`. A refused request creates nothing, and a sign-in that fails after the limit was spent is rolled back whole: no user, no profile, no session, and no session cookie or token on the answer.
 
 **Guest upgrade** changes the guest's own identity in place (research D1). With email and password it is `POST /api/me/upgrade` (section 2). With Google or Discord it is the link route above, called from the guest session; afterwards the guest is sent to `/welcome` to pick a handle. An email or provider account that already belongs to another identity refuses the upgrade and nothing is merged (FR-019). A guest who signs in to an existing account is not upgraded: the session moves to that account and the guest identity is left behind.
 
@@ -49,7 +54,7 @@ Refusals the platform adds to the library's routes (review of PR #33):
 
 | Method and path | Auth | Request | Response |
 |---|---|---|---|
-| `GET /api/me` | any session | — | `200 { userId, handle, displayName, isGuest, emailVerified, verified, avatarSeed, createdAt, handleChangeAllowedAt }`; `401` without session. |
+| `GET /api/me` | any session | — | `200 { userId, handle, displayName, isGuest, emailVerified, verified, avatarSeed, createdAt, handleChangeAllowedAt }`; `401` without session. `handle` is null for an identity without a profile yet (an account between a provider sign-up and choosing its handle, T036); a guest always has one. `displayName` is null until one is set. Never the address. `Cache-Control: no-store`. |
 | `GET /api/handles/:handle/available` | none | — | `200 { available: boolean, reason?: 'taken' \| 'reserved' \| 'held' \| 'invalid' }`. Rate-limited. |
 | `POST /api/me/upgrade` | guest | `{ email, password, handle, termsVersion, privacyVersion, ageConfirmed }` | `200` the same body as `GET /api/me`, with the same `userId` and `isGuest: false`; a verification mail is sent. `409 UPGRADE_CONFLICT` when the email belongs to another identity; `409 HANDLE_TAKEN`; `422 HANDLE_INVALID`; `403 NOT_A_GUEST` for an account. Rate-limited like sign-in. |
 | `PATCH /api/me/profile` | account | `{ handle?, displayName? }` | `200` updated profile; `409 HANDLE_TAKEN`; `422 HANDLE_INVALID`; `429 HANDLE_CHANGE_TOO_SOON { allowedAt }`. |

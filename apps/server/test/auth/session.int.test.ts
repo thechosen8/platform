@@ -2,6 +2,7 @@ import { runMigrations } from '@chosen8/db/migrate';
 import { createScratchDatabase, type ScratchDatabase } from '@chosen8/db/testing';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { freshAddress } from '../helpers/accounts-server.ts';
 import { clientAddress } from '../../src/middleware/session.ts';
 import type { RuntimeName } from '../../src/runtime/adapter.ts';
 import { getFreePort, spawnServer, type SpawnedServer } from '../helpers/spawn-server.ts';
@@ -110,7 +111,8 @@ for (const runtime of selectedRuntimes()) {
     }
 
     async function newGuest(): Promise<SignedIn> {
-      const response = await request('/api/auth/sign-in/anonymous', { method: 'POST', headers: { origin: webOrigin }, body: {} });
+      // A guest sign-in is counted per client address (T024), so each guest here comes from its own.
+      const response = await request('/api/auth/sign-in/anonymous', { method: 'POST', headers: { origin: webOrigin, 'x-forwarded-for': freshAddress() }, body: {} });
       expect(response.status).toBe(200);
       const body = (await response.json()) as { user: { id: string } };
       return { userId: body.user.id, ...sessionOf(response) };
@@ -149,7 +151,7 @@ for (const runtime of selectedRuntimes()) {
       const asAccount = await me({ cookie: account.cookie });
       expect(asAccount.status).toBe(200);
       const body = (await asAccount.json()) as Record<string, unknown>;
-      expect(Object.keys(body).sort()).toEqual(['createdAt', 'emailVerified', 'isGuest', 'userId']);
+      expect(Object.keys(body).sort()).toEqual(['avatarSeed', 'createdAt', 'displayName', 'emailVerified', 'handle', 'handleChangeAllowedAt', 'isGuest', 'userId', 'verified']);
       expect(body).toMatchObject({ userId: account.userId, isGuest: false, emailVerified: false });
       expect(JSON.stringify(body)).not.toContain('@');
 
@@ -303,7 +305,7 @@ for (const runtime of selectedRuntimes()) {
 
       it('accepts the web origin and the other allow-listed origin', async () => {
         for (const origin of [webOrigin, OTHER_CLIENT_ORIGIN]) {
-          const response = await request('/api/auth/sign-in/anonymous', { method: 'POST', headers: { origin }, body: {} });
+          const response = await request('/api/auth/sign-in/anonymous', { method: 'POST', headers: { origin, 'x-forwarded-for': freshAddress() }, body: {} });
           expect(response.status, origin).toBe(200);
           sessionOf(response);
         }

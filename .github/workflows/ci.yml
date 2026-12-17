@@ -109,6 +109,16 @@ jobs:
           bun run --filter @chosen8/db test
           bun run --filter @chosen8/platform test
 
+      # The web app's page flow and its server-side boundary (apps/web/tests). The tests start
+      # their own stack: a scratch database, the server on this runtime and the built web app.
+      # The browser is the Chrome that the runner image ships; nothing is downloaded.
+      - name: Web page-flow tests (server on ${{ matrix.runtime }})
+        env:
+          TEST_RUNTIME: ${{ matrix.runtime }}
+          DATABASE_URL: postgres://postgres:postgres_ci_fixture@127.0.0.1:5432/chosen8_test
+          REDIS_URL: redis://127.0.0.1:6379
+        run: bun run --filter @chosen8/web test:e2e
+
       # The engine's unit tests run on Node in `checks` (Vitest). The server runs on Bun, and the
       # random source is frozen, so the same test files also run under Bun's own runner here.
       - name: Engine tests on Bun

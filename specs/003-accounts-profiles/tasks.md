@@ -82,18 +82,18 @@ description: "Task list for 003-accounts-profiles"
 
 ### Tests for User Story 1
 
-- [ ] T019 [P] [US1] Integration test: anonymous sign-in creates `user` and `profiles` with `is_guest = true` and a valid guest handle; `GET /api/me` returns `isGuest: true`; the cookie keeps the same identity on a later request, in `apps/server/test/auth/guest.int.test.ts` (spec FR-001, FR-002)
-- [ ] T020 [P] [US1] Integration test: the 4th guest from one address within an hour is refused, in `apps/server/test/auth/guest-limit.int.test.ts` (spec FR-003)
-- [ ] T021 [P] [US1] Negative tests: a guest gets `404` from `GET /api/profiles/<guest handle>`, cannot `PATCH /api/me/profile`, and `GET /api/me` for one guest never returns another identity's data, in `apps/server/test/auth/guest-boundaries.int.test.ts` (spec FR-004)
-- [ ] T022 [US1] Playwright: fresh context → Play → identity badge shows the guest marker and the save-progress prompt; reload and a new page in the same context keep the identity; under 3 s from click to identity, in `apps/web/tests/accounts/guest.spec.ts` (spec SC-003)
+- [x] T019 [P] [US1] Integration test: anonymous sign-in creates `user` and `profiles` with `is_guest = true` and a valid guest handle; `GET /api/me` returns `isGuest: true`; the cookie keeps the same identity on a later request, in `apps/server/test/auth/guest.int.test.ts` (spec FR-001, FR-002)
+- [x] T020 [P] [US1] Integration test: the 4th guest from one address within an hour is refused, in `apps/server/test/auth/guest-limit.int.test.ts` (spec FR-003)
+- [x] T021 [P] [US1] Negative tests: a guest gets `404` from `GET /api/profiles/<guest handle>`, cannot `PATCH /api/me/profile`, and `GET /api/me` for one guest never returns another identity's data, in `apps/server/test/auth/guest-boundaries.int.test.ts` (spec FR-004)
+- [x] T022 [US1] Playwright: fresh context → Play → identity badge shows the guest marker and the save-progress prompt; reload and a new page in the same context keep the identity; under 3 s from click to identity, in `apps/web/tests/accounts/guest.spec.ts` (spec SC-003)
 
 ### Implementation for User Story 1
 
-- [ ] T023 [US1] Anonymous sign-in hook that creates the `profiles` row with a generated guest handle, `avatar_seed = user_id` and `last_seen_at` in `packages/platform/src/auth/guest.ts` (data-model.md `profiles.is_guest`, `profiles.avatar_seed`, `profiles.last_seen_at`)
-- [ ] T024 [US1] Apply the guest-creation limit (3 per address per hour) to anonymous sign-in in `apps/server/src/routes/auth.ts` (spec FR-003) The limit is a platform bucket (T015); the library's own limiter is off (research.md D4). From the review of PR #33: until T024, T035 and T037 are merged the library's routes under `/api/auth` have no limit at all and sign-up tells whether an address has an account, so the stack is not put on a public address before then (M2). The bucket is keyed by the address as `clientAddress` returns it, already normalised (IPv4-mapped forms as IPv4, IPv6 by its /64). `clientAddress` gives null when the proxy's header is not exactly one address; a request without an address is refused, never counted in a bucket shared by all such requests and never let through uncounted
-- [ ] T025 [US1] Update `profiles.last_seen_at` at most once per hour per session in `apps/server/src/middleware/session.ts` (data-model.md `profiles.last_seen_at`)
-- [ ] T026 [US1] `GET /api/me` in `apps/server/src/routes/me.ts` (contracts/http-api.md section 2) A placeholder address is never returned (research.md D5)
-- [ ] T027 [US1] Play-as-guest entry on the home page and an identity badge with guest marker, avatar and save-progress prompt in `apps/web/src/routes/+page.svelte` and `apps/web/src/routes/+layout.svelte` (spec Story 1 scenarios 1 and 4)
+- [x] T023 [US1] Anonymous sign-in hook that creates the `profiles` row with a generated guest handle, `avatar_seed = user_id` and `last_seen_at` in `packages/platform/src/auth/guest.ts` (data-model.md `profiles.is_guest`, `profiles.avatar_seed`, `profiles.last_seen_at`)
+- [x] T024 [US1] Apply the guest-creation limit (3 per address per hour) to anonymous sign-in in `apps/server/src/routes/auth.ts` (spec FR-003) The limit is a platform bucket (T015); the library's own limiter is off (research.md D4). From the review of PR #33: until T024, T035 and T037 are merged the library's routes under `/api/auth` have no limit at all and sign-up tells whether an address has an account, so the stack is not put on a public address before then (M2). The bucket is keyed by the address as `clientAddress` returns it, already normalised (IPv4-mapped forms as IPv4, IPv6 by its /64). `clientAddress` gives null when the proxy's header is not exactly one address; a request without an address is refused, never counted in a bucket shared by all such requests and never let through uncounted
+- [x] T025 [US1] Update `profiles.last_seen_at` at most once per hour per session in `apps/server/src/middleware/session.ts` (data-model.md `profiles.last_seen_at`)
+- [x] T026 [US1] `GET /api/me` in `apps/server/src/routes/me.ts` (contracts/http-api.md section 2) A placeholder address is never returned (research.md D5)
+- [x] T027 [US1] Play-as-guest entry on the home page and an identity badge with guest marker, avatar and save-progress prompt in `apps/web/src/routes/+page.svelte` and `apps/web/src/routes/+layout.svelte` (spec Story 1 scenarios 1 and 4)
 
 **Checkpoint**: Guests exist and persist. This is the MVP.
 

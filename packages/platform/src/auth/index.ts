@@ -4,10 +4,16 @@ import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { anonymous } from 'better-auth/plugins/anonymous';
 import { bearer } from 'better-auth/plugins/bearer';
+import { createGuestHooks, guestSignInInOneTransaction } from './guest.ts';
 import { createUserInfoGate, refuseBeforeRoute } from './guards.ts';
 import { createLibraryLogger, type LogLine } from './log.ts';
 
 export { ALREADY_SIGNED_IN, GUEST_USE_UPGRADE, ID_TOKEN_NOT_SUPPORTED, INVALID_EMAIL, UPGRADE_CONFLICT } from './guards.ts';
+export { createGuestProfile, GUEST_HANDLE_ATTEMPTS, GUEST_SIGN_IN_PATH, GuestHandleUnavailableError, guestSignInInOneTransaction, isGuestSignIn } from './guest.ts';
+export { HANDLE_CHANGE_INTERVAL_MS, readOwnIdentity } from './identity.ts';
+export type { OwnIdentity } from './identity.ts';
+export { createLastSeenTracker, LAST_SEEN_INTERVAL_MS, LAST_SEEN_MAX_SESSIONS } from './last-seen.ts';
+export type { LastSeenOptions, LastSeenTracker } from './last-seen.ts';
 export { isPlaceholderEmail, PLACEHOLDER_EMAIL_DOMAIN, placeholderEmail, realEmailOrNull } from './placeholder.ts';
 export type { PlaceholderKind } from './placeholder.ts';
 export { ACCOUNT_SESSION_IDLE_MS, endSession, resolveSession } from './session.ts';
@@ -65,6 +71,8 @@ export interface AuthConfig {
   readonly discord?: ProviderCredentials | undefined;
   /** Receives the library's warnings and errors as JSON lines, reduced to what is safe to log. */
   readonly log: LogLine;
+  /** Another source of guest handles, for tests; `generateGuestHandle` unless given. */
+  readonly generateGuestHandle?: (() => string) | undefined;
 }
 
 /**
@@ -78,6 +86,8 @@ export function buildAuthOptions(config: AuthConfig) {
   // `disableIdTokenSignIn`: the library then refuses an id token sent by a client, on sign-in and on
   // link (`@better-auth/core` `dist/oauth2/verify-id-token.mjs`); the before-hook refuses it as well.
   const provider = (credentials: ProviderCredentials) => ({ ...credentials, disableImplicitSignUp: true, disableIdTokenSignIn: true });
+  // A guest's `profiles` row is written with its `user` row, in one transaction (./guest.ts).
+  const guest = createGuestHooks(config.db, { generateHandle: config.generateGuestHandle });
 
   return {
     appName: 'CHOSEN8',
@@ -127,7 +137,13 @@ export function buildAuthOptions(config: AuthConfig) {
         // Nobody is asked for a name or a picture: the display name is `profiles.display_name` and
         // the avatar is drawn from a seed. Whatever a sign-up body, a provider's profile or the
         // anonymous plugin ("Anonymous") puts there is dropped, on every path.
-        create: { before: async (candidate: Record<string, unknown>) => ({ data: { ...candidate, name: '', image: null } }) },
+        create: {
+          before: async (candidate: Record<string, unknown>) => {
+            guest.before(candidate);
+            return { data: { ...candidate, name: '', image: null } };
+          },
+          after: async (created: Record<string, unknown>) => guest.after(created),
+        },
         update: {
           before: async (changes: Record<string, unknown>) => ({
             data: { ...changes, ...('name' in changes ? { name: '' } : {}), ...('image' in changes ? { image: null } : {}) },
@@ -162,7 +178,10 @@ export function buildAuthOptions(config: AuthConfig) {
 }
 
 export function createAuth(config: AuthConfig) {
-  return betterAuth(buildAuthOptions(config));
+  const auth = betterAuth(buildAuthOptions(config));
+  // A guest sign-in is one transaction: the user, its profile and its session (./guest.ts).
+  auth.handler = guestSignInInOneTransaction(auth.handler, config.db, AUTH_BASE_PATH);
+  return auth;
 }
 
 export type Auth = ReturnType<typeof createAuth>;

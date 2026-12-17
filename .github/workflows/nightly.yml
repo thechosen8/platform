@@ -53,6 +53,14 @@ jobs:
           echo "$BODY" | grep -q '"runtime":"bun"'
           echo "$BODY" | grep -q "\"version\":\"0.1.0+${SHORT_SHA}\""
           docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy wget -qO- http://127.0.0.1/ | grep -q 'CHOSEN8'
+          # Play as a guest through Caddy, web and server together (feature 003): the form post
+          # gives a session cookie, and the home page then shows that guest. The cookie is not printed.
+          GUEST=$(docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy curl -s -o /dev/null -D - -X POST -H 'Origin: http://127.0.0.1' http://127.0.0.1/play/guest)
+          echo "$GUEST" | grep -q '^HTTP/1.1 303'
+          COOKIE=$(echo "$GUEST" | grep -i '^set-cookie: chosen8.session_token=' | sed -E 's/^[^:]*: ([^;]*);.*/\1/' | tr -d '\r')
+          test -n "$COOKIE"
+          docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy curl -s -H "Cookie: $COOKIE" http://127.0.0.1/ | grep -Eq 'data-testid="identity-handle">guest-[0-9a-z]{6}<'
+          echo "Bun: a guest was made through Caddy and the home page shows it"
           MIG_SECOND=$(docker compose -f compose.yaml -f compose.ci-override.yaml run --rm --no-deps migrate)
           echo "Second migrate run: $MIG_SECOND"
           echo "$MIG_SECOND" | grep -q '"migrations_up_to_date"'
@@ -78,6 +86,14 @@ jobs:
           echo "$BODY" | grep -q '"status":"ok"'
           echo "$BODY" | grep -q '"runtime":"node"'
           echo "$BODY" | grep -q "\"version\":\"0.1.0+${SHORT_SHA}\""
+          # Play as a guest through Caddy, web and server together (feature 003): the form post
+          # gives a session cookie, and the home page then shows that guest. The cookie is not printed.
+          GUEST=$(docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy curl -s -o /dev/null -D - -X POST -H 'Origin: http://127.0.0.1' http://127.0.0.1/play/guest)
+          echo "$GUEST" | grep -q '^HTTP/1.1 303'
+          COOKIE=$(echo "$GUEST" | grep -i '^set-cookie: chosen8.session_token=' | sed -E 's/^[^:]*: ([^;]*);.*/\1/' | tr -d '\r')
+          test -n "$COOKIE"
+          docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy curl -s -H "Cookie: $COOKIE" http://127.0.0.1/ | grep -Eq 'data-testid="identity-handle">guest-[0-9a-z]{6}<'
+          echo "Node: a guest was made through Caddy and the home page shows it"
 
       - name: Tear down stack and remove volumes
         if: always()

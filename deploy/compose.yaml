@@ -37,6 +37,16 @@ services:
     restart: unless-stopped
     environment:
       PORT: "3001"
+      # The web app's own calls to the server, made while it renders a page (feature 003).
+      API_URL: http://server:3000
+      # Behind Caddy: the client address and the public origin are what Caddy reports (it
+      # replaces whatever the client sent in these headers). The web app passes the address on to
+      # the server, which limits guest creation by it, and sends the origin as its `Origin`,
+      # which the server accepts when it is any entry of ALLOWED_ORIGINS.
+      ADDRESS_HEADER: x-forwarded-for
+      XFF_DEPTH: "1"
+      PROTOCOL_HEADER: x-forwarded-proto
+      HOST_HEADER: x-forwarded-host
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3001/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
       interval: 10s
