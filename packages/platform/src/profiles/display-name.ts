@@ -17,6 +17,9 @@
 //   `DISPLAY_NAME_MAX_MARKS` marks on one character, which stack above and below the line and run
 //   into the text around the name;
 // - nothing visible at all: a name needs at least one letter, digit, punctuation mark or symbol.
+//   The rules above already make sure of it, so it has no check of its own: after trimming, a
+//   name starts with a character that is not a space; a mark cannot stand first; and every class
+//   left after the refusals is a letter, digit, punctuation mark or symbol.
 
 /** Characters, as code points after trimming (the database counts the same way, `char_length`). */
 export const DISPLAY_NAME_MIN_LENGTH = 1;
@@ -36,14 +39,12 @@ const FILLERS: ReadonlySet<number> = new Set([
 ]);
 const SPACE = /\p{Zs}/u;
 const MARK = /\p{M}/u;
-const VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
 
 export type DisplayNameCheck = { readonly ok: true; readonly displayName: string } | { readonly ok: false };
 
 /** Whether every character of `name` may stand where it stands; see the top of this file. */
 function readable(name: string): boolean {
   if (REFUSED_CLASSES.test(name)) return false;
-  let visible = false;
   // Marks on the character before; -1 while there is no character a mark could sit on.
   let marks = -1;
   for (const character of name) {
@@ -61,9 +62,8 @@ function readable(name: string): boolean {
       continue;
     }
     marks = 0;
-    if (VISIBLE.test(character)) visible = true;
   }
-  return visible;
+  return true;
 }
 
 /** The display name to store for `value`, trimmed and composed (NFC), or a refusal. */
