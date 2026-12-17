@@ -33,7 +33,7 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 - [x] T003 Headless simulator with mixed, balanced, turtle and handicap scenarios and a factorial `--sweep` in tools/sim/run.ts
 - [x] T004 Single-player Svelte demo against 7 bots with a full-match headless browser check (desktop and phone) in apps/demo/ and apps/demo/scripts/verify.ts
 - [ ] T005 Move the game packages to the platform tooling from 001 (Bun workspaces, Vitest with two workers, shared strict tsconfig) and port the 47 `node:test` tests in games/conquest/rules/test/ and games/conquest/bots/test/
-- [ ] T006 [P] Add dependency-cruiser rules for games/conquest (rules → engine only; bots → rules, engine; ui → rules, ui-kit, engine) in packages/config/dependency-cruiser.cjs
+- [x] T006 [P] (Done by 001's wave 3, PR #18: the rules in `.dependency-cruiser.cjs` cover every game by pattern, and `bun run boundaries` passes on `games/conquest/{rules,bots,ui}`.) Add dependency-cruiser rules for games/conquest (rules → engine only; bots → rules, engine; ui → rules, ui-kit, engine) in packages/config/dependency-cruiser.cjs
 - [x] T007 [P] Create the `@chosen8/conquest-ui` package skeleton in games/conquest/ui/package.json and games/conquest/ui/src/index.ts
 
 ---
@@ -76,7 +76,7 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 - [ ] T022 [US1] Registry entry `('conquest', 1)` with definition, ui loader, badges and pool `conquest:ffa:standard` in packages/games-registry/src/index.ts
 - [x] T023 [US1] Move the board and game panels from apps/demo/src/game/ (Board, Sigil, geometry, guilds, planner, playback, describe) and apps/demo/src/shell/ (OrderTray, BellTrack, Scoreboard, PlaybackBar, Recap, GlowChart, HelpDialog, EndScreen) into games/conquest/ui/src/; keep session.svelte.ts, Opening and MatchScreen in apps/demo; `npm run demo:verify` passes after the move
 - [ ] T024 [US1] `GameUi.svelte` with the props and callbacks of contracts/ui-package.md (draft, lock in, unlock, locked seats, deadline) in games/conquest/ui/src/GameUi.svelte
-- [ ] T025 [US1] Mount `GameUi` in the platform match screen through the registry's ui loader with seat bar, clocks and chat from packages/ui-kit in apps/web/src/routes/m/[matchId]/+page.svelte
+- [ ] T025 [US1] Mount `GameUi` in the platform match screen through the registry's ui loader with seat bar, clocks and chat from packages/ui-kit in apps/web/src/routes/m/[matchId]/+page.svelte. The moved components read the page's theme properties (`--text-3` and the others the demo's global stylesheet defines); the platform page must provide the same properties, from `packages/ui-kit` (review of PR #20)
 - [ ] T026 [US1] Player-readable text, in the game's glossary, for every `OrderErrorCode` in games/conquest/ui/src/describe.ts
 - [ ] T080 [US1] Integration test: when no human controls any seat of a running rated Lanternreach match, it ends at once, the humans are placed by leave order (later leavers above earlier ones), bots do not play it out, and it stays rated with one rating change per human (host rule from 002/004, settlement from 005) in apps/web/tests/conquest-match.spec.ts
 

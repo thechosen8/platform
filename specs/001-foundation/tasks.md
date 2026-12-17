@@ -177,6 +177,7 @@ description: "Task list for 001-foundation"
 - [ ] T054 [P] Time a new-developer run of quickstart section B on a clean machine (SC-002) and fix any step that fails
 - [ ] T055 Re-run the plan's Constitution Check and update `specs/001-foundation/plan.md` if anything changed
 - [ ] T056 Remove scratch containers, volumes, databases and branches created during validation
+- [ ] T057 [P] `bun run boundaries` and the two dependency-cruiser tests of `@chosen8/config` fail on Node 24.14.0 with `Cannot read properties of undefined (reading 'readFile')` under `packages/config/ts6-hook.mjs` (reported on PR #20; they pass on Node 24.22.1 and in CI). Make the hook work on every Node 24 release, or state the lowest supported Node version in the root `package.json` (`engines`) and the README and have the script say so when it is too old
 
 ---
 
