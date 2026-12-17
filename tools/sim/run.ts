@@ -6,6 +6,7 @@
 //   node tools/sim/run.ts --sweep [--matches 500] [--seed 1] [--grid "key=a,b;key2=c,d"]   (factorial sweep over RuleParams)
 //   Extra lever flags: --catch-up N --toll-from N --toll-amount N --final N --tides-per-bell N
 //   --strong-matches N adds one-strong-among-7 and one-weak-among-7 runs; --ladder runs the symmetric 4v4 ladder
+//   --skill-matches N adds the mixed-skill field (2 strong, 4 standard, 2 weak) as its own report section
 //   --hunt-matches N adds the forced-Adrift scenarios (one standard guild hunted by its 2, then 4, nearest guilds)
 //
 // Every run is also written as a report file, tools/sim/conquest/reports/<name>.md, with the seed,
@@ -95,9 +96,10 @@ function pearson(a: readonly number[], b: readonly number[]): number {
 
 /**
  * mixed: random expander/balanced/cautious; balanced: all balanced; turtle / handicap / strong1 / weak1:
- * one special seat among 7 mixed; hunt2 / hunt4: one mixed guild (the special seat) with one / two hunters on each side.
+ * one special seat among 7 mixed; hunt2 / hunt4: one mixed guild (the special seat) with one / two hunters on each side;
+ * skillMix: 2 strong, 4 standard and 2 weak bots.
  */
-type Scenario = 'mixed' | 'balanced' | 'turtle' | 'handicap' | 'strong1' | 'weak1' | 'ladderStrong' | 'ladderWeak' | 'hunt2' | 'hunt4';
+type Scenario = 'mixed' | 'balanced' | 'turtle' | 'handicap' | 'strong1' | 'weak1' | 'ladderStrong' | 'ladderWeak' | 'hunt2' | 'hunt4' | 'skillMix';
 
 /** Quarters of a match used by the order-limit measure (Tides 1-4, 5-8, 9-12, 13-16 in the base game). */
 const QUARTERS = 4;
@@ -290,6 +292,20 @@ function lineup(scenario: Scenario, seed: number, m: number): { ps: BotKind[]; s
     }
     return { ps, special: null };
   }
+  if (scenario === 'skillMix') {
+    // A field of mixed strength: strong, standard, weak, standard, twice around the table. The
+    // pattern moves one seat every match, and the four standard seats take the three personalities
+    // in turn, starting one further every 8 matches.
+    const turn = Math.floor(m / SEATS);
+    let standard = 0;
+    for (let i = 0; i < SEATS; i++) {
+      const seat = (i + m) % SEATS;
+      if (i % 4 === 0) ps[seat] = 'strong';
+      else if (i % 4 === 2) ps[seat] = 'weak';
+      else ps[seat] = MIXED_PERSONALITIES[(standard++ + turn) % MIXED_PERSONALITIES.length] ?? 'balanced';
+    }
+    return { ps, special: null };
+  }
   if (scenario === 'hunt2' || scenario === 'hunt4') {
     // The hunted guild keeps its random standard personality; the nearest guilds on both sides hunt it.
     const special = m % SEATS;
@@ -314,7 +330,7 @@ function kindLabel(k: BotKind): string {
 }
 
 function playOne(mt: Metrics, params: RuleParams, scenario: Scenario, seed: number, m: number): void {
-  const salt = { mixed: 0, balanced: 0xba1, turtle: 0x7a7, handicap: 0x4a4, strong1: 0x571, weak1: 0x3e1, ladderStrong: 0x1a5, ladderWeak: 0x1a3, hunt2: 0x4d2, hunt4: 0x4d4 }[scenario];
+  const salt = { mixed: 0, balanced: 0xba1, turtle: 0x7a7, handicap: 0x4a4, strong1: 0x571, weak1: 0x3e1, ladderStrong: 0x1a5, ladderWeak: 0x1a3, hunt2: 0x4d2, hunt4: 0x4d4, skillMix: 0x5c1 }[scenario];
   const { ps, special } = lineup(scenario, seed + salt, m);
   let state: MatchState = createMatch(hashSeed(seed, m, salt), params);
   const wentAdrift = new Set<number>();
@@ -731,6 +747,8 @@ interface ReportInfo {
   params: RuleParams;
   /** FR-027 table, when the mode compares against it. */
   targets?: string[];
+  /** Further sections, each under its own heading. */
+  sections?: Array<{ title: string; lines: string[] }>;
   lines: string[];
 }
 
@@ -758,6 +776,7 @@ function writeReport(info: ReportInfo): string | null {
     ...info.lines,
     '```',
     '',
+    ...(info.sections ?? []).flatMap((sec) => [`## ${sec.title}`, '', '```text', ...sec.lines, '```', '']),
   ].join('\n');
   mkdirSync(REPORT_DIR, { recursive: true });
   const file = join(REPORT_DIR, `${name}.md`);
@@ -775,6 +794,7 @@ const lines: string[] = [];
 const done = (info: Omit<ReportInfo, 'lines' | 'seed'>): void => {
   console.log(lines.join('\n'));
   if (info.targets) console.log(['', ...info.targets].join('\n'));
+  for (const sec of info.sections ?? []) console.log(['', `## ${sec.title}`, ...sec.lines].join('\n'));
   const file = writeReport({ ...info, seed, lines });
   console.log(`(${((performance.now() - t0) / 1000).toFixed(1)} s)${file ? ` report: ${file}` : ''}`);
 };
@@ -847,6 +867,7 @@ if (has('ladder')) {
   const balancedMatches = Math.max(0, Math.floor(argNum('balanced-matches', Math.floor(matches / 2))));
   const strongMatches = Math.max(0, Math.floor(argNum('strong-matches', 0)));
   const huntMatches = Math.max(0, Math.floor(argNum('hunt-matches', 0)));
+  const skillMatches = Math.max(0, Math.floor(argNum('skill-matches', 0)));
   const params = paramsFromArgs(DEFAULT_PARAMS);
   const counts = [`mixed ${matches}`];
   lines.push(
@@ -900,5 +921,23 @@ if (has('ladder')) {
       );
     }
   }
-  done({ mode: 'run', counts, params, targets: targetTable(targetRows(mixed, turtle, strong, weak)) });
+  const sections: Array<{ title: string; lines: string[] }> = [];
+  if (skillMatches > 0) {
+    // Not an FR-027 configuration: the same measures in a field where strength differs by seat.
+    const k = runScenario(params, 'skillMix', skillMatches, seed);
+    const ks = summary(k);
+    counts.push(`mixed-skill field ${skillMatches}`);
+    sections.push({
+      title: 'Mixed-skill field (2 strong, 4 standard, 2 weak)',
+      lines: [
+        `Seats: strong, standard, weak, standard, twice around the table, moved one seat every match; the standard seats take expander, balanced and cautious in turn. ${skillMatches} matches, seed ${seed}. Not an FR-027 configuration.`,
+        `Rank correlation with the final standing: Bell 2 ${(ks['rho2'] ?? 0).toFixed(3)}, Bell 4 ${(ks['rho4'] ?? 0).toFixed(3)}`,
+        `Leader changes in the last Tide: ${(ks['lead16'] ?? 0).toFixed(2)}% of matches`,
+        `Bottom half at Bell 4 that finishes in the top half: ${(ks['comeback'] ?? 0).toFixed(2)}%`,
+        `Average place: ${Object.keys(k.kindSeats).sort().map((kind) => `${kind} ${f2((k.kindPlace[kind] ?? 0) / Math.max(1, k.kindSeats[kind] ?? 0))}`).join(', ')}`,
+        ...printFull('mixed-skill field', k, params),
+      ],
+    });
+  }
+  done({ mode: 'run', counts, params, targets: targetTable(targetRows(mixed, turtle, strong, weak)), sections });
 }
