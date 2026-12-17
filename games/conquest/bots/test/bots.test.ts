@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SEATS, createMatch, createRng, isAdrift, rekindleTargets, resolveTide, validateOrders } from '@chosen8/conquest-rules';
-import type { MatchState } from '@chosen8/conquest-rules';
-import { PERSONALITIES, decideOrders, runBotMatch } from '../src/index.ts';
+import type { LanternreachView, MatchState } from '@chosen8/conquest-rules';
+import { PERSONALITIES, decideOrders, planOrders, runBotMatch } from '../src/index.ts';
 import type { PersonalityName } from '../src/index.ts';
 
 const NAMES = Object.keys(PERSONALITIES) as PersonalityName[];
@@ -74,6 +74,23 @@ test('decideOrders is deterministic for the same rng seed', () => {
       const b = decideOrders(s, seat, 'balanced', createRng(seat + t));
       assert.deepEqual(a, b);
       orders.push(a);
+    }
+    s = resolveTide(s, orders).state;
+  }
+});
+
+test('bots decide from a LanternreachView: a JSON copy of the view and any tally give the same orders', () => {
+  let s = createMatch(21);
+  for (let t = 0; t < 6; t++) {
+    const view: LanternreachView = JSON.parse(JSON.stringify(s)) as LanternreachView;
+    const tallied: LanternreachView = { ...view, tally: { ...view.tally, captures: [9, 9, 9, 9, 9, 9, 9, 9], aggression: view.tally.aggression.map((r) => r.map(() => 50)) } };
+    const orders = [];
+    for (let seat = 0; seat < SEATS; seat++) {
+      const fromState = decideOrders(s, seat, 'expander', createRng(seat * 31 + t));
+      assert.deepEqual(decideOrders(view, seat, 'expander', createRng(seat * 31 + t)), fromState);
+      assert.deepEqual(planOrders(tallied, seat, 'expander', createRng(seat * 31 + t)), planOrders(s, seat, 'expander', createRng(seat * 31 + t)));
+      assert.ok(validateOrders(view, seat, fromState).ok);
+      orders.push(fromState);
     }
     s = resolveTide(s, orders).state;
   }

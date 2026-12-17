@@ -48,9 +48,9 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 - [x] T011 Bells (Dim shards score no Glow; the Toll after scoring, reported as `BellEvent.toll`), final ranking with tiebreaks and shared places, Adrift and Rekindle in games/conquest/rules/src/score.ts (10 tests in games/conquest/rules/test/score.test.ts)
 - [x] T012 Bot personalities `expander`, `balanced`, `cautious` and the simulation-only `turtle`, with validated fallback and Dim-aware play in games/conquest/bots/src/index.ts (6 tests in games/conquest/bots/test/bots.test.ts)
 - [x] T013 Property tests: termination and spark range over bot matches, determinism, JSON round-trip and structuredClone mid-match, seat-rotation symmetry in games/conquest/bots/test/properties.test.ts (4 tests)
-- [ ] T014 Export the planning times (normal and first Tide) as constants mirrored from RULES.md, next to `DEFAULT_PARAMS`, in games/conquest/rules/src/types.ts
-- [ ] T015 Add `tally` to `MatchState` and update it inside `resolveTide` (data-model.md `Tally.maxHeartring`, `Tally.wentAdrift`, `Tally.reentered`, `Tally.captures`, `Tally.aggression`, `Tally.battlesWon`), with a test that no rule reads it, in games/conquest/rules/src/types.ts, resolve.ts and games/conquest/rules/test/tally.test.ts
-- [ ] T016 Define `LanternreachView` (data-model.md View) and widen `validateOrders`, `planOrders` and `decideOrders` to accept it in games/conquest/rules/src/view.ts, validate.ts and games/conquest/bots/src/index.ts
+- [x] T014 Export the planning times (normal and first Tide) as constants mirrored from RULES.md, next to `DEFAULT_PARAMS`, in games/conquest/rules/src/types.ts
+- [x] T015 Add `tally` to `MatchState` and update it inside `resolveTide` (data-model.md `Tally.maxHeartring`, `Tally.wentAdrift`, `Tally.reentered`, `Tally.captures`, `Tally.aggression`, `Tally.battlesWon`), with a test that no rule reads it, in games/conquest/rules/src/types.ts, resolve.ts and games/conquest/rules/test/tally.test.ts
+- [x] T016 Define `LanternreachView` (data-model.md View) and widen `validateOrders`, `planOrders` and `decideOrders` to accept it in games/conquest/rules/src/view.ts, validate.ts and games/conquest/bots/src/index.ts
 
 **Checkpoint**: Rules core ready for wrapping
 
@@ -178,11 +178,11 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 
 **Independent Test**: The originality checklist passes and the trademark report exists (SC-010).
 
-- [ ] T053 [P] [US6] Originality checklist covering FR-030 to FR-038 in games/conquest/ORIGINALITY.md
-- [ ] T054 [P] [US6] Scan of all player-visible strings, metadata and the registry entry against a blocklist of trademarks and other games' terms in games/conquest/scripts/originality-scan.ts
-- [ ] T055 [US6] Asset provenance list: fonts used by the demo (`@fontsource` IM Fell English, IM Fell English SC, Alegreya Sans) with licences, sigils, colours and typography, in games/conquest/ORIGINALITY.md
+- [x] T053 [P] [US6] Originality checklist covering FR-030 to FR-038 in games/conquest/ORIGINALITY.md
+- [x] T054 [P] [US6] Scan of all player-visible strings, metadata and the registry entry against a blocklist of trademarks and other games' terms in games/conquest/scripts/originality-scan.ts
+- [x] T055 [US6] Asset provenance list: fonts used by the demo (`@fontsource` IM Fell English, IM Fell English SC, Alegreya Sans) with licences, sigils, colours and typography, in games/conquest/ORIGINALITY.md
 - [ ] T056 [US6] Glossary consistency review of every interface text against RULES.md Terms in games/conquest/ui/src/
-- [ ] T057 [US6] Trademark search for the game name and CHOSEN8 (external service) with the result recorded; rename the game before launch if the working title is not cleared, in games/conquest/ORIGINALITY.md
+- [ ] T057 [US6] Trademark search for the game name, CHOSEN8 and the eight guild names (Tidelamp, Emberwick, Nightjar, Sunmoth, Cinnabar, Mossglow, Hollyhock, Starling) (external service), plus an assessment of how close the working title and the lantern theme are to the published tile game whose title starts with "Lanterns" (on the originality blocklist), with the result recorded; rename the game or a guild before launch if it is not cleared, in games/conquest/ORIGINALITY.md
 - [ ] T058 [US6] Lawyer review of genre and comparison wording for marketing, recorded in games/conquest/ORIGINALITY.md
 
 ---

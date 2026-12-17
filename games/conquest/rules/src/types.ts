@@ -120,6 +120,13 @@ export const DEFAULT_PARAMS: Readonly<RuleParams> = Object.freeze({
   neutralHeartringSparks: 3,
 });
 
+// Planning times (RULES.md "A Tide", step 1). Mirrored from RULES.md like DEFAULT_PARAMS; the rules
+// never read them (resolution has no clock). The host uses them for each Tide's turn time.
+/** Planning time of a Tide, in milliseconds. */
+export const PLAN_MS = 75_000;
+/** Planning time of the first Tide, in milliseconds. */
+export const FIRST_PLAN_MS = 90_000;
+
 // Default values of the tuning numbers, kept as named constants for convenience.
 // The rules read the match's own params (MatchState.params); these only mirror DEFAULT_PARAMS.
 /** Default base income (also the Adrift allowance). */
@@ -244,6 +251,31 @@ export interface BellRecord {
   scores: BellScore[];
 }
 
+/**
+ * Per-match counters for facts (badges, statistics, pair statistics). Updated only inside
+ * resolveTide from values it already computes; no rule reads them. Indexed by seat; the matrices
+ * by [a][b] for an ordered pair of seats.
+ */
+export interface Tally {
+  /** Most Heartring shards that scored (were lit) at any Bell (BellScore.scoringHeartring). */
+  maxHeartring: number[];
+  /** The guild was Adrift at least once. */
+  wentAdrift: boolean[];
+  /** The guild owned a shard again after being Adrift. */
+  reentered: boolean[];
+  /** Shards taken from neutral or from other guilds. */
+  captures: number[];
+  /**
+   * aggression[a][b]: sparks seat a drifted into shards owned by seat b (owner at departure), plus
+   * sparks of b's forces destroyed by a's forces in clashes and battles. In a battle, the sparks a
+   * force loses count for the strongest opposing force, and in full for each of them when several
+   * share that strength, so seat order plays no part. The Toll and Scatter are not aggression.
+   */
+  aggression: number[][];
+  /** battlesWon[a][b]: battles a won where b was the defender or another (losing) force. */
+  battlesWon: number[][];
+}
+
 /** Full match state. Plain JSON. */
 export interface MatchState {
   /** Normalised (uint32) match seed. Affects only the map (and bot tie-breaks outside the rules). */
@@ -260,6 +292,8 @@ export interface MatchState {
   bells: BellRecord[];
   /** Rule parameters of this match (copied from createMatch). */
   params: RuleParams;
+  /** Counters for facts; read by no rule. */
+  tally: Tally;
 }
 
 // ---------------------------------------------------------------------------

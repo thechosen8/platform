@@ -10,6 +10,7 @@
     "test": "node --test --test-concurrency=2 \"games/*/*/test/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json && npm run check -w @chosen8/demo",
     "sim": "node tools/sim/run.ts",
+    "originality": "node games/conquest/scripts/originality-scan.ts",
     "demo": "npm run dev -w @chosen8/demo",
     "demo:build": "npm run build -w @chosen8/demo",
     "demo:verify": "npm run verify -w @chosen8/demo"
