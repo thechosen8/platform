@@ -97,9 +97,11 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: bun install --frozen-lockfile
 
-      - name: Server integration tests (${{ matrix.runtime }})
+      - name: Server and DB integration tests (${{ matrix.runtime }})
         env:
           TEST_RUNTIME: ${{ matrix.runtime }}
           DATABASE_URL: postgres://postgres:postgres_ci_fixture@127.0.0.1:5432/chosen8_test
           REDIS_URL: redis://127.0.0.1:6379
-        run: bun run --filter @chosen8/server test:int
+        run: |
+          bun run --filter @chosen8/server test:int
+          bun run --filter @chosen8/db test
