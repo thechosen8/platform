@@ -46,6 +46,7 @@ import {
 import type {
   BellForecast,
   BellPhase,
+  BoardShortcut,
   ConquestSession,
   Mode,
   Phase,
@@ -379,6 +380,36 @@ export class MatchSession implements ConquestSession {
     this.focusDrift = null;
   }
 
+  handleBoardShortcut(action: BoardShortcut, id: number): void {
+    if (this.phase !== 'plan' || this.me === null) return;
+    if (action === 'cancel') {
+      this.deselect();
+      return;
+    }
+    if (action === 'rekindle') {
+      if (this.adrift) this.activate(id);
+      return;
+    }
+    const targetId = this.state.shards[id]?.owner === this.me ? id : this.selected;
+    if (action === 'kindle') {
+      if (targetId !== null && this.state.shards[targetId]?.owner === this.me) {
+        this.selected = targetId;
+        this.kindle(targetId, 1);
+      }
+      return;
+    }
+    if (action === 'brace') {
+      if (targetId !== null && this.state.shards[targetId]?.owner === this.me) {
+        this.selected = targetId;
+        this.toggleBrace(targetId);
+      }
+      return;
+    }
+    if (action === 'drift') {
+      this.activate(id);
+    }
+  }
+
   kindle(shard: number, delta: number): void {
     this.apply(setKindle(this.orders, shard, kindleOn(this.orders, shard) + delta));
   }
@@ -482,6 +513,20 @@ export class MatchSession implements ConquestSession {
 
   togglePause(): void {
     this.paused = !this.paused;
+  }
+
+  /** Manual step forward during playback (used with reduced motion). */
+  nextStep(): void {
+    if (this.phase !== 'playback') return;
+    if (this.stepIndex + 1 < this.steps.length) {
+      this.stepIndex++;
+      this.stepMs = 0;
+      this.t = this.reduced ? 1 : 0;
+      const st = this.steps[this.stepIndex];
+      if (st?.kind === 'arrive') this.chips = st.battles;
+    } else {
+      this.finishPlayback();
+    }
   }
 
   /** Skip: finish the current playback (or the Bell count). */

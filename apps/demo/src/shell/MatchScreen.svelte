@@ -104,6 +104,7 @@
             targetKind={session.adrift ? 'rekindle' : 'drift'}
             interactive={planning}
             onactivate={(id) => session.activate(id)}
+            onshortcut={(action, id) => session.handleBoardShortcut(action, id)}
             step={session.step}
             t={session.t}
             chips={session.chips}

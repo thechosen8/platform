@@ -51,16 +51,37 @@ export function guildName(seat: number | null, me: number | null): string {
   return seat === me ? 'you' : guild(seat).name;
 }
 
-/** Accessible label, e.g. "Your shard, 5 sparks, Haven". */
-export function shardLabel(map: MapDef, id: number, s: ShardState, me: number | null): string {
+export interface ShardPendingOrders {
+  kindle?: number;
+  braced?: boolean;
+  driftsOut?: number;
+  rekindle?: boolean;
+}
+
+/** Accessible label: owner, sparks, Dim, role, Reach, link count and any pending orders. */
+export function shardLabel(
+  map: MapDef,
+  id: number,
+  s: ShardState,
+  me: number | null,
+  pending?: ShardPendingOrders,
+): string {
   const def = map.shards[id];
   const who = s.owner === null ? 'Neutral shard' : s.owner === me ? 'Your shard' : `${guild(s.owner).name} shard`;
   const role = roleName(map, id);
   let where = '';
   if (def?.kind === 'heart') where = def.sector === me ? ', beside your Reach' : `, beside the ${guild(def.sector).name} Reach`;
   else if (def && def.reach !== me) where = ` of the ${guild(def.reach ?? 0).name} Reach`;
-  const dim = s.owner !== null && s.sparks === 0 ? ' (dim)' : '';
-  return `${who}, ${sparksWord(s.sparks)}${dim}, ${role}${where}`;
+  const dim = s.owner !== null && s.sparks === 0 ? ', Dim' : '';
+  const linkCount = def?.links.length ?? 0;
+  const links = linkCount > 0 ? `, ${linkCount} link${linkCount === 1 ? '' : 's'}` : '';
+  const orders: string[] = [];
+  if (pending?.kindle) orders.push(`kindling +${pending.kindle}`);
+  if (pending?.braced) orders.push('braced');
+  if (pending?.driftsOut) orders.push(`${pending.driftsOut} drift${pending.driftsOut === 1 ? '' : 's'} planned`);
+  if (pending?.rekindle) orders.push('rekindling here');
+  const pendingText = orders.length ? `, ${orders.join(', ')}` : '';
+  return `${who}, ${sparksWord(s.sparks)}${dim}, ${role}${where}${links}${pendingText}`;
 }
 
 export type RecapTone = 'gain' | 'loss' | 'hold' | 'tie' | 'info';

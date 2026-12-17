@@ -4,8 +4,10 @@
   // The board is one tab stop (roving focus): arrow keys move between shards, Enter or Space selects.
   import type { BattleEvent, BellTollEntry, MapDef, ShardState } from '@chosen8/conquest-rules';
   import { GOLD, GUILDS, INK, ROMAN, guild, mix } from './guilds.ts';
-  import { MAP_R, VIEW, alongLink, arrowPath, buildGeometry, fmt, neighbourInDirection } from './geometry.ts';
-  import type { Direction, ShardGeom } from './geometry.ts';
+  import { MAP_R, VIEW, alongLink, arrowPath, buildGeometry, fmt } from './geometry.ts';
+  import type { ShardGeom } from './geometry.ts';
+  import { boardKeyCommand, nextShardInDirection } from './keyboard.ts';
+  import type { BoardShortcut } from './keyboard.ts';
   import { tollWindow } from './playback.ts';
   import type { PlaybackStep } from './playback.ts';
   import type { BellForecast, BellPhase } from './types.ts';
@@ -41,6 +43,7 @@
     targetKind?: 'drift' | 'rekindle';
     interactive?: boolean;
     onactivate?: (id: number) => void;
+    onshortcut?: (action: BoardShortcut, id: number) => void;
     step?: PlaybackStep | null;
     t?: number;
     chips?: readonly BattleEvent[];
@@ -74,6 +77,7 @@
     targetKind = 'drift',
     interactive = false,
     onactivate,
+    onshortcut,
     step = null,
     t = 0,
     chips = [],
@@ -108,7 +112,9 @@
   const halfX = $derived(fit === 'width' ? geom.fitHalf : VIEW * kx);
   const halfY = $derived(fit === 'width' ? geom.fitHalf : VIEW * ky);
   const basePpu = $derived(fit === 'width' ? rootW / (2 * halfX) : Math.min(rootW / (2 * halfX), rootH / (2 * halfY)));
-  const zoom = $derived(fit === 'width' && interactive && basePpu > 0 ? Math.max(1, TARGET_PX / (geom.minDist * basePpu)) : 1);
+  let heartZoom = $state(false);
+  const baseZoom = $derived(fit === 'width' && interactive && basePpu > 0 ? Math.max(1, TARGET_PX / (geom.minDist * basePpu)) : 1);
+  const zoom = $derived(fit === 'width' && interactive && heartZoom ? baseZoom * 1.25 : baseZoom);
   /** CSS px per board unit. */
   const ppu = $derived(basePpu > 0 ? basePpu * zoom : 4);
   const boxW = $derived(basePpu > 0 ? Math.floor(2 * halfX * ppu) : 0);
@@ -116,6 +122,18 @@
   /** Phone board: full chips only for the player's battles, compact markers for the rest. */
   const narrow = $derived(fit === 'width');
   const panning = $derived(fit === 'width' && boxW > rootW + 1);
+
+  function toggleHeartZoom(): void {
+    heartZoom = !heartZoom;
+    requestAnimationFrame(() => {
+      if (!scroller) return;
+      scroller.scrollLeft = Math.max(0, (boxW - rootW) / 2);
+      if (heartZoom) {
+        const ring = scroller.querySelector('.heart-ring');
+        ring?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      }
+    });
+  }
 
   // Keep the panned board centred when its size changes (the player's Reach is bottom centre).
   $effect(() => {
@@ -167,8 +185,6 @@
   });
   const tabStop = $derived(focusId ?? selected ?? homeShard);
 
-  const KEY_DIR: Record<string, Direction> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
-
   function focusShard(id: number): void {
     focusId = id;
     const el = scroller?.querySelector<SVGGElement>(`[data-shard-id="${id}"]`);
@@ -176,18 +192,21 @@
   }
 
   function onKey(e: KeyboardEvent, id: number): void {
-    const dir = KEY_DIR[e.key];
-    if (dir) {
-      e.preventDefault();
-      const next = neighbourInDirection(geom, id, dir);
+    const cmd = boardKeyCommand(e.key, { ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey });
+    if (!cmd) return;
+    e.preventDefault();
+    if (cmd.type === 'move') {
+      const next = nextShardInDirection(geom, id, cmd.dir);
       if (next !== null) focusShard(next);
       return;
     }
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
+    if (cmd.type === 'activate') {
       focusId = id;
       onactivate?.(id);
+      return;
     }
+    focusId = id;
+    onshortcut?.(cmd.action, id);
   }
 
   function onShardClick(id: number): void {
@@ -426,9 +445,12 @@
         data-forecast={fc ?? undefined}
         role={interactive ? 'button' : 'img'}
         tabindex={interactive ? (s.id === tabStop ? 0 : -1) : undefined}
-        aria-label={shardLabel(map, s.id, st, me) +
+        aria-label={shardLabel(map, s.id, st, me, {
+          kindle: plus,
+          braced: Boolean(braced[s.id]),
+          driftsOut: drifts.filter((d) => d.from === s.id).length,
+        }) +
           (isTarget ? (targetKind === 'rekindle' ? ', Rekindle target' : ', drift target') : '') +
-          (plus ? `, kindling ${plus}` : '') +
           (fc === 'scores' ? ', scores at the Bell' : fc === 'dims' ? ', scores, then goes Dim after the toll' : fc === 'dim' ? ', Dim, scores nothing at the Bell' : '')}
         aria-pressed={interactive ? isSel : undefined}
         onclick={() => onShardClick(s.id)}
@@ -753,9 +775,39 @@
     <div class="edge left" aria-hidden="true"></div>
     <div class="edge right" aria-hidden="true"></div>
   {/if}
+  {#if narrow && interactive}
+    <button
+      type="button"
+      class="zoom-heart"
+      aria-pressed={heartZoom}
+      aria-label={heartZoom ? 'Reset map zoom' : 'Zoom to Heartring centre'}
+      onclick={toggleHeartZoom}
+    >
+      {heartZoom ? 'Reset zoom' : 'Heartring'}
+    </button>
+  {/if}
 </div>
 
 <style>
+  .zoom-heart {
+    position: absolute;
+    top: 0.4rem;
+    right: 0.4rem;
+    z-index: 4;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 0.7rem;
+    border-radius: 999px;
+    border: 1px solid var(--rule);
+    background: rgb(19 17 40 / 0.88);
+    color: var(--gold-hi);
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+  .zoom-heart[aria-pressed='true'] {
+    border-color: var(--gold);
+    background: rgb(235 190 90 / 0.2);
+  }
   .board-frame {
     position: relative;
     width: 100%;
@@ -936,12 +988,7 @@
   }
   .glow.flare {
     @media (prefers-reduced-motion: reduce) {
-      animation: flare-fade 1.6s ease-out both;
-    }
-  }
-  @keyframes flare-fade {
-    30% {
-      opacity: 1;
+      opacity: 0.9;
     }
   }
   @keyframes flare {
@@ -1423,33 +1470,17 @@
       animation: bell-mark 0.6s ease-out both;
     }
   }
-  /* Reduced motion: the Bell is still a moment, told with light rather than movement. */
+  /* Reduced motion: the Bell is still a moment, told with static light rather than animation. */
   @media (prefers-reduced-motion: reduce) {
     .sweep-wash {
       transform: scale(1);
-      animation: bell-glow 2.6s ease-in-out both;
+      opacity: 0.45;
     }
     .sweep.halo {
-      animation: bell-glow 2.6s ease-in-out both;
+      opacity: 0.55;
     }
     .bell-mark {
-      animation: fade-in 0.8s ease-out both;
-    }
-  }
-  @keyframes bell-glow {
-    0% {
-      opacity: 0;
-    }
-    30% {
       opacity: 1;
-    }
-    100% {
-      opacity: 0.35;
-    }
-  }
-  @keyframes fade-in {
-    from {
-      opacity: 0;
     }
   }
   @keyframes bell-mark {

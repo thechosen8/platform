@@ -75,6 +75,9 @@
       <button class="btn primary cont" onclick={() => session.continueAfterBell()}>Continue</button>
     {:else}
       <div class="speed" role="group" aria-label="Playback speed">
+        {#if session.reduced && session.phase === 'playback'}
+          <button class="btn small" onclick={() => session.nextStep()}>Next step</button>
+        {/if}
         <button class="btn small" aria-pressed={session.speed === 1} onclick={() => session.setSpeed(1)}>1×</button>
         <button class="btn small" aria-pressed={session.speed === 2} onclick={() => session.setSpeed(2)}>2×</button>
         <button class="btn small" onclick={() => session.skip()}>Skip</button>

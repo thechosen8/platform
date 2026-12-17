@@ -43,6 +43,7 @@ export interface ConquestSession {
   readonly speed: Speed;
   readonly paused: boolean;
   readonly held: boolean;
+  readonly reduced: boolean;
   readonly steps: readonly PlaybackStep[];
   readonly stepIndex: number;
   readonly step: PlaybackStep | null;
@@ -72,6 +73,7 @@ export interface ConquestSession {
   lockIn(): void;
   setSpeed(s: Speed): void;
   togglePause(): void;
+  nextStep(): void;
   skip(): void;
   continueAfterBell(): void;
 }

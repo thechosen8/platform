@@ -115,11 +115,15 @@ async function keyboardTide(page: Page): Promise<string> {
   if (shards[start]?.owner !== '0') throw new Error(`keyboard: board tab stop ${start} is not the player's shard`);
   await page.keyboard.press('Enter');
   if ((await page.getAttribute(`.match .map [data-shard-id="${start}"]`, 'aria-pressed')) !== 'true') throw new Error('keyboard: Enter did not select');
-  // Tab on to "Kindle one more" and press it twice.
+  // Test letter shortcut 'k' (Kindle +1) directly on the board, then Escape to deselect and Enter to re-select.
+  await page.keyboard.press('k');
+  await page.keyboard.press('Escape');
+  if ((await page.getAttribute(`.match .map [data-shard-id="${start}"]`, 'aria-pressed')) !== 'false') throw new Error('keyboard: Escape did not deselect');
+  await page.keyboard.press('Enter');
+  // Tab on to "Kindle one more" and press it once more.
   for (let i = 0; i < 6 && (await active()).label !== 'Kindle one more'; i++) await page.keyboard.press('Tab');
   if ((await active()).label !== 'Kindle one more') throw new Error('keyboard: Kindle control not reachable by Tab');
   await page.keyboard.press('Enter');
-  await page.keyboard.press('Space');
   // Back to the board with Shift+Tab (it returns to the selected shard).
   for (let i = 0; i < 6 && (await active()).shard === null; i++) await page.keyboard.press('Shift+Tab');
   if ((await active()).shard !== start) throw new Error('keyboard: Shift+Tab did not return to the selected shard');
@@ -427,17 +431,28 @@ async function reduced(browser: Browser): Promise<void> {
     await phase(page, 'plan', 60000);
     await page.getByRole('button', { name: 'Suggest' }).click();
     await page.getByRole('button', { name: 'Lock in' }).click();
-    // Sample the step attribute and the caption until the playback ends.
+    // Sample the step attribute, caption, and running CSS animations until playback ends.
+    const nextStepVisible = await page.getByRole('button', { name: 'Next step' }).isVisible().catch(() => false);
+    if (!nextStepVisible) throw new Error('reduced: Next step manual stepping button not visible during playback');
     const samples = await page.evaluate(async () => {
-      const out: Array<{ step: string; at: number; caption: string }> = [];
+      const out: Array<{ step: string; at: number; caption: string; runningAnims: number }> = [];
       const t0 = performance.now();
       let last = '';
       for (;;) {
         const m = document.querySelector('.match');
         const ph = m?.getAttribute('data-phase');
         const st = ph === 'playback' ? `${m?.getAttribute('data-step')}` : `#${ph}`;
+        const runningAnims =
+          ph === 'playback'
+            ? document.getAnimations().filter((a) => a.playState === 'running').length
+            : 0;
         if (st !== last) {
-          out.push({ step: st, at: performance.now() - t0, caption: document.querySelector('.bar .caption')?.textContent?.trim() ?? '' });
+          out.push({
+            step: st,
+            at: performance.now() - t0,
+            caption: document.querySelector('.bar .caption')?.textContent?.trim() ?? '',
+            runningAnims,
+          });
           last = st;
         }
         if (ph !== 'playback') break;
@@ -453,6 +468,7 @@ async function reduced(browser: Browser): Promise<void> {
         shortest = Math.min(shortest, ms);
       }
       if (!a.caption) throw new Error(`reduced: step ${a.step} had no caption`);
+      if (a.runningAnims > 0) throw new Error(`reduced: ${a.runningAnims} running CSS animation(s) during step ${a.step}`);
     }
     if (tide === 2) {
       await phase(page, 'bell', 10000);
@@ -471,6 +487,7 @@ async function reduced(browser: Browser): Promise<void> {
 
 /** Tablet and desktop sizes: the map fills the area (elliptical layout); one playback screenshot each. */
 async function sizes(browser: Browser): Promise<void> {
+  const minBySize = new Map<string, number>();
   for (const [w, h] of [
     [1440, 900],
     [1920, 1080],
@@ -515,9 +532,15 @@ async function sizes(browser: Browser): Promise<void> {
         markers: document.querySelectorAll('[data-chip="marker"]').length,
       };
     });
+    minBySize.set(`${w}x${h}`, m.min);
     log(`${w}x${h}: board ${m.box}, shards span ${m.spread} px, closest shard centres ${m.min} px, chips ${m.full} full / ${m.markers} markers`);
     await page.screenshot({ path: join(shots, `16-size-${w}x${h}-battle.png`) });
     await ctx.close();
+  }
+  const small = minBySize.get('1024x768') ?? 0;
+  const large = minBySize.get('1920x1080') ?? 0;
+  if (large <= small) {
+    throw new Error(`sizes: expected 1920x1080 closest shard centre (${large} px) > 1024x768 (${small} px)`);
   }
 }
 
