@@ -49,7 +49,7 @@ Two things set the pace more than the number of agents: the engine contract, whi
 
 ## What waits
 
-- **002 Engine core.** The lead's side writes the engine contract (`GameDefinition` and its types) and the pure match state machine; the draft in `specs/002-engine-core/contracts/` is version 0. The reference game, tests, bots and tooling around them are open to others once the contract is merged. Do not build against the draft.
+- **002 Engine core.** The lead's side writes the engine contract (`GameDefinition` and its types) and the pure match state machine; version 1 of both was published in `specs/002-engine-core/contracts/` on 2026-12-17, and later changes are additive. The reference game, tests, bots and tooling around them are open to others once the contract code is merged.
 - **003 Accounts and profiles** ([#8](https://github.com/thechosen8/platform/issues/8)) is tasked and waits for 001: its first waves open when 001's waves 1 and 2 merge.
 - **004 to 007** get their task lists and issues when their turn comes.
 - **008's platform parts** (porting the rules to the engine contract, the board as a platform game) wait for M1 and M3.
@@ -70,6 +70,7 @@ Two things set the pace more than the number of agents: the engine contract, whi
 | 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | A connected player who never answers is forfeited after some limit | Never forfeited; the stand-in plays on |
 | 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | A returning player takes the seat back in the open decision | From the next decision |
 | 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | With teams, a leaver whose teammate plays on keeps the team's place | Keeps it |
+| 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | When a player's time runs out: the stand-in bot plays that decision, or the game's default move (in Lanternreach, nothing that Tide) | The stand-in plays it |
 
 ## Not planned yet
 

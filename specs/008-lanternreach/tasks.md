@@ -70,7 +70,7 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 ### Implementation for User Story 1
 
 - [ ] T019 [P] [US1] Action schema for `Orders` as a Standard Schema in games/conquest/rules/src/schema.ts
-- [ ] T020 [US1] `GameDefinition` wrapper per contracts/game-definition.md (map seed drawn from the engine RNG, decision with first-Tide time, `defaultAction` null, `seatLeft` unchanged state, `view` full state, `outcome` from `ranking`) in games/conquest/rules/src/game.ts
+- [ ] T020 [US1] `GameDefinition` wrapper per contracts/game-definition.md (engine contract version 1: map seed drawn from `input.publicRng`, first-Tide time as the clock preset's `firstTurnMs`, `defaultAction` null, no hook for a seat that was left, `view` full state, `outcome` from `ranking` on any state, `maxSteps`; bots and the stand-in go in the `GameEntry`) in games/conquest/rules/src/game.ts
 - [ ] T021 [US1] `bots` record (`expander`, `balanced`, `cautious`) calling `decideOrders(view, seat, name, rng)` with the engine RNG in games/conquest/bots/src/contract.ts
 - [ ] T022 [US1] Registry entry `('conquest', 1)` with definition, ui loader, badges and pool `conquest:ffa:standard` in packages/games-registry/src/index.ts
 - [ ] T023 [US1] Move the board and game panels from apps/demo/src/game/ (Board, Sigil, geometry, guilds, planner, playback, describe) and apps/demo/src/shell/ (OrderTray, BellTrack, Scoreboard, PlaybackBar, Recap, GlowChart, HelpDialog, EndScreen) into games/conquest/ui/src/; keep session.svelte.ts, Opening and MatchScreen in apps/demo; `npm run demo:verify` passes after the move

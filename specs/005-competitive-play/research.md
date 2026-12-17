@@ -44,7 +44,7 @@ Phase 0 of the plan. Versions and API names below are to be confirmed at install
 
 ## R7. Replays
 
-- **Decision**: Replays are `{ gameId, rulesVersion, seed, options, seats, steps[] }` compacted from `match_steps` into `match_replays` (gzip) by the worker after settlement; the viewer loads the frozen rules module from `games-registry` and re-runs `resolve`. Snapshots every 25 steps (002) give fast seeking.
+- **Decision**: Replays are `{ config, steps[], leaves[] }` (002's replay `{ config, steps }` plus the leave records, which decide the final placements) compacted from `match_steps` and `match_leaves` into `match_replays` (gzip) by the worker after settlement; the viewer loads the frozen rules module from `games-registry` by `(config.gameId, config.rulesVersion)` and rebuilds every state with 002's `initialState` and `applyStep`. Snapshots every 25 steps (002) give fast seeking.
 - **Rationale**: Uses the same code as the server (principle I); small storage; satisfies "every finished match replays" by construction, checked nightly by golden replays.
 - **Alternatives considered**: storing full state per step (large, and it would hide reducer bugs instead of catching them).
 

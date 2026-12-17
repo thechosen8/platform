@@ -56,14 +56,14 @@ type S2C = { t: string; seq?: number; re?: string; now: number; d: unknown };
 | `ack` / `err` | `{}` / `{ code, message }` | Reply to one command (`re` set). |
 | `lobby.state` | `{ hostUserId, seats: [{ seat, occupant: { userId, handle } \| { botId, label } \| null }], options, clockPreset, spectatorsAllowed, code }` | On join while waiting and on every lobby change. |
 | `match.sync` | `{ step, view, decision, deadlines, seats, mySubmission }` | After `join`; after a reset (FR-020). |
-| `match.step` | `{ step, events, view, decision, deadlines }` | After each resolved step, per connection. |
+| `match.step` | `{ step, events, view, decision, deadlines, timedOut }` | After each resolved step, per connection. |
 | `match.locked` | `{ seats: number[] }` | When a seat submits during a simultaneous decision (never the content). |
 | `match.seat` | `{ seat, controller, connected, left? }` | On any seat state change. |
 | `match.end` | `{ outcome, seed }` | At finish (ratings are added by 005 as `ratingDeltas`). |
 | `chat.msg` | `{ channel, from: { seat? , handle }, phrase? , text?, at }` | |
 | `pong` | `{}` | Reply to `ping`. |
 
-Field meanings: `view` is the game's `view(state, viewer)` for this connection's viewer (seat or `'spectator'`); `events` are only those addressed to this viewer; `deadlines` is `{ [seat]: { at, bankMs } }` in server epoch ms; `seats` is `[{ seat, handle \| botLabel, controller, connected, submitted, left? }]`; `mySubmission` is this seat's pending action or null.
+Field meanings: the match payloads are the messages the 002 host builds (`send` effects and `hostSync`); the room adds nothing from the game state. `view` is the game's view for this connection's viewer (seat or `'spectator'`); `events` are only those addressed to this viewer; `timedOut` lists the seats whose players ran out of time in this step; `deadlines` is `{ [seat]: { at, bankMs } }` in server epoch ms; `seats` is `[{ seat, handle \| botLabel, controller, connected, submitted, left? }]`; `mySubmission` is this seat's pending action or null.
 
 Spectators receive `match.step` and `match.end` delayed by `spectatorDelaySteps` (FR-025) and never `mySubmission`.
 
@@ -71,10 +71,12 @@ Spectators receive `match.step` and `match.end` delayed by `spectatorDelaySteps`
 
 | Code | Meaning |
 |---|---|
-| `STALE_STEP` | `act.step` is not the current step. |
-| `NOT_YOUR_TURN` | Seat not in the current decision, or window closed. |
-| `SEAT_NOT_CONTROLLED` | Seat is on autopilot/bot, or the connection holds no seat. |
-| `INVALID_ACTION` | Failed the action schema. |
+| `NOT_RUNNING` | The match is in its countdown or has ended. |
+| `STALE_STEP` | `act.step` is not the current step, for example because a window closed when another seat acted first. |
+| `NOT_YOUR_TURN` | Seat not in the current decision. |
+| `SEAT_NOT_CONTROLLED` | Seat is on autopilot/bot (also once its time has run out and the stand-in is answering the open decision), or the connection holds no seat. |
+| `ALREADY_SUBMITTED` | The seat has answered a decision that is not revisable. |
+| `INVALID_ACTION` | Failed the action schema, or the game's `validate` threw. |
 | `ILLEGAL:<game code>` | Rejected by the game's `validate`. |
 | `NOT_HOST`, `SEAT_TAKEN`, `ROOM_FULL`, `REMOVED`, `MATCH_STARTED`, `SEATS_EMPTY` | Lobby errors. |
 | `SPECTATORS_OFF` | Spectating not allowed. |
@@ -83,7 +85,7 @@ Spectators receive `match.step` and `match.end` delayed by `spectatorDelaySteps`
 
 ## 7. Sequencing, liveness and backpressure
 
-- Commands are deduplicated by `id` per match (in memory, rebuilt from pending submissions on recovery). After reconnecting the client resends unanswered commands with the same `id` (FR-018).
+- Commands are deduplicated by `id` per match: the 002 host remembers its reply for commands of the current step and the one before. After a restart that memory is empty, and the room rebuilds it by feeding the stored pending submissions again. After reconnecting the client resends unanswered commands with the same `id` (FR-018).
 - Ordering is by `step`. A client that sees a gap in `seq`, or reconnects, sends `join` and replaces its state with `match.sync`.
 - Clients send `ping` every 20 s; the server closes a connection after 2 missed pings (40 s). Reconnect delay: 0.5 s doubling to 10 s with ±50% jitter.
 - If a connection's unsent buffer exceeds 1 MB: a spectator connection is closed (code 1013); a player connection's queue is dropped and replaced by one `match.sync`.

@@ -35,7 +35,7 @@ bunx playwright test apps/web/tests/live/server-restart.spec.ts --workers=1
 docker compose restart server
 ```
 
-Expected: all pages show "reconnecting", then continue from the same step; bids submitted before the restart are still shown as submitted; no seat is timed out because of the outage (deadlines extended to at least 15 s after resume). Repeat with `SERVER_RUNTIME=node`.
+Expected: all pages show "reconnecting", then continue from the same step; bids submitted before the restart are still shown as submitted; no seat is timed out because of the outage (the open decision restarts with its full time, at least 15 s). Repeat with `SERVER_RUNTIME=node`.
 
 ## E. Further checks
 

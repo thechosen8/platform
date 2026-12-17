@@ -12,15 +12,15 @@ Library versions are not verified here; confirm and pin each at install time.
 
 ## R2. Contract authorship
 
-- **Decision**: The draft contract in `contracts/engine-contract.md` and the draft state machine in `contracts/match-state-machine.md` are the starting point. The lead writes the final versions at implementation time, then the reference game, property kit and simulator are built against them.
+- **Decision**: The lead writes the contract in `contracts/engine-contract.md` and the state machine in `contracts/match-state-machine.md`; version 1 of both was published on 2026-12-17, replacing the reviewed v0 drafts. The reference game, property kit and simulator are built against them, and later changes are additive.
 - **Rationale**: Constitution, Development Workflow. The contract is the platform's most expensive thing to change later.
 
 ## R3. Random source
 
-- **Decision**: A counter-based generator built on the ChaCha20 block function (or another cryptographic permutation of similar size), implemented in plain TypeScript inside `packages/engine` with published test vectors. `rngFor(matchSeed, step)` keys it with the 256-bit match seed and uses the step number as the nonce. The match seed is drawn by the server from the platform's cryptographic random source at match creation (in 004; in the simulator from the run seed).
+- **Decision**: A counter-based generator built on the ChaCha20 block function, implemented in plain TypeScript inside `packages/engine` with published test vectors. `deriveSeed(seed, domain, a, b)` derives one seed per use from the 256-bit match seed (one ChaCha20 block with the seed as key and `domain`, `a`, `b` as the nonce): domain 1 the public seed, 2 setup, 3 step `a`, 4 a bot after step `a` for seat `b`; 100 and above are for tools. `createRng(seed)` reads the ChaCha20 keystream of a derived seed. So setup, every step and every bot call get their own stream by one rule. The match seed is drawn by the server from the platform's cryptographic random source at match creation (in 004); the simulator derives match `i` of a run as `deriveSeed(runSeed, 100, i)`. The exact definitions are frozen in engine contract section 5.
 - **Rationale**: Spec FR-005. A small-state generator (the existing conquest core uses mulberry32, 32-bit state; xoshiro and sfc32 are 128-bit but linear or otherwise recoverable from outputs) lets a player who has seen a few revealed cards reconstruct the generator state and predict the rest of a hidden deck. A keyed cryptographic generator makes that as hard as guessing the 256-bit seed. Pure integer arithmetic gives identical results on Bun and Node.
 - **Alternatives considered**: mulberry32 (fast, already in the repo, but unsafe for hidden random draws); `crypto.getRandomValues` inside rules (not deterministic, forbidden by constitution I); hashing (seed, step, counter) with SHA-256 (needs a crypto import in the engine, which must stay dependency- and I/O-free).
-- **Public and secret seeds (review decision; spec FR-005a)**: anything shown to players must never be derivable back to the match seed. The engine derives a public seed one-way from the match seed (`publicSeedFor(matchSeed)`: the same keyed generator under a separate domain label, so knowing the public seed reveals nothing about the match seed) and gives games a `publicRng` built from it for public content such as maps and starting layouts. Secret draws use only `rngFor(matchSeed, step)`. Games must not derive public content from the secret source. Found by 008: Lanternreach built its public map from the match seed, so the map could reveal the seed; 008 now uses the public seed for the map. Checked by the property kit's public-seed independence check (contracts/engine-contract.md note 14) where a game declares its public parts, and otherwise by review.
+- **Public and secret seeds (review decision; spec FR-005a)**: anything shown to players must never be derivable back to the match seed. The engine derives a public seed one-way from the match seed (`publicSeedOf(matchSeed)`, which is `deriveSeed(matchSeed, 1)`, so knowing the public seed reveals nothing about the match seed) and gives `setup` a `publicRng` built from it for content every viewer sees from the first view on, such as maps and starting layouts. Everything else comes from the secret streams: `secretRng` in `setup` and the step `rng` in `resolve`; a value drawn from them may be shown once the rules reveal it. Games must not build public setup content from the secret source. Found by 008: Lanternreach built its public map from the match seed, so the map could reveal the seed; 008 now draws the map seed from `publicRng`. Checked by the property kit's public-seed independence check (engine contract, section 5) where a game exports `publicParts`, and otherwise by review.
 - **Performance check**: confirm during implementation that 10,000 reference matches stay within SC-005's time; ChaCha20 in plain JavaScript is expected to produce millions of values per second, far above the reference game's needs.
 
 ## R4. Batch ordering and determinism
@@ -36,7 +36,7 @@ Library versions are not verified here; confirm and pin each at install time.
 
 ## R6. Property testing
 
-- **Decision**: `fast-check` for generated inputs and shrinking, used by a new `packages/engine-testkit` package that exports `runGameProperties(def, config)`. Vitest runs the kit for unit-level properties; the simulator calls the same kit functions per match.
+- **Decision**: `fast-check` for generated inputs and shrinking, used by a new `packages/engine-testkit` package that exports `runGameProperties(entry, testing, config)`: the game's `GameEntry` and its `GameTesting` hooks (engine contract, section 10). Vitest runs the kit for unit-level properties; the simulator calls the same kit functions per match.
 - **Rationale**: The architecture draft names fast-check; shrinking gives the "shortest failing case" in spec Story 3.
 - **Alternatives considered**: Hand-rolled random testing (no shrinking).
 - **Note on layout**: the constitution's package list does not include a test-kit package. It is a development-only package that games import in their tests; it is listed in the plan's Complexity Tracking. Alternative considered: put it inside `packages/engine` (rejected: the engine must have no dependencies, and fast-check would become one).
@@ -61,7 +61,7 @@ Library versions are not verified here; confirm and pin each at install time.
 
 ## R10. Clock arithmetic
 
-- **Decision**: Integer milliseconds since the Unix epoch for every deadline and time input; bank time drawn at the moment a deadline is reached, not continuously.
+- **Decision**: Integer milliseconds since the Unix epoch for every deadline and time input. Each seat's deadline is fixed when the decision opens (`dueAt = turnEndsAt + bankMs`). The bank is charged when the step resolves, by the time of the seat's last submission past its turn time (`max(0, at − turnEndsAt)`), and then gains the increment; a seat that ran out of time has its bank set to 0. Nothing is recomputed while time passes (host contract, section 6).
 - **Rationale**: Integers are exact on both runtimes; absolute deadlines survive restarts and fit slower paces later (draft section 2).
 
 ## R11. Clients that cannot run the TypeScript rules

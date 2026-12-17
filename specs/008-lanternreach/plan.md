@@ -8,7 +8,7 @@
 
 Lanternreach already exists headless: a pure rules core (`games/conquest/rules`), heuristic bots (`games/conquest/bots`), a simulator (`tools/sim/run.ts`) and a single-player Svelte demo (`apps/demo`) with a full-match browser check. M7 makes it a platform tenant:
 
-1. **Wrap** the rules as a `GameDefinition` (002) in `games/conquest/rules/src/game.ts`: `setup` → `createMatch`, `decision` → all seats, simultaneous, revisable, `resolveWhen: 'all'`; `validate` → `validateOrders` on the view; `resolve` → `resolveTide`; `view` → the full `MatchState`, whose `seed` becomes a public map seed drawn from the engine's secret seed (research R1); `outcome` → `ranking`; `facts` → badge facts and the per-pair `aggression` matrix. Details in [contracts/game-definition.md](./contracts/game-definition.md).
+1. **Wrap** the rules as a `GameDefinition` (002) in `games/conquest/rules/src/game.ts`: `setup` → `createMatch`, `decision` → all seats, simultaneous, revisable, `resolveWhen: 'all'`; `validate` → `validateOrders` on the view; `resolve` → `resolveTide`; `view` → the full `MatchState`, whose `seed` becomes a public map seed drawn from the engine's `publicRng` (research R1); `outcome` → `ranking`; `facts` → badge facts and the per-pair `aggression` matrix. Details in [contracts/game-definition.md](./contracts/game-definition.md).
 2. **Bots** adapt to the contract's `decide(view, seat, rng, budgetMs)`; `decideOrders` already takes an injected RNG. `botRng(state.seed, …)` stays a simulator and demo helper only, because on the platform the map seed is public.
 3. **Move the board** from `apps/demo/src/game` (and the game-specific parts of `apps/demo/src/shell`) into `games/conquest/ui`, behind the interface in [contracts/ui-package.md](./contracts/ui-package.md); the demo and `apps/web`'s match screen both import it. Fix the demo's known weak spots on the way.
 4. **Tune**: two tuning passes are done (RULES.md draft 3; evidence in its "Tuning record"). Draft 2 made Dim shards score no Glow, slowed income growth from territory and added the Toll; draft 3, measured with the skill ladder (strong and weak bots), removed the Tailwind and the double final Bell from the base game, keeping both as rule options that are off. Remaining: confirm every target of spec FR-027 at 10,000 matches, including the ladder targets, and answer RULES.md's "Open tuning questions" with simulation and beta data.
@@ -42,8 +42,8 @@ Lanternreach already exists headless: a pure rules core (`games/conquest/rules`)
 | # | Principle | Status | Evidence |
 |---|---|---|---|
 | I | Pure, Deterministic Rules | Pass | Existing rules are pure with plain-JSON state; tests cover determinism and JSON round-trip; the wrapper adds no I/O, clock or `Math.random`. |
-| II | Server Authority, Per-Player Views | Pass | Unrevealed orders are held by the host, never in state; the engine's secret seed never enters game state (the map seed in state is public by design, research R1); bots draw randomness only from the engine RNG; non-interference test varies pending orders and the engine seed. |
-| III | The Engine Knows No Game | Pass | Game added through `GameDefinition` + one registry entry; any engine addition (for example a per-decision `turnMs` for the longer first Tide, if 002 lacks it) is proven on `refbid` first. |
+| II | Server Authority, Per-Player Views | Pass | Unrevealed orders are held by the host, never in state; the engine's secret seed never enters game state (the map seed in state is public by design, research R1); bots draw randomness only from the engine RNG; the host's tests keep pending orders hidden, and the public-seed independence check varies the match seed under a fixed public seed. |
+| III | The Engine Knows No Game | Pass | Game added through `GameDefinition` + one registry entry; the longer first Tide uses the clock's `firstTurnMs` from 002 version 1; any engine addition is proven on `refbid` first. |
 | IV | Proven by Tests and Simulation | Pass | Every rule has a focused test (rules 1-9, Bells, Dim scoring, Toll, Adrift, and each rule option switched on); shared property tests at 10,000 matches; the skill ladder measures whether skill pays; draft 2's and draft 3's changes carry their evidence in RULES.md's tuning record, and so must every later change. |
 | V | Settled Once, Recomputable Forever | Pass | RULES.md drafts become a frozen rules version (v1) at first publication on the platform; after that every change is a new frozen module; golden replays per version. |
 | VI | Original Work Only | Pass | Original theme, map, glossary and art; FR-030 to FR-038 as requirements; trademark check before launch. |
@@ -84,7 +84,7 @@ games/conquest/
 │   └── schema.ts            # new: action schema (Orders) as Standard Schema
 ├── rules/test/              # exists: map, resolve, score, validate (+ properties via 002 kit)
 ├── bots/src/index.ts        # exists: personalities, planOrders, decideOrders, runBotMatch
-├── bots/src/contract.ts     # new: bots record for GameDefinition
+├── bots/src/contract.ts     # new: bots record and stand-in for the GameEntry
 ├── bots/test/               # exists: bots, properties
 └── ui/                      # new package, moved from apps/demo/src/game and parts of shell
     └── src/

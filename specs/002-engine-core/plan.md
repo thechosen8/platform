@@ -6,7 +6,7 @@
 
 ## Summary
 
-Build `packages/engine` (game contract, cryptographic seeded random source, pure match state machine, clock math; no dependencies), `packages/engine-testkit` (the shared property kit), the reference game `games/refbid/{rules,bots}` in sealed and sequential variants, `packages/games-registry`, and a generic headless simulator in `tools/sim` that runs any registered game through the same state machine the live server will use, on Bun and Node. The lead writes the contract and the state machine first, starting from the reviewed drafts; everything else is built against them. Finally, wrap the existing Lanternreach rules core as a prototype definition and run it through the simulator as an early check on the contract. Milestone M1 is done when 10,000 simulated matches pass determinism, round-trip, non-interference and termination on both runtimes with identical hashes (spec SC-001).
+Build `packages/engine` (game contract, cryptographic seeded random source, pure match state machine, clock math; no dependencies), `packages/engine-testkit` (the shared property kit), the reference game `games/refbid/{rules,bots}` in sealed and sequential variants, `packages/games-registry`, and a generic headless simulator in `tools/sim` that runs any registered game through the same state machine the live server will use, on Bun and Node. The lead wrote the contract and the state machine first; version 1 of both was published on 2026-12-17, and everything else is built against them. Finally, wrap the existing Lanternreach rules core as a prototype definition and run it through the simulator as an early check on the contract. Milestone M1 is done when 10,000 simulated matches pass determinism, round-trip, non-interference and termination on both runtimes with identical hashes (spec SC-001).
 
 ## Technical Context
 
@@ -34,11 +34,11 @@ Build `packages/engine` (game contract, cryptographic seeded random source, pure
 
 | # | Principle | Status | Evidence |
 |---|---|---|---|
-| I | Pure, Deterministic Rules | Pass | Contract forbids clock, `Math.random`, I/O and non-JSON state; randomness only from `rngFor(seed, step)`; the kit detects violations (FR-003, FR-004, R3). |
-| II | Server Authority, Per-Player Views | Pass | `validate` is judged on the seat's view; only views and audience-filtered events are broadcast; non-interference property for every game (FR-006, FR-008, FR-029). |
+| I | Pure, Deterministic Rules | Pass | Contract forbids clock, `Math.random`, I/O and non-JSON state; randomness only from `Rng` objects the engine builds with `createRng` from seeds derived by `deriveSeed` (one stream for setup, one per step, one per bot call), and public setup content only from `publicSeedOf(seed)`; the kit detects violations (FR-003, FR-004, FR-005a, R3). |
+| II | Server Authority, Per-Player Views | Pass | `validate` is judged on the seat's view; the host builds every message itself, and only views, the public decision and audience-filtered events are sent; non-interference property for every game (FR-006, FR-008, FR-029). |
 | III | The Engine Knows No Game | Pass | Engine has no game imports (001 boundary check); contract covers sequential, simultaneous, reaction windows, hidden info, clocks, 2-8 seats, teams, ties, bots, spectators from v1; proven on refbid and Lanternreach before any live game depends on it (FR-002, FR-034). |
 | IV | Proven by Tests and Simulation | Pass | Shared property kit; 100 matches per seat count per variant per change, 10,000 nightly; acceptance check run for real (FR-029 to FR-033). |
-| V | Settled Once, Recomputable Forever | Pass | `persistStep` before `broadcast`; snapshot every 25 steps; registry keyed by (game, rules version) with frozen versions (FR-010, FR-014, FR-015). |
+| V | Settled Once, Recomputable Forever | Pass | `persistStep` before every `send` of its step; each leave saved at once with `persistLeave`; snapshot every 25 steps; registry keyed by (game, rules version) with frozen versions checked by golden replays (FR-010, FR-014, FR-015). |
 | VI | Original Work Only | Pass | Refbid uses a public-domain bidding structure under an internal name and is never marketed; no third-party names or text (R8). |
 | VII | Small, Portable, Explicit | Pass | Zero-dependency engine; identical behaviour on Bun and Node checked by hash; one extra package justified below (R6, R7). |
 | VIII | Players First | Pass | Forfeit and no-show hand seats to bots so no match stalls and no one is left with nothing to do; no player-facing UI in this feature (FR-022 to FR-025). |
@@ -56,8 +56,8 @@ specs/002-engine-core/
 ├── data-model.md
 ├── quickstart.md
 ├── contracts/
-│   ├── engine-contract.md        # GameDefinition, draft v0 reviewed
-│   └── match-state-machine.md    # reduceHost inputs/effects, draft v0 reviewed
+│   ├── engine-contract.md        # GameDefinition, GameEntry and the engine functions, version 1
+│   └── match-state-machine.md    # the host: inputs, effects, restart, version 1
 ├── checklists/
 │   └── requirements.md
 ├── contract-fit-lanternreach.md  # written during Story 5
@@ -69,26 +69,28 @@ specs/002-engine-core/
 ```text
 packages/
   engine/
-    src/contract.ts            # GameDefinition, Decision, Outcome, ClockSpec, Viewer, GameEvent
+    src/contract.ts            # GameTypes, GameDefinition, GameEntry, BotDefinition, GameTesting, MatchConfig and the rest
     src/standard-schema.ts     # copied Standard Schema interface (types only)
-    src/rng.ts                 # ChaCha20-based rngFor(seed, step)
+    src/rng.ts                 # ChaCha20: createRng, deriveSeed, publicSeedOf
+    src/replay.ts              # checkConfig, initialState, applyStep
     src/clock.ts               # deadline and bank arithmetic
-    src/placements.ts          # tie handling and leaver ordering helpers
-    src/match-core.ts          # reduceHost
+    src/placements.ts          # checkOutcome, final placements by sides and leave step
+    src/match-core.ts          # startHost, reduceHost, resumeHost, hostSync
     src/index.ts
     test/                      # unit tests, scripted lifecycle tests, RNG test vectors
   engine-testkit/
-    src/properties.ts          # runGameProperties(def, config)
+    src/properties.ts          # runGameProperties(entry, testing, config)
     src/canonical-hash.ts      # canonical JSON + SHA-256
     src/driver.ts              # plays one match through reduceHost with bots (shared with tools/sim)
     test/broken-games/         # one deliberately broken refbid copy per property
   games-registry/
-    src/index.ts               # (gameId, rulesVersion) -> { def, bots }
+    src/index.ts               # (gameId, rulesVersion) -> GameEntry { definition, bots, standInBot }
 games/
   refbid/
     RULES.md
     rules/src/{index,state,setup,decision,validate,resolve,view,outcome}.ts
     rules/test/
+    rules/test/golden/         # golden replays of version 1 made by the simulator (engine contract, section 9)
     bots/src/{random,heuristic}.ts
     bots/test/
   conquest/

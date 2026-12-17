@@ -57,10 +57,10 @@ The server never rejects an `act` because `ix` is missing or odd (that would onl
 
 ### Game hook for the agreement signal
 
-Optional member of a game's registry entry (additive to the engine contract, 002), used only by the worker after settlement:
+Optional member of the game's `GameEntry`, not of its `GameDefinition`: it runs a bot, and only the entry may join rules and bots (002 engine contract, sections 7 and 13). It is an additive change to the engine contract, used only by the worker after settlement:
 
 ```ts
-decisionAgreement?(view: V, seat: Seat, action: A, rng: Rng): { agreement: number; size: number };
+decisionAgreement?(view: G['view'], seat: Seat, action: G['action'], rng: Rng): { agreement: number; size: number };
 // agreement in 0..1: how far `action` equals the game's strong reference bot's choice from `view`
 // size: the decision's size, for the timing signal
 // pure; rng derived by the platform from (matchId, step, seat); never called while the match runs
