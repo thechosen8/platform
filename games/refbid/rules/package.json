@@ -1,0 +1,13 @@
+{
+  "name": "@chosen8/refbid-rules",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Refbid, the reference game: rules. Imports only the engine.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@chosen8/engine": "0.1.0"
+  }
+}
