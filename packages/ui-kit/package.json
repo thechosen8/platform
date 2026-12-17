@@ -1,0 +1,14 @@
+{
+  "name": "@chosen8/ui-kit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared interface pieces for the web app and game interfaces. Runs in the browser and on the server; imports no game, no app and no server-side package.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --config ../../packages/config/vitest.config.ts --passWithNoTests"
+  }
+}
