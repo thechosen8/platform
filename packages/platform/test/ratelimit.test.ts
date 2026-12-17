@@ -1,8 +1,10 @@
+import { createHash, createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   createRateLimiter,
   createRedisBucketStore,
   DEFAULT_LIMITS,
+  DEFAULT_STORE_TIMEOUT_MS,
   RateLimitUnavailableError,
   type BucketStore,
   type RedisEvalClient,
@@ -10,6 +12,8 @@ import {
 import { bucketStoreContract, createMemoryBucketStore } from '../src/testing/index.ts';
 
 const T0 = 1_800_000_000_000;
+/** A made-up key for the subject hashes; the server derives the real one from its secret. */
+const KEY = new TextEncoder().encode('fixture-rate-limit-key-0123456789abcdef');
 
 describe('the memory bucket store keeps the store contract', () => {
   let run = 0;
@@ -32,7 +36,7 @@ describe('createRateLimiter', () => {
 
   it('refuses the 4th guest from one address within an hour and allows another address', async () => {
     let now = T0;
-    const limiter = createRateLimiter({ store: createMemoryBucketStore(), now: () => now });
+    const limiter = createRateLimiter({ keySecret: KEY, store: createMemoryBucketStore(), now: () => now });
     for (let i = 0; i < 3; i += 1) {
       expect((await limiter.take('guestCreation', '203.0.113.7')).allowed).toBe(true);
       now += 60_000;
@@ -46,6 +50,7 @@ describe('createRateLimiter', () => {
 
   it('takes its numbers from the configuration it is given', async () => {
     const limiter = createRateLimiter({
+      keySecret: KEY,
       store: createMemoryBucketStore(),
       now: () => T0,
       limits: { signIn: { limit: 2, windowMs: 10_000 } },
@@ -60,20 +65,20 @@ describe('createRateLimiter', () => {
   it('refuses a configuration that would switch a limit off or make no sense', () => {
     const store = createMemoryBucketStore();
     for (const bad of [{ limit: 0, windowMs: 1000 }, { limit: 1.5, windowMs: 1000 }, { limit: 1, windowMs: 0 }, { limit: Number.NaN, windowMs: 1000 }, { limit: 1, windowMs: Number.POSITIVE_INFINITY }]) {
-      expect(() => createRateLimiter({ store, limits: { signIn: bad } }), JSON.stringify(bad)).toThrow(RangeError);
+      expect(() => createRateLimiter({ keySecret: KEY, store, limits: { signIn: bad } }), JSON.stringify(bad)).toThrow(RangeError);
     }
   });
 
   it('keeps limits apart: the same subject under two limits has two buckets', async () => {
-    const limiter = createRateLimiter({ store: createMemoryBucketStore(), now: () => T0 });
+    const limiter = createRateLimiter({ keySecret: KEY, store: createMemoryBucketStore(), now: () => T0 });
     expect((await limiter.take('verificationResend', 'user-1')).allowed).toBe(true);
     expect((await limiter.take('verificationResend', 'user-1')).allowed).toBe(false);
     expect((await limiter.take('signIn', 'user-1')).allowed).toBe(true);
   });
 
-  it('never puts the subject itself into a key: an address or an email is stored as a hash', async () => {
+  it('never puts the subject itself into a key, and the key cannot be found by hashing guesses (finding 11)', async () => {
     const store = createMemoryBucketStore();
-    const limiter = createRateLimiter({ store, now: () => T0 });
+    const limiter = createRateLimiter({ keySecret: KEY, store, now: () => T0 });
     await limiter.take('signIn', 'Someone@chosen8.example');
     await limiter.take('guestCreation', '203.0.113.7');
     const keys = store.keys();
@@ -83,31 +88,84 @@ describe('createRateLimiter', () => {
       expect(key.toLowerCase()).not.toContain('someone');
       expect(key).not.toContain('203.0.113.7');
     }
+    // A plain hash of the address, which anyone can compute, is not the key.
+    const plain = createHash('sha256').update('203.0.113.7').digest('hex');
+    expect(keys.join(' ')).not.toContain(plain);
+    // The key is the HMAC of the subject under the secret it was given.
+    expect(keys).toContain(`c8:rl:guest-creation:${createHmac('sha256', KEY).update('203.0.113.7').digest('hex')}`);
+
+    const other = createMemoryBucketStore();
+    await createRateLimiter({ keySecret: new TextEncoder().encode('another-fixture-key-0123456789abcdef'), store: other, now: () => T0 }).take('guestCreation', '203.0.113.7');
+    expect(other.keys()[0]).not.toBe(keys.find((key) => key.includes('guest-creation')));
+  });
+
+  it('needs a key of at least 32 bytes', () => {
+    const store = createMemoryBucketStore();
+    expect(() => createRateLimiter({ keySecret: new Uint8Array(8), store })).toThrow(RangeError);
+    expect(() => createRateLimiter({ store } as unknown as Parameters<typeof createRateLimiter>[0])).toThrow(RangeError);
   });
 
   it('refuses an empty subject instead of putting everyone into one bucket by accident', async () => {
-    const limiter = createRateLimiter({ store: createMemoryBucketStore() });
+    const limiter = createRateLimiter({ keySecret: KEY, store: createMemoryBucketStore() });
     await expect(limiter.take('signIn', '')).rejects.toThrow(RangeError);
   });
 
-  it('takeAll allows only when every bucket allows, counts the attempt in each, and waits for the slowest', async () => {
+  it('takeAll spends in no bucket unless every bucket allows (finding 12)', async () => {
     let now = T0;
-    const limiter = createRateLimiter({ store: createMemoryBucketStore(), now: () => now, limits: { signIn: { limit: 2, windowMs: 60_000 } } });
-    // Two attempts on one account from one address, then a third from another address.
+    const limiter = createRateLimiter({ keySecret: KEY, store: createMemoryBucketStore(), now: () => now, limits: { signIn: { limit: 2, windowMs: 60_000 } } });
+    // Two attempts on one account from one address use up both buckets.
     expect((await limiter.takeAll([['signIn', 'account:a'], ['signIn', 'address:1']])).allowed).toBe(true);
     now += 1000;
     expect((await limiter.takeAll([['signIn', 'account:a'], ['signIn', 'address:1']])).allowed).toBe(true);
     now += 1000;
+    // A third on that account from another address is refused by the account's bucket ...
     const third = await limiter.takeAll([['signIn', 'account:a'], ['signIn', 'address:2']]);
     expect(third).toEqual({ allowed: false, remaining: 0, retryAfterMs: 58_000 });
-    // The refused attempt still used the other address's bucket.
+    // ... and the other address has lost nothing by it.
     now += 1000;
-    expect((await limiter.take('signIn', 'address:2')).remaining).toBe(0);
+    expect((await limiter.take('signIn', 'address:2')).remaining).toBe(1);
+  });
+
+  it('takeAll: a caller refused by address does not use up the account\'s tokens', async () => {
+    const limiter = createRateLimiter({ keySecret: KEY, store: createMemoryBucketStore(), now: () => T0, limits: { signIn: { limit: 5, windowMs: 60_000 }, guestCreation: { limit: 1, windowMs: 60_000 } } });
+    expect((await limiter.takeAll([['guestCreation', '203.0.113.7'], ['signIn', 'account:a']])).allowed).toBe(true);
+    for (let i = 0; i < 20; i += 1) expect((await limiter.takeAll([['guestCreation', '203.0.113.7'], ['signIn', 'account:a']])).allowed).toBe(false);
+    expect((await limiter.take('signIn', 'account:a')).remaining).toBe(3);
+  });
+
+  it('takeAll refuses an empty list', async () => {
+    const limiter = createRateLimiter({ keySecret: KEY, store: createMemoryBucketStore() });
+    await expect(limiter.takeAll([])).rejects.toThrow(RangeError);
+  });
+
+  it('passes no time to the store unless it was given a clock, so the store\'s own clock counts (finding 10)', async () => {
+    const seen: Array<number | null> = [];
+    const store: BucketStore = { take: async (_buckets, now) => (seen.push(now), { allowed: true, remaining: 0, retryAfterMs: 0 }) };
+    await createRateLimiter({ keySecret: KEY, store }).take('signIn', 'a');
+    await createRateLimiter({ keySecret: KEY, store, now: () => T0 }).take('signIn', 'a');
+    expect(seen).toEqual([null, T0]);
+  });
+
+  it('gives up on a store that does not answer in time, and refuses (finding 9)', async () => {
+    const silent: BucketStore = { take: () => new Promise(() => {}) };
+    const limiter = createRateLimiter({ keySecret: KEY, store: silent, timeoutMs: 50 });
+    const started = Date.now();
+    await expect(limiter.take('signIn', 'a')).rejects.toBeInstanceOf(RateLimitUnavailableError);
+    await expect(limiter.takeAll([['signIn', 'a'], ['signIn', 'b']])).rejects.toBeInstanceOf(RateLimitUnavailableError);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it('waits one second for the store unless told otherwise, and refuses a timeout that makes no sense', () => {
+    const store = createMemoryBucketStore();
+    expect(DEFAULT_STORE_TIMEOUT_MS).toBe(1000);
+    for (const timeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => createRateLimiter({ keySecret: KEY, store, timeoutMs }), String(timeoutMs)).toThrow(RangeError);
+    }
   });
 
   it('fails closed: when the store cannot answer, the take is an error and not an allowance', async () => {
     const broken: BucketStore = { take: () => Promise.reject(new Error('redis://:fixture-redis-password@cache:6379 unreachable')) };
-    const limiter = createRateLimiter({ store: broken });
+    const limiter = createRateLimiter({ keySecret: KEY, store: broken });
     const attempt = limiter.take('signIn', 'a');
     await expect(attempt).rejects.toBeInstanceOf(RateLimitUnavailableError);
     await attempt.catch((err: unknown) => {
@@ -118,7 +176,7 @@ describe('createRateLimiter', () => {
 });
 
 describe('createRedisBucketStore', () => {
-  it('sends one script with the key and the numbers, and reads its three-number answer', async () => {
+  it('sends one script for all buckets, with the time when it is given one, and reads the three-number answer', async () => {
     const calls: unknown[][] = [];
     const client: RedisEvalClient = {
       eval: async (...args) => {
@@ -127,14 +185,30 @@ describe('createRedisBucketStore', () => {
       },
     };
     const store = createRedisBucketStore(client);
-    expect(await store.take('c8:rl:x:abc', 3, 60_000, T0, 'id-1')).toEqual({ allowed: false, remaining: 0, retryAfterMs: 1234 });
+    const answer = await store.take(
+      [
+        { key: 'c8:rl:x:abc', limit: 3, windowMs: 60_000 },
+        { key: 'c8:rl:y:def', limit: 5, windowMs: 1000 },
+      ],
+      T0,
+      'id-1',
+    );
+    expect(answer).toEqual({ allowed: false, remaining: 0, retryAfterMs: 1234 });
     expect(calls).toHaveLength(1);
     expect(typeof calls[0]?.[0]).toBe('string');
-    expect(calls[0]?.slice(1)).toEqual([1, 'c8:rl:x:abc', String(T0), '60000', '3', 'id-1']);
+    expect(calls[0]?.slice(1)).toEqual([2, 'c8:rl:x:abc', 'c8:rl:y:def', String(T0), 'id-1', '60000', '3', '1000', '5']);
+  });
+
+  it('sends no time of its own, so the script uses the clock of Redis (finding 10)', async () => {
+    const calls: unknown[][] = [];
+    const store = createRedisBucketStore({ eval: async (...args) => (calls.push(args), [1, 0, 0]) });
+    await store.take([{ key: 'k', limit: 1, windowMs: 1000 }], null, 'id');
+    expect(calls[0]?.slice(1)).toEqual([1, 'k', '', 'id', '1000', '1']);
+    expect(String(calls[0]?.[0])).toContain("redis.call('TIME')");
   });
 
   it('rejects an answer it does not understand instead of allowing', async () => {
     const store = createRedisBucketStore({ eval: async () => 'OK' });
-    await expect(store.take('k', 1, 1000, T0, 'id')).rejects.toThrow();
+    await expect(store.take([{ key: 'k', limit: 1, windowMs: 1000 }], T0, 'id')).rejects.toThrow();
   });
 });
