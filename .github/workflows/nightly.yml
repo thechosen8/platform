@@ -23,6 +23,7 @@ jobs:
           docker build --build-arg RUNTIME=node --build-arg GIT_SHA="$SHORT_SHA" -t chosen8-server:0.1.0-node -f apps/server/Dockerfile .
           docker build -t chosen8-web:0.1.0 -f apps/web/Dockerfile .
           docker build -t chosen8-worker:0.1.0 -f apps/worker/Dockerfile .
+          docker build -t chosen8-migrate:0.1.0 -f packages/db/Dockerfile .
 
       - name: Bring up stack on Bun and verify health through Caddy on the internal network
         working-directory: deploy
@@ -48,6 +49,9 @@ jobs:
           echo "$BODY" | grep -q '"runtime":"bun"'
           echo "$BODY" | grep -q "\"version\":\"0.1.0+${SHORT_SHA}\""
           docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy wget -qO- http://127.0.0.1/ | grep -q 'CHOSEN8'
+          MIG_SECOND=$(docker compose -f compose.yaml -f compose.ci-override.yaml run --rm --no-deps migrate)
+          echo "Second migrate run: $MIG_SECOND"
+          echo "$MIG_SECOND" | grep -q '"migrations_up_to_date"'
 
       - name: Switch server runtime to Node and verify health through Caddy on the internal network
         working-directory: deploy
