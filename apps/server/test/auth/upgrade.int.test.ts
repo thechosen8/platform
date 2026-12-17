@@ -229,6 +229,16 @@ for (const runtime of selectedRuntimes()) {
     beforeAll(async () => {
       redis = await relayTo(process.env['REDIS_URL'] ?? '');
       app = await startAccountsServer(runtime, { REDIS_URL: redis.url });
+      // Until its first connection through the relay is up, the server cannot count and refuses
+      // every limited request (it fails closed). Wait for a limited route to answer before the
+      // guest is made, so the 503 below comes from the relay being closed and nothing else.
+      const until = Date.now() + 15_000;
+      for (;;) {
+        const probe = await app.request('/api/handles/warm-up/available', { headers: { 'x-forwarded-for': freshAddress() } });
+        if (probe.status === 200) break;
+        if (Date.now() > until) throw new Error(`the server could not reach Redis through the relay: ${probe.status}`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
     }, 60_000);
 
     afterAll(async () => {
