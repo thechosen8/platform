@@ -48,6 +48,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 | M5 | [006 Social](../specs/006-social/spec.md): friends, blocks, chat, presence, notifications, badges | A block applies everywhere; badge backfill equals live awards | Needs tasks; after M4 |
 | M6 | [007 Safety and moderation](../specs/007-safety-moderation/spec.md): rate limits, reports, moderation, botting and collusion signals, account deletion, load | 2,000 sockets and 250 concurrent matches on a 4 vCPU / 8 GB VPS, p99 under 150 ms; 2-hour soak with memory growth under 10% | Needs tasks; after M5 |
 | M7 | [008 Lanternreach](../specs/008-lanternreach/spec.md) on the platform: rules package on the engine contract, board, balance, closed beta | Only additive changes to the engine; balance targets met; closed beta | Rules, bots and demo done; waves A1, A2 and B1 to B3 merged, A3 ready: [#2](https://github.com/thechosen8/platform/issues/2); the rest after M1 and M3 |
+| M8 | [009 Game lab](../specs/009-game-lab/spec.md): a game kit over MCP for community games, a sandboxed automated gate and review, an unrated Game lab with player ratings, promotion to full games | A proposal from the kit passes the sandboxed gate and review and is played in the lab; ten hostile proposals are each stopped with the right reason; no proposal code runs on the servers that host full games | Specified 2026-12-17 (Mihailo's idea, approved the same day). The kit and the gate after M3; the lab and promotion after M6 and M7. Three owner decisions open (below) |
 
 ## What can start now
 
@@ -78,6 +79,7 @@ Two things set the pace more than the number of agents: the engine contract, whi
 - **004 Live play** ([#40](https://github.com/thechosen8/platform/issues/40)) is tasked. Its first three waves need nothing else: the protocol in code (merged, #42), the match tables (merged, #44), and the pure parts (ids, room codes, the lobby; merged, #41). The match payloads are the host's own messages, and every client connects with a single-use ticket.
 - **005 to 007** get their task lists and issues when their turn comes.
 - **008's platform parts.** The rules already run on the engine contract as a prototype (002 wave 6). With M1 reached, the game packages' move to the platform tooling, the property kit at 10,000 matches and the bot tasks can start (waves C1 and D on [#2](https://github.com/thechosen8/platform/issues/2)); the board as a platform game waits for M3, and the finished entry for players waits for publication.
+- **009 Game lab** is specified (2026-12-17). Its plan and task list come after M3: first the game kit and the sandboxed gate, then, after M6 and M7, the lab and promotion. Its three owner decisions are below.
 
 ## Decisions waiting for the owner
 
@@ -103,6 +105,9 @@ Two things set the pace more than the number of agents: the engine contract, whi
 | 008 | The names Lanternreach and CHOSEN8 need a trademark check before public launch | Working titles |
 | 008 | A casual mode with the Tailwind and the double final Bell switched on | Not offered |
 | 008 FR-027, [#2](https://github.com/thechosen8/platform/issues/2) | How to judge that early play matters: with evened bots the Bell 2 rank correlation is 0.11 against a floor of 0.2; in a field of mixed strength it is 0.80 | Bots stay evened, no rule change, the acceptance task stays open. Recommended: apply the Bell 2 floor to the mixed-strength field and the Bell 4 band to equal bots |
+| 009, [spec](../specs/009-game-lab/spec.md) | Publish the engine contract, the game kit and the reference game so outsiders can build games | Not published. Recommended: publish them as a separate public package under a permissive licence; keep the platform private |
+| 009 | Contributor terms: who owns a submitted game, credit, any revenue share (needs legal advice before the lab opens) | None. Recommended: contributors grant a perpetual licence, keep authorship and are credited; revenue share decided before the lab opens |
+| 009 | Who may submit games to the lab | Recommended: verified accounts older than 30 days with no moderation action in 90 days, at most 3 submissions a month |
 | 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | Leavers in the same step share a place | They share it |
 | 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | A match cancelled by an operator or stopped by a game error mid-match ends without a result | No result, no rating change |
 | 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | A connected player who never answers is forfeited after some limit | Never forfeited; the stand-in plays on |
