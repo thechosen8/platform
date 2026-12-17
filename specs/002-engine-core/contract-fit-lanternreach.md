@@ -87,7 +87,7 @@ The core exports its own `Seat`, `Placement` and `Rng`, which the engine also ha
 - All ten properties pass in all 100 matches on both runtimes, on the first run; nothing in the wrapper had to be fixed for the kit. Finish rate 100%, 16 steps in every match, no bot answer refused, no stand-in used.
 - The two hash files are identical (100 lines each).
 - Counted: 2,700 public parts compared, 12,800 default actions asked, the three bots seated 261, 277 and 262 times. Hidden variants and hidden batches: 0, see below.
-- Time: 151 s on Bun, 77 s on Node. One match costs as much as eleven matches of the reference game on Node and seventeen on Bun (0.77 s and 1.5 s against 0.07 s and 0.09 s), nearly all of it in the kit's checks of a large state (below).
+- Time, two runs on a machine shared with other work: 151 s and 80 s on Bun, 77 s and 82 s on Node. One match costs about 0.8 s, ten to twenty matches of the reference game (0.03 to 0.09 s each), nearly all of it in the kit's checks of a large state (below).
 
 What the core was checked for and passed: no `undefined`, `NaN`, `-0` or non-plain value in any state, view, event or outcome (round trip); no result that depends on key order; no write to an argument, with every argument frozen deeply, by the rules or by the bots (the bots read a frozen view); the same match under another clock and another `Math.random`; `validateOrders` never throws on the kit's awkward and generated values. The new lint (T050) reports nothing in the core or in the engine.
 
