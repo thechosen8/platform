@@ -3,7 +3,7 @@
 // its cases), and keeps every effect. It does nothing a shell would not do, with one exception that
 // `start` documents.
 
-import type { MatchConfig, Seat } from '../src/contract.ts';
+import type { GameDefinition, MatchConfig, Seat } from '../src/contract.ts';
 import { reduceHost, startHost } from '../src/match-core.ts';
 import type {
   HostEffect, HostInput, HostMessage, HostState, LeaveRecord, Reply, SeatState, Slot, Snapshot, StepRecord,
@@ -49,12 +49,14 @@ export interface StartOver extends FixtureOver {
   acted?: boolean;      // default true: both humans "have acted before" (section 13)
   connected?: Seat[];   // default: every human seat
   now?: number;
+  def?: GameDefinition<Tally>;   // default: the fixture game; a test of a failing rules function gives a changed copy
 }
 
 export class Table {
   h: HostState<Tally>;
   now: number;
   readonly config: MatchConfig<TallyOptions>;
+  readonly def: GameDefinition<Tally>;
   readonly first: Effect[];                 // what startHost returned
   readonly all: Effect[] = [];              // every effect so far, in order
   readonly steps: StepRecord<TallyAction>[] = [];
@@ -69,9 +71,10 @@ export class Table {
    */
   constructor(over: StartOver = {}) {
     this.config = fixtureConfig(over);
+    this.def = over.def ?? tally;
     this.now = over.now ?? T0;
     const humans = this.config.seats.filter((s) => s.occupant.kind === 'human').map((s) => s.seat);
-    const started = startHost(tally, { config: this.config, connected: over.connected ?? humans, now: this.now });
+    const started = startHost(this.def, { config: this.config, connected: over.connected ?? humans, now: this.now });
     this.h = started.h;
     if (over.acted !== false) {
       const mark = <T extends { seat: Seat; hasActed: boolean }>(s: T): T => (humans.includes(s.seat) ? { ...s, hasActed: true } : s);
@@ -102,7 +105,7 @@ export class Table {
 
   feed(input: HostInput): Effect[] {
     deepFreeze(this.h);
-    const result = reduceHost(this.h, deepFreeze(input), tally);
+    const result = reduceHost(this.h, deepFreeze(input), this.def);
     this.h = result.h;
     this.now = result.h.now;
     this.keep(result.effects);
