@@ -25,7 +25,7 @@ export function createNodeAdapter(): RuntimeAdapter {
   return {
     name: 'node',
     upgradeWebSocket: upgradeWebSocket as unknown as UpgradeWebSocket,
-    serve(app: Hono, port: number): Promise<ServerHandle> {
+    serve(app: Hono, port: number, host?: string): Promise<ServerHandle> {
       boundApp = app;
 
       return new Promise<ServerHandle>((resolve, reject) => {
@@ -33,6 +33,7 @@ export function createNodeAdapter(): RuntimeAdapter {
           {
             fetch: app.fetch,
             port,
+            ...(host !== undefined ? { hostname: host } : {}),
           },
           (info: AddressInfo) => {
             injectWebSocket(server);
