@@ -26,6 +26,13 @@ COPY --from=deps /app/apps/server/node_modules ./apps/server/node_modules
 # without them the server cannot start (it imports `@chosen8/db` and `@chosen8/platform` since
 # feature 003). Taken from the `deps` stage, so each package's own `node_modules` comes along.
 COPY --from=deps /app/packages ./packages
+# The game rules and bots the games registry imports (`packages/games-registry`; the match rooms of
+# feature 004 run them), each with its own `node_modules`. Not `games/*/ui`: the server never loads
+# a game's pages. A game added to the registry adds its two lines here, in both runtime stages.
+COPY --from=deps /app/games/refbid/rules ./games/refbid/rules
+COPY --from=deps /app/games/refbid/bots ./games/refbid/bots
+COPY --from=deps /app/games/conquest/rules ./games/conquest/rules
+COPY --from=deps /app/games/conquest/bots ./games/conquest/bots
 COPY package.json ./
 COPY apps/server/package.json ./apps/server/package.json
 COPY apps/server/src ./apps/server/src
@@ -51,6 +58,13 @@ COPY --from=deps /app/apps/server/node_modules ./apps/server/node_modules
 # without them the server cannot start (it imports `@chosen8/db` and `@chosen8/platform` since
 # feature 003). Taken from the `deps` stage, so each package's own `node_modules` comes along.
 COPY --from=deps /app/packages ./packages
+# The game rules and bots the games registry imports (`packages/games-registry`; the match rooms of
+# feature 004 run them), each with its own `node_modules`. Not `games/*/ui`: the server never loads
+# a game's pages. A game added to the registry adds its two lines here, in both runtime stages.
+COPY --from=deps /app/games/refbid/rules ./games/refbid/rules
+COPY --from=deps /app/games/refbid/bots ./games/refbid/bots
+COPY --from=deps /app/games/conquest/rules ./games/conquest/rules
+COPY --from=deps /app/games/conquest/bots ./games/conquest/bots
 COPY package.json ./
 COPY apps/server/package.json ./apps/server/package.json
 COPY apps/server/src ./apps/server/src
