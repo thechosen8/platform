@@ -66,7 +66,7 @@ Library details (Hono WebSocket helpers, permessage-deflate support per runtime,
 
 ## R12. Room codes
 
-- **Decision**: 6 characters from a 31-character alphabet without `0 O 1 I L` (about 887 million codes); generated randomly with retry on collision among open rooms; a partial unique index on `matches.room_code` where status is `waiting` or `running`; lookup rate-limited (FR-003).
+- **Decision**: 6 characters from a 31-character alphabet without `0 O 1 I L` (about 887 million codes); generated randomly with retry on collision among open rooms; a partial unique index on `matches.room_code` where status is `waiting`, `countdown` or `running` (the room's link keeps working for spectators during play, and a closed room frees its code); lookup rate-limited (FR-003).
 - **Rationale**: With few open rooms and 10 lookups per minute, guessing a live code is impractical.
 
 ## R13. Native-client readiness for connections and protocol
@@ -211,7 +211,7 @@ Each restates a rule the data model gives in words, so that a write that breaks 
 
 ### Smaller ones
 
-- **The room code's index** covers `waiting`, `countdown` and `running`, as the data model says; R12 above still names `waiting` and `running` only and is the older text.
+- **The room code's index** covers `waiting`, `countdown` and `running`, as the data model says (R12 says the same since the review of PR #44).
 - **`matches.next_deadline_at`** has a plain index over every row; most rows of a finished match hold null there, and a partial index can replace it when the table is large enough to matter.
 - **The JSON columns are untyped** in `packages/db` (`unknown`): the package does not import the engine. The server's persistence gives them their 002 types.
 - **The tests of `0001_accounts`** now run that migration from a copy of the folder cut after it, so they keep describing 003's tables alone; the helpers both schema tests use moved to `packages/db/test/helpers/schema-facts.ts`.
