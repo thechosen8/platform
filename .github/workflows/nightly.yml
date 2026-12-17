@@ -165,7 +165,7 @@ jobs:
         run: bun run --filter @chosen8/refbid-rules ${{ matrix.runtime == 'bun' && 'test:bun' || 'test' }}
 
       # One run per game, each with its own number of matches and its own hash file: `--total` is
-      # per game, and a match of the Lanternreach prototype costs about as much as fifteen of the
+      # per game, and a match of the Lanternreach prototype costs as much as eleven to seventeen of the
       # reference game's, so 10,000 of them would not fit this job. A game added to the registry
       # gets its own step here and its name in the comparison below.
       - name: Simulate 10,000 matches of the reference game (${{ matrix.runtime }})

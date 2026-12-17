@@ -151,13 +151,13 @@ description: "Task list for 002-engine-core"
 
 ### Tests for User Story 5
 
-- [ ] T038 [US5] Test that, for 20 map seeds and the same recorded orders, the wrapper and the existing core reach the same final state (spec Story 5, scenario 2), in `games/conquest/rules/test/game.test.ts`
+- [x] T038 [US5] Test that, for 20 map seeds and the same recorded orders, the wrapper and the existing core reach the same final state (spec Story 5, scenario 2), in `games/conquest/rules/test/game.test.ts`
 
 ### Implementation for User Story 5
 
-- [ ] T039 [US5] Prototype wrapper exposing the rules core as a `GameDefinition` (8 seats, one simultaneous revisable decision per tide, map seed from `publicRng`, public view, `maxSteps`; engine contract, section 11) in `games/conquest/rules/src/game.ts`, registered as the `GameEntry` `conquest-prototype` with its bots and stand-in in `packages/games-registry/src/index.ts`
-- [ ] T040 [US5] Run 100 matches through `tools/sim/match.ts` with the property kit and fix only wrapper issues
-- [ ] T041 [US5] Write `specs/002-engine-core/contract-fit-lanternreach.md`: each adaptation, each contract gap and the additive change that closes it (or why none is needed)
+- [x] T039 [US5] Prototype wrapper exposing the rules core as a `GameDefinition` (8 seats, one simultaneous revisable decision per tide, map seed from `publicRng`, public view, `maxSteps`; engine contract, section 11) in `games/conquest/rules/src/game.ts`, registered as the `GameEntry` `conquest-prototype` with its bots and stand-in in `packages/games-registry/src/index.ts`. As built: the testing hooks are in `games/conquest/rules/src/testing.ts`, the bots as `BotDefinition`s in `games/conquest/bots/src/seats.ts`, and the kit runs on the entry in `games/conquest/bots/test/kit.test.ts`
+- [x] T040 [US5] Run 100 matches through `tools/sim/match.ts` with the property kit and fix only wrapper issues (2026-12-17: 100 matches on Bun and on Node, every property passed at the first run, identical hash files; nothing had to be fixed)
+- [x] T041 [US5] Write `specs/002-engine-core/contract-fit-lanternreach.md`: each adaptation, each contract gap and the additive change that closes it (or why none is needed)
 - [ ] T042 [US5] Lead: apply any additive contract change from T041 to `packages/engine/src/contract.ts` and re-run the refbid kit
 
 **Checkpoint**: All five stories complete.
@@ -166,12 +166,12 @@ description: "Task list for 002-engine-core"
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T043 Run quickstart sections A-D for real, record the acceptance check in the milestone PR (SC-001, quickstart section F)
-- [ ] T044 [P] Walk through quickstart section E with a scratch game and time it (SC-007); delete the scratch game afterwards
-- [ ] T045 [P] Confirm `packages/engine/package.json` has no dependencies (SC-008) and the boundary check passes
+- [x] T043 Run quickstart sections A-D for real, record the acceptance check in the milestone PR (SC-001, quickstart section F)
+- [x] T044 [P] Walk through quickstart section E with a scratch game and time it (SC-007); delete the scratch game afterwards
+- [x] T045 [P] Confirm `packages/engine/package.json` has no dependencies (SC-008) and the boundary check passes. As built: two guards that fail if one is added, the import rule `engine-imports-nothing` in `.dependency-cruiser.cjs` (the engine's source imports only itself) and a test that the engine's `package.json` names no dependency of any kind, both in `packages/config/test/boundaries.test.ts`
 - [ ] T046 Re-run the plan's Constitution Check and update `specs/002-engine-core/plan.md`
-- [ ] T047 Remove `.scratch/sim-*` output folders and any scratch branches
-- [ ] T050 [P] Lint for impurity in rules: forbid `Math.random`, `Date`, `performance`, timers and the `crypto` global in `games/*/rules/src` and `packages/engine/src`, with fixtures that prove each is reported, in `packages/config` (today the lint flags none of them and only tests enforce purity; found in the review of PR #27)
+- [x] T047 Remove `.scratch/sim-*` output folders and any scratch branches
+- [x] T050 [P] Lint for impurity in rules: forbid `Math.random`, `Date`, `performance`, timers and the `crypto` global in `games/*/rules/src` and `packages/engine/src`, with fixtures that prove each is reported, in `packages/config` (today the lint flags none of them and only tests enforce purity; found in the review of PR #27). As built: the rules are in `packages/config/eslint-purity.js`, added by the root `eslint.config.js`; the fixtures are under `packages/config/test/fixtures/violations/` and their test is in `boundaries.test.ts`
 - [x] T051 Lead: additive engine changes found in the review of PR #32, in `packages/engine/src`, with both contract files updated in the same PR (version 1 stays): (a) the host ends a match with `abort` and `game-fault` once `maxSteps(setup)` steps have resolved and `decision` is still not `null`, with a scripted test; today nothing stops such a match when the clock has no match cap; (b) the `abort` effect of a `game-fault` says which rules function failed and with what message (an optional `fault`), for server-side tools and private logs only, never sent to a client; (c) the host's default settings are exported as `DEFAULT_HOST_SETTINGS`; (d) `hostGameState(h)` gives a server-side tool (the kit, the simulator, a replay) the game state inside a host state, and section 12 of the host contract says a shell still treats `HostState` as opaque; (e) `GameTesting.tables`, optional: the tables the kit and the simulator play for the game; (f) `GameTesting.hiddenBatch`, optional: for a viewer, another legal batch for the step about to resolve that this viewer must not be able to tell from the real one by its events, its view after the step and the next decision (non-interference with `hiddenVariant` resolves the same batch on both states, so it cannot see what a step's own actions give away); (g) section 3, rule 3 of the engine contract says `undefined` is not allowed anywhere, also not as the value of an object's key
 - [x] T052 After T051, in `packages/engine-testkit` and `games/refbid/rules/src/testing.ts`: the driver drops its copy of the default settings, reads the game state through `hostGameState` and takes the cause of an abort from the effect; non-interference also runs over `hiddenBatch`; refbid exports `hiddenBatch` and `tables`; a broken refbid copy that addresses the `card` event of the sequential variant to `'all'` fails non-interference (today only refbid's own scripted-seat test catches it). Also from the reviews of PR #32 and PR #34: `packages/games-registry/test/host.test.ts` copies `DEFAULT_HOST_SETTINGS` and no longer writes the seven numbers out; the kit's own replay-deal test catches a replayed case that is dealt from its seed and not as the run dealt it (today another test catches that fault); T034 takes a game's tables from `GameTesting.tables`. T052 is built together with wave 5, in one PR
 
