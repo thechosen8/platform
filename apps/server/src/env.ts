@@ -161,6 +161,9 @@ export const envSchema = z
     MIN_ACCOUNT_AGE: digits(1, 120, 16),
     TERMS_VERSION: documentVersion,
     PRIVACY_VERSION: documentVersion,
+
+    /** Where the backup service writes (feature 001, story 5); unset: no backup state on health. */
+    BACKUP_DIR: optionalText,
   })
   .superRefine((env, ctx) => {
     if (!env.SMTP_REQUIRE_TLS && (env.SMTP_USER !== undefined || env.SMTP_PASSWORD !== undefined)) {

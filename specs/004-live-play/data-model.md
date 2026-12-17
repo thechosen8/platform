@@ -81,6 +81,17 @@ Inserted before the step is sent to anyone (FR-013). Compaction into replays is 
 | `host_state` | jsonb | 002 `HostState` with no open decision; contains the seed and hidden state, so this table is never read by any client-facing query while the match runs. jsonb does not keep key order, which the engine contract allows for (section 3, rule 4). |
 | `created_at` | timestamptz | |
 
+## As built (PR #44, migration `0002_matches`)
+
+What the tables hold beyond the rows above; the reasons are in research.md, "Choices made while building wave 2".
+
+- **A started match has no empty seat.** A `match_seats` row never has both `user_id` and `bot_id` (a check). While the match is `waiting` it may have neither: the lobby's empty seats have rows too. Once the match is `countdown`, `running` or `finished`, every seat row has exactly one. That rule reads two tables, so two triggers hold it, written by hand at the end of the migration; they answer like a check (SQLSTATE 23514, constraint name `match_seats_occupied_once_started`). The schema generator knows no triggers: a later generate neither writes nor drops them, and a migration that changes the rule writes its own SQL.
+- **Not held by the database**: that a match has a row for each of its `seat_count` seats, and that a seat number is below `seat_count`. Persistence writes a row for every seat of the lobby.
+- **Nothing is removed along with something else.** No reference cascades: removing a user who holds a seat or hosts a room is refused, and so is removing a match that has a seat, a step, a leave or a snapshot. A `user` row is never removed (003 keeps a tombstone).
+- **Checks**: `status` is one of the five; `seat_count` 2 to 8; `seed` 64 lower-case hex characters; `room_code` 6 characters of the room alphabet; `step` and `spectator_delay_steps` not negative; a seat 0 to 7 in `match_seats` and `match_leaves`; `controller_final`, `left_how` and `how` within their lists; `match_steps.step` at least 1; `match_leaves.step` and `match_snapshots.step` not negative. Gap-free steps and the snapshot rhythm are the writer's to hold.
+- **Nullability where the tables above do not say**: `created_at` (both) not null with `now()`; `started_at`, `ended_at` and `match_seats.joined_at` nullable; `match_steps.batch`, `seats`, `resolved_at` and `match_snapshots.host_state` not null; `status`, `spectator_delay_steps` and `lobby_changed_at` have no default, the writer says which.
+- **The JSON columns** are untyped in `packages/db`, which does not import the engine; the server's persistence gives them their 002 types.
+
 ## Redis keys
 
 | Key | Type | TTL | Content |
@@ -104,7 +115,7 @@ Inserted before the step is sent to anyone (FR-013). Compaction into replays is 
 `waiting` belongs to the lobby, before the 002 host exists; the other statuses follow the host's phases.
 
 ```text
-waiting --host starts (startHost)--> countdown --countdown ends--> running --decision is null--> finished (end_reason complete)
+waiting --host starts (startHost)--> countdown --the first step after the start is stored--> running --decision is null--> finished (end_reason complete)
 waiting --empty or idle 30 min--> aborted
 running --match cap--> finished (end_reason cap)
 countdown|running --no humans left, someone had acted--> finished (end_reason all-left, ranked by leave step)
@@ -112,3 +123,7 @@ countdown|running --no humans left, every human a no-show--> aborted (end_reason
 countdown|running --cancel--> aborted (end_reason the cancel reason)
 countdown|running --a rules function fails--> aborted (end_reason game-fault)
 ```
+
+As built (ruling on PR #46, 2026-12-17): a match is `running` in storage from its first stored step after the start, not from the end of its countdown, because `resumeHost` cannot tell the two apart; `GET /api/rooms/:code` therefore shows `countdown` until the first step resolves.
+
+Added by migration `0003` (ruling on PR #46, 2026-12-17): `matches.clock_preset` (text, nullable: the lobby's clock preset name, written by `createRoom`, `saveLobby` and `start`, read back by recovery, T047) and `matches.end_fault` (jsonb, nullable: `{ fn, message }` of a `game-fault` abort, as section 14 of the host contract asks a shell to store it; server-only, read by no route, never logged beyond `fn`).

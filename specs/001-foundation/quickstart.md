@@ -6,7 +6,7 @@ Validation guide for milestone M0. Running sections B, C and D for real and reco
 
 ## A. Prerequisites
 
-- Developer machine: Git, Node 24, Bun (install at the start of this milestone; record the version), Docker Desktop or Docker Engine with Compose.
+- Developer machine: Git, Node 24.18.0 or newer (the floor in the root `package.json`; `bun run boundaries` needs it), Bun (install at the start of this milestone; record the version), Docker Desktop or Docker Engine with Compose.
 - Server: a Linux VPS with Docker Engine and Compose, ports 80 and 443 open, DNS `A`/`AAAA` records for the domain pointing at it.
 - Machine load: before running the Compose stack locally, check free RAM (about 2 GB free is the floor); stop the stack and remove its volumes when done.
 
