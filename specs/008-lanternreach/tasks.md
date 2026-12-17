@@ -182,7 +182,7 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 - [x] T054 [P] [US6] Scan of all player-visible strings, metadata and the registry entry against a blocklist of trademarks and other games' terms in games/conquest/scripts/originality-scan.ts
 - [x] T055 [US6] Asset provenance list: fonts used by the demo (`@fontsource` IM Fell English, IM Fell English SC, Alegreya Sans) with licences, sigils, colours and typography, in games/conquest/ORIGINALITY.md
 - [ ] T056 [US6] Glossary consistency review of every interface text against RULES.md Terms in games/conquest/ui/src/
-- [ ] T057 [US6] Trademark search for the game name and CHOSEN8 (external service) with the result recorded; rename the game before launch if the working title is not cleared, in games/conquest/ORIGINALITY.md
+- [ ] T057 [US6] Trademark search for the game name, CHOSEN8 and the eight guild names (Tidelamp, Emberwick, Nightjar, Sunmoth, Cinnabar, Mossglow, Hollyhock, Starling) (external service), plus an assessment of how close the working title and the lantern theme are to the published tile game whose title starts with "Lanterns" (on the originality blocklist), with the result recorded; rename the game or a guild before launch if it is not cleared, in games/conquest/ORIGINALITY.md
 - [ ] T058 [US6] Lawyer review of genre and comparison wording for marketing, recorded in games/conquest/ORIGINALITY.md
 
 ---
