@@ -162,6 +162,16 @@ describe('FR-009 import boundary rules (dependency-cruiser)', () => {
         ),
       ).toBeDefined();
 
+      // 4b. The property kit: its source may not import a game, its own tests may
+      expect(
+        findViolation(
+          'packages/engine-testkit/src/bad.ts',
+          'games/alpha/rules/src/index.ts',
+          'packages-no-game-imports',
+        ),
+      ).toBeDefined();
+      expect(violations.filter((v) => v.from.endsWith('packages/engine-testkit/test/good.ts'))).toEqual([]);
+
       // 5. Non-api-client package importing an app
       expect(
         findViolation(

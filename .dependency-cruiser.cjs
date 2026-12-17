@@ -55,12 +55,13 @@ module.exports = {
     },
     {
       name: 'packages-no-game-imports',
-      comment: 'FR-009: engine and platform packages must not import any game.',
+      comment: 'FR-009: engine and platform packages must not import any game. The registry does by design; the property kit\'s own tests (never its source) play the reference game and its broken copies.',
       severity: 'error',
       from: {
         path: '^packages/',
         pathNot: [
           '^packages/games-registry/',
+          '^packages/engine-testkit/test/',
           '^packages/config/test/fixtures/',
         ],
       },
