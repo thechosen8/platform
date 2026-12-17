@@ -62,6 +62,17 @@ for (const runtime of selectedRuntimes()) {
       }
     });
 
+    it('matches the handle as written: an underscore is a character, not a wildcard', async () => {
+      const other = await app.newAccount();
+      const stem = freshHandle().slice(2, 12);
+      await app.sql`update profiles set handle = ${`Lx${stem}`} where user_id = ${other.userId}`;
+      expect((await profile(`Lx${stem}`)).status).toBe(200);
+      // "L_…" is a valid handle that nobody has; it must not open "Lx…".
+      const asked = await profile(`L_${stem}`);
+      expect(asked.status).toBe(404);
+      expect(await asked.text()).not.toContain(other.userId);
+    });
+
     it('says verified once the address is confirmed', async () => {
       await app.sql`update "user" set email_verified = true where id = ${account.userId}`;
       expect(((await (await profile(mixedCase)).json()) as { verified: boolean }).verified).toBe(true);
@@ -102,6 +113,8 @@ for (const runtime of selectedRuntimes()) {
         for (const [name, handle] of asked) {
           const response = await profile(handle ?? '');
           expect(response.status, name).toBe(404);
+          // Not kept by a cache either: a handle unknown now may be an account's in a minute.
+          expect(response.headers.get('cache-control'), name).toBe('no-store');
           const text = await response.text();
           bodies.add(text);
           for (const id of [guest.userId, deleted.userId, halfDeleted.userId]) expect(text, name).not.toContain(id);
@@ -155,6 +168,15 @@ for (const runtime of selectedRuntimes()) {
         expect(over.status).toBe(429);
         expect(((await over.json()) as { code: string }).code).toBe('RATE_LIMITED');
         expect(Number(over.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
+      });
+
+      it('counts a signed-in caller the same way: the 31st question from its address is refused', async () => {
+        const address = freshAddress();
+        for (let question = 1; question <= 30; question += 1) {
+          expect((await available(freshHandle(), { cookie: account.cookie }, address)).status, `question ${question}`).toBe(200);
+        }
+        const over = await available(freshHandle(), { cookie: account.cookie }, address);
+        expect([over.status, ((await over.json()) as { code: string }).code]).toEqual([429, 'RATE_LIMITED']);
       });
     });
   });
