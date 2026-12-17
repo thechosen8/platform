@@ -5,11 +5,16 @@ import { QUICK_PHRASES } from '@chosen8/protocol';
 import type { DecisionInfo, SeatInfo } from '@chosen8/protocol';
 import { describe, expect, it } from 'vitest';
 import ChatPanel from '../../src/match/ChatPanel.svelte';
+import chatPanelSource from '../../src/match/ChatPanel.svelte?raw';
 import Clock from '../../src/match/Clock.svelte';
 import FinalRanking from '../../src/match/FinalRanking.svelte';
 import Lobby from '../../src/match/Lobby.svelte';
 import SeatBar from '../../src/match/SeatBar.svelte';
+import seatBarSource from '../../src/match/SeatBar.svelte?raw';
 import SeatControls from '../../src/match/SeatControls.svelte';
+import seatControlsSource from '../../src/match/SeatControls.svelte?raw';
+import { takeFocus } from '../../src/match/focus.ts';
+import TwoLobbies from './TwoLobbies.svelte';
 import { ordinal, placementsOf, rankingRows } from '../../src/match/ranking.ts';
 import { SEAT_MARKS, peopleOf, standingOf } from '../../src/match/seats.ts';
 import type { SeatPerson } from '../../src/match/seats.ts';
@@ -21,6 +26,17 @@ import { attrs, elements, html, keyboardFaults, openingTag, text } from '../../s
 
 const NOW = SERVER_NOW;
 const noop = (): void => undefined;
+
+/** A name that would be an element, an attribute and an entity if it were ever put on the page as markup. */
+const HOSTILE = '<img src=x onerror="alert(1)"><b>bold</b>&amp;"quoted"';
+/** The name is on the page as text: no element of it exists, and its brackets are written as entities. */
+function expectEscaped(markup: string): void {
+  expect(elements(markup, 'img')).toHaveLength(0);
+  expect(elements(markup, 'b')).toHaveLength(0);
+  expect(markup).not.toContain('<img');
+  expect(markup).toContain('&lt;img src=x onerror=');
+  expect(markup).toContain('&lt;b>bold&lt;/b>&amp;amp;');
+}
 
 const PEOPLE: SeatPerson[] = [
   { seat: 0, name: 'ada', bot: false, team: null, you: true },
@@ -84,6 +100,33 @@ describe('SeatBar (T026, T043)', () => {
     const symbols = PEOPLE.map((person) => attrs(seatItem(markup, person.seat), 'data-symbol')[0]);
     expect(new Set(symbols).size).toBe(PEOPLE.length);
     expect(symbols).toEqual(['Circle', 'Square', 'Triangle', 'Diamond']);
+  });
+
+  it('shows a name as text, whatever it holds', () => {
+    const people = PEOPLE.map((person) => (person.seat === 1 || person.seat === 2 ? { ...person, name: HOSTILE } : person));
+    const markup = html(SeatBar, { people, seats: SEATS, decision: DECISION, locked: [], timedOut: [], now: NOW });
+    expectEscaped(markup);
+    expect(seatBarSource).not.toContain('{@html');
+  });
+
+  it('is a short list on a phone: one line a seat under 40rem, with nothing dropped for a screen reader', () => {
+    const [, compact] = seatBarSource.split('@media (max-width: 40rem)');
+    expect(compact).toBeDefined();
+    const rules = compact!.replace(/\s+/g, ' ');
+    // One column, and each seat's parts side by side.
+    expect(rules).toMatch(/\.seat-bar \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+    expect(rules).toMatch(/\.seat \{[^}]*display: flex/);
+    // What goes out of sight is clipped, never `display: none`: a screen reader still reads it.
+    expect(rules).toMatch(/\.detail, \.answer\.timed \{[^}]*clip-path: inset\(50%\)/);
+    expect(seatBarSource).not.toMatch(/display:\s*none/);
+    // "To answer" is only taken out of sight for a seat whose clock is shown beside it.
+    const markup = seatBar();
+    const open = elements(markup, 'span', /data-answer="open"/);
+    expect(open.length).toBeGreaterThan(0);
+    for (const item of elements(markup, 'li')) {
+      const timed = elements(item, 'span', /data-answer="open"/).some((mark) => /class="[^"]*\btimed\b/.test(openingTag(mark)));
+      if (timed) expect(text(item)).toMatch(/Turn|bank|time is up/i);
+    }
   });
 
   it('marks a bot by the word "Bot" and an icon, and no player by either (FR-005)', () => {
@@ -230,11 +273,19 @@ describe('FinalRanking (T026)', () => {
   });
 });
 
+describe('FinalRanking: names', () => {
+  it('shows a name as text, whatever it holds', () => {
+    const people = PEOPLE.map((person) => (person.seat === 1 ? { ...person, name: HOSTILE } : person));
+    const markup = html(FinalRanking, { placements: [{ seat: 1, place: 1 }, { seat: 0, place: 2 }], people });
+    expectEscaped(markup);
+  });
+});
+
 describe('ChatPanel (T060)', () => {
   const lines: ChatLine[] = [
-    { channel: 'players', from: { seat: 2, handle: 'bryn' }, phrase: 'gl', at: NOW },
-    { channel: 'spectators', from: { seat: null, handle: 'wren' }, phrase: 'wp', at: NOW + 1 },
-    { channel: 'players', from: { seat: 0, handle: 'ada' }, phrase: 'thanks', at: NOW + 2 },
+    { key: 1, channel: 'players', from: { seat: 2, handle: 'bryn' }, phrase: 'gl', at: NOW },
+    { key: 2, channel: 'spectators', from: { seat: null, handle: 'wren' }, phrase: 'wp', at: NOW + 1 },
+    { key: 3, channel: 'players', from: { seat: 0, handle: 'ada' }, phrase: 'thanks', at: NOW + 2 },
   ];
   const panel = (change: Partial<{ channel: 'players' | 'spectators'; lines: ChatLine[]; slowDown: boolean; disabled: boolean }> = {}): string =>
     html(ChatPanel, { channel: 'players' as const, lines, onsend: noop, ...change });
@@ -251,6 +302,24 @@ describe('ChatPanel (T060)', () => {
     expect(elements(markup, 'input')).toHaveLength(0);
     expect(elements(markup, 'textarea')).toHaveLength(0);
     expect(markup).not.toContain('contenteditable');
+  });
+
+  it('gives every line its own number, and keys the list by it, so a new line at the cap is a new element', () => {
+    const full: ChatLine[] = Array.from({ length: 50 }, (_, index) => ({ key: index + 4, channel: 'players' as const, from: { seat: 2, handle: 'bryn' }, phrase: 'gl' as const, at: NOW + index }));
+    const before = attrs(panel({ lines: full }), 'data-line');
+    const after = attrs(panel({ lines: [...full.slice(1), { ...full[0]!, key: 54 }] }), 'data-line');
+    expect(before).toEqual(full.map((line) => String(line.key)));
+    expect(after).toEqual([...before.slice(1), '54']);
+    // The markup cannot show how the list is keyed; the source can.
+    expect(chatPanelSource).toMatch(/\{#each shown as line \(line\.key\)\}/);
+    expect(chatPanelSource).not.toMatch(/\(index\)\}/);
+  });
+
+  it('shows a handle as text, whatever it holds: markup in a name is never markup on the page', () => {
+    const markup = panel({ lines: [{ key: 1, channel: 'players', from: { seat: 1, handle: HOSTILE }, phrase: 'gl', at: NOW }] });
+    expectEscaped(markup);
+    expect(text(elements(markup, 'ol')[0]!)).toContain('Good luck');
+    expect(chatPanelSource).not.toContain('{@html');
   });
 
   it('works by keyboard: every phrase is a native button in the tab order', () => {
@@ -351,6 +420,31 @@ describe('SeatControls (T043)', () => {
     expect(text(controls(left, { part: 'notices' }))).toContain('You resigned.');
   });
 
+  it('moves the focus with the controls: into the question when it opens, back to "resign" when it closes', () => {
+    // The action itself: it focuses the element it is put on, when told to.
+    let focused = 0;
+    const node = { focus: () => { focused += 1; } };
+    takeFocus(node, false);
+    expect(focused).toBe(0);
+    takeFocus(node, true);
+    takeFocus(node);
+    expect(focused).toBe(2);
+
+    // The question can hold the focus, and says what it is.
+    const [group] = elements(controls(playing, { confirming: true }), 'div', /role="group"/);
+    expect(openingTag(group!)).toContain('tabindex="-1"');
+    expect(openingTag(group!)).toContain('aria-label="Resign from this match?"');
+
+    // Where the action is wired. A rendered page is needed to see the focus move; this reads the source.
+    const source = seatControlsSource.replace(/\s+/g, ' ');
+    expect(source).toMatch(/<div class="confirm"[^>]*use:takeFocus=\{moved === 'to-question'\}/);
+    expect(source).toMatch(/data-action="resign" use:takeFocus=\{moved === 'to-resign'\}/);
+    expect(source).toMatch(/function ask\(\): void \{ moved = 'to-question'; asking = true; \}/);
+    expect(source).toMatch(/function answer\(resign: boolean\): void \{ moved = 'to-resign'; asking = false;/);
+    // Nothing takes the focus before a press.
+    expect(source).toContain("$state<'nowhere' | 'to-question' | 'to-resign'>('nowhere')");
+  });
+
   it('offers nothing once the match is over', () => {
     expect(elements(controls(playing, { over: true }), 'button')).toHaveLength(0);
     expect(elements(controls({ ...playing, controller: 'autopilot' }, { over: true }), 'button')).toHaveLength(0);
@@ -363,6 +457,34 @@ describe('Lobby (T026)', () => {
     html(Lobby, { lobby: state, bots: BOTS, onseat: noop, onleave: noop, onbot: noop, onremove: noop, onstart: noop, ...change });
   const seatOf = (markup: string, seat: number): string => elements(markup, 'li', new RegExp(`data-seat="${seat}"`))[0]!;
   const actions = (markup: string): (string | undefined)[] => elements(markup, 'button').map((button) => attrs(button, 'data-action')[0]);
+
+  it('shows a handle and a bot\'s label as text, whatever they hold, in the seat and in the names of its buttons', () => {
+    const state = lobbyState({
+      seats: [
+        { seat: 0, occupant: { kind: 'human', userId: 'user_fixture_ada', handle: 'ada' }, team: null },
+        { seat: 1, occupant: { kind: 'bot', botId: 'heuristic', label: HOSTILE }, team: null },
+        { seat: 2, occupant: { kind: 'human', userId: 'user_fixture_bryn', handle: HOSTILE }, team: null },
+      ],
+    });
+    const markup = html(Lobby, { lobby: state, bots: [{ id: 'random', label: HOSTILE }], onseat: noop, onleave: noop, onbot: noop, onremove: noop, onstart: noop });
+    expectEscaped(markup);
+    // In an attribute the quotes are entities too: the name cannot close it.
+    for (const tag of markup.match(/<[a-z][^>]*>/g) ?? []) expect(tag).not.toContain('onerror');
+  });
+
+  it('gives its hint an id of its own on every instance, and the start button points at it', () => {
+    const one = lobby();
+    const [hintId] = attrs(elements(one, 'p', /id="[^"]*start-hint"/)[0]!, 'id');
+    expect(hintId).toBeDefined();
+    expect(hintId).not.toBe('lobby-start-hint');
+    expect(attrs(elements(one, 'button', /data-action="start"/)[0]!, 'aria-describedby')).toEqual([hintId]);
+
+    const two = html(TwoLobbies, { lobby: lobbyState() });
+    const ids = elements(two, 'p', /id="[^"]*start-hint"/).map((hint) => attrs(hint, 'id')[0]);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    expect(elements(two, 'button', /data-action="start"/).map((button) => attrs(button, 'aria-describedby')[0])).toEqual(ids);
+  });
 
   it('shows the room code and every seat with who sits there; a bot is marked by the word "Bot"', () => {
     const markup = lobby();

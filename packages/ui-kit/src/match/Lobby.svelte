@@ -12,7 +12,7 @@
   interface Props {
     lobby: LobbyState;
     /** The bot levels of the game, weakest first; without them the host cannot add a bot here. */
-    bots?: BotChoice[];
+    bots?: readonly BotChoice[];
     /** What the server said to the last command it refused, in the reader's words. */
     notice?: string | null;
     /** No command can be given now (the connection is down). */
@@ -26,6 +26,9 @@
     onstart: () => void;
   }
   let { lobby, bots = [], notice = null, disabled = false, settings, onseat, onleave, onbot, onremove, onstart }: Props = $props();
+  // Its own on every instance: two lobbies on one page do not share an id.
+  const uid = $props.id();
+  const hintId = `${uid}-start-hint`;
 
   const you = $derived(lobby.you);
   const free = $derived(lobby.seats.filter((seat) => seat.occupant === null).length);
@@ -104,11 +107,11 @@
       <div class="settings">{@render settings()}</div>
     {/if}
     <div class="start">
-      <button type="button" class="primary" disabled={disabled || free > 0} data-action="start" aria-describedby={free > 0 ? 'lobby-start-hint' : undefined} onclick={onstart}>
+      <button type="button" class="primary" disabled={disabled || free > 0} data-action="start" aria-describedby={free > 0 ? hintId : undefined} onclick={onstart}>
         Start the match
       </button>
       {#if free > 0}
-        <p id="lobby-start-hint" class="hint">
+        <p id={hintId} class="hint">
           {free === 1 ? 'One seat is still empty.' : `${free} seats are still empty.`} Every seat must be taken, by a player or a bot, before the match can start.
         </p>
       {/if}

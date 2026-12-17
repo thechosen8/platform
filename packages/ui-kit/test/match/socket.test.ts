@@ -162,6 +162,47 @@ describe('commands (section 3)', () => {
     expect(h.connection.get()).toBe(before);
   });
 
+  it('settles a command on an err it cannot read: a code added later, a message that is too long, a detail of another shape', async () => {
+    const h = harness();
+    const socket = await h.open();
+    socket.push({ t: 'lobby.state', d: lobbyState() });
+    const later = h.connection.seat(1);
+    const long = h.connection.seat(2);
+    const odd = h.connection.leave();
+    const bare = h.connection.startMatch();
+    const [first, second] = socket.of('lobby.seat');
+    const raw = (re: string, d: unknown) => socket.pushRaw(JSON.stringify({ t: 'err', re, now: SERVER_NOW, d }));
+
+    raw(first!.id, { code: 'SEAT_RESERVED', message: 'a code of a later version' });
+    expect(await outcomeOf(later)).toEqual({ ok: false, code: 'SEAT_RESERVED', local: false });
+    raw(second!.id, { code: 'SEAT_TAKEN', message: 'x'.repeat(5_000) });
+    expect(await outcomeOf(long)).toEqual({ ok: false, code: 'SEAT_TAKEN', local: false });
+    raw(socket.of('lobby.leave')[0]!.id, { code: 'NOT_SEATED', message: 'fixture', detail: 'not an object', reason: 7 });
+    expect(await outcomeOf(odd)).toEqual({ ok: false, code: 'NOT_SEATED', local: false });
+    raw(socket.of('start')[0]!.id, null);
+    expect(await outcomeOf(bare)).toEqual({ ok: false, code: 'UNKNOWN', local: false });
+
+    // None of them is waiting any more: a new connection sends none again.
+    socket.drop();
+    await vi.advanceTimersByTimeAsync(1_000);
+    h.socket().accept();
+    expect(h.socket().sent.filter((frame) => frame.t !== 'ping')).toEqual([]);
+  });
+
+  it('settles a command on an ack it cannot read, and leaves alone an answer without a usable re', async () => {
+    const h = harness();
+    const socket = await h.open();
+    socket.push({ t: 'lobby.state', d: lobbyState() });
+    const seated = h.connection.seat(1);
+    const left = h.connection.leave();
+    socket.pushRaw(JSON.stringify({ t: 'ack', re: socket.of('lobby.seat')[0]!.id, now: 'soon', d: { added: 'later' }, extra: 1 }));
+    expect(await outcomeOf(seated)).toEqual({ ok: true });
+    socket.pushRaw(JSON.stringify({ t: 'ack', re: 7, now: SERVER_NOW, d: {} }));
+    socket.pushRaw(JSON.stringify({ t: 'later.kind', re: socket.of('lobby.leave')[0]!.id, now: SERVER_NOW, d: {} }));
+    socket.pushRaw(JSON.stringify([socket.of('lobby.leave')[0]!.id]));
+    expect(await outcomeOf(left)).toBe('waiting');
+  });
+
   it('answers a command given after stop without sending it', async () => {
     const h = harness();
     const socket = await h.open();
@@ -312,6 +353,22 @@ describe('the lobby and the match picture (section 5)', () => {
     expect(h.requests).toHaveLength(1);
   });
 
+  it('shows the result to a connection that arrives after the end: match.end follows the match.sync of an ended match', async () => {
+    const h = harness();
+    const socket = await h.open();
+    const outcome = { placements: [{ seat: 1, place: 1 }, { seat: 0, place: 2 }, { seat: 2, place: 2 }] };
+    socket.push({ t: 'match.sync', d: matchSync({ step: 13, phase: 'finished', decision: null, end: { how: 'complete', reason: '' } }) });
+    expect(h.connection.get().result).toBeNull();
+    socket.push({ t: 'match.end', d: { end: 'complete', step: 13, outcome, seed: 'cd'.repeat(32) } });
+    expect(h.connection.get().result).toMatchObject({ end: 'complete', outcome });
+    expect(h.connection.get().match).toMatchObject({ phase: 'finished', step: 13, end: { how: 'complete' } });
+    // A picture asked for again does not take the result away.
+    socket.push({ t: 'match.sync', d: matchSync({ step: 13, phase: 'finished', decision: null, end: { how: 'complete', reason: '' } }) });
+    expect(h.connection.get().result).toMatchObject({ end: 'complete', outcome });
+    socket.drop(1000);
+    expect(h.connection.get()).toMatchObject({ status: 'closed', closed: 'match-ended' });
+  });
+
   it('marks an aborted match and a closed room', async () => {
     const a = harness();
     const first = await a.open();
@@ -451,7 +508,22 @@ describe('chat (section 8)', () => {
     const chat = h.connection.get().chat;
     expect(chat).toHaveLength(CHAT_LINES);
     expect(chat[0]!.at).toBe(SERVER_NOW + 3);
-    expect(chat.at(-1)).toEqual({ channel: 'players', from: { seat: 2, handle: 'bryn' }, phrase: 'gl', at: SERVER_NOW + CHAT_LINES + 2 });
+    expect(chat.at(-1)).toEqual({ key: CHAT_LINES + 3, channel: 'players', from: { seat: 2, handle: 'bryn' }, phrase: 'gl', at: SERVER_NOW + CHAT_LINES + 2 });
+  });
+
+  it('numbers every line once: a line keeps its number when older ones are dropped', async () => {
+    const h = harness();
+    const socket = await h.open();
+    socket.push({ t: 'match.sync', d: matchSync() });
+    const say = (n: number) => socket.push({ t: 'chat.msg', d: { channel: 'players', from: { seat: 2, handle: 'bryn' }, phrase: 'gl', at: SERVER_NOW + n } });
+    for (let n = 0; n < CHAT_LINES; n++) say(n);
+    const before = h.connection.get().chat.map((line) => line.key);
+    expect(before).toEqual(Array.from({ length: CHAT_LINES }, (_, index) => index + 1));
+    say(CHAT_LINES);
+    const after = h.connection.get().chat.map((line) => line.key);
+    // The window moved by one: 49 lines are the same lines, and one is new.
+    expect(after).toEqual([...before.slice(1), CHAT_LINES + 1]);
+    expect(new Set(after).size).toBe(CHAT_LINES);
   });
 
   it('notes "slow down" until the time the server names when chat is rate-limited', async () => {
@@ -486,6 +558,22 @@ describe('ping (section 7)', () => {
     socket.push({ t: 'pong', re: socket.of('ping')[1]!.id, now: SERVER_NOW + 20_040, d: socket.of('ping')[1]!.d });
     await vi.advanceTimersByTimeAsync(20_000);
     expect(socket.of('ping')).toHaveLength(3);
+  });
+
+  it('checks a ping against the protocol like every other frame: one the protocol would refuse is not sent', async () => {
+    let ids = 0;
+    // The first id is fine; the second is longer than the 64 characters a command id may have.
+    const h = harness({ makeId: () => (++ids === 2 ? 'x'.repeat(65) : `c${ids}`) });
+    const socket = await h.open();
+    expect(socket.of('ping')).toHaveLength(1);
+    socket.push({ t: 'pong', re: socket.of('ping')[0]!.id, d: { t0: SERVER_NOW } });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(socket.sent).toHaveLength(1);
+    for (const frame of socket.sent) expect(ClientMessage.safeParse(frame).success).toBe(true);
+    // The next one goes out as usual, and the connection was not given up over the one not sent.
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(socket.of('ping')).toHaveLength(2);
+    expect(socket.closedByClient).toBeNull();
   });
 
   it('a ping is not a command: a pong settles nothing else, and a pong for an unknown ping is ignored', async () => {

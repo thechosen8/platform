@@ -33,8 +33,9 @@
     {channel === 'players' ? 'Quick phrases to the players at the table.' : 'Quick phrases among spectators. Players do not see them.'}
   </p>
   <ol class="lines" role="log" aria-live="polite" aria-relevant="additions" aria-label={`${title} messages`}>
-    {#each shown as line, index (index)}
-      <li>
+    <!-- Keyed by the line's own number: at the cap a new line is a new element, so the log announces it. -->
+    {#each shown as line (line.key)}
+      <li data-line={line.key}>
         {#if line.from.seat !== null}<SeatSymbol seat={line.from.seat} size={20} />{/if}
         <span class="from">{line.from.handle}:</span>
         <span class="said">{PHRASE_TEXT[line.phrase]}</span>

@@ -34,6 +34,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
   RATE_LIMITED: 'Slow down a little, then try again.',
   BAD_MESSAGE: 'That could not be sent.',
   DISCONNECTED: 'The connection was lost before an answer came.',
+  TOO_LARGE: 'That is too large to send.',
 };
 
 /** The reader's text for a refusal code; a code this client does not know gets a general sentence. */

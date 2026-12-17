@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import Board from '../src/Board.svelte';
 import source from '../src/Board.svelte?raw';
 import { asView, bidOfMine, describeRound, matched, previewBid, refusalText, roundStatus, sideScores } from '../src/board.ts';
-import { NAMES, bidNext, props, sealedRound, start, viewOf } from './tables.ts';
+import { NAMES, bidNext, people, props, sealedRound, start, viewOf } from './tables.ts';
 
 const board = (state: RefbidState, viewer: number | 'spectator', change: Parameters<typeof props>[2] = {}): string => html(Board, props(state, viewer, change));
 const row = (markup: string, seat: number): string => elements(elements(markup, 'table', /data-testid="refbid-seats"/)[0]!, 'tr', new RegExp(`data-seat="${seat}"`))[0]!;
@@ -322,5 +322,24 @@ describe('the board\'s styles (FR-030)', () => {
     expect(css).toMatch(/label\.card:has\(input:checked\) \{[^}]*border-width: 3px/);
     expect(css).toMatch(/label\.card:has\(input:focus-visible\) \{[^}]*outline: 3px solid/);
     expect(always).not.toMatch(/(^|[\s;{])(background(-color)?|color): /);
+  });
+});
+
+describe('names on the board', () => {
+  it('shows a name as text, whatever it holds: in the table, in the last round and in every finished round', () => {
+    const HOSTILE = '<img src=x onerror="alert(1)"><b>bold</b>&amp;"quoted"';
+    const played = sealedRound(sealedRound(start(3, 'sealed'), [1, 2, 3]), [4, 4, 5]);
+    const named = people(3, 0).map((person) => (person.seat === 0 ? person : { ...person, name: HOSTILE }));
+    for (const viewer of [0, 'spectator'] as const) {
+      const markup = board(played, viewer, { people: viewer === 0 ? named : named.map((person) => ({ ...person, you: false })) });
+      expect(elements(markup, 'img')).toHaveLength(0);
+      expect(elements(markup, 'b')).toHaveLength(0);
+      expect(markup).not.toContain('<img');
+      for (const tag of markup.match(/<[a-z][^>]*>/g) ?? []) expect(tag).not.toContain('onerror');
+      // It is there, as text: in the seats' table and in the sentence about each round.
+      expect(markup.split('&lt;img src=x onerror=').length - 1).toBeGreaterThanOrEqual(6);
+      expect(markup).toContain('&lt;b>bold&lt;/b>&amp;amp;');
+    }
+    expect(source).not.toContain('{@html');
   });
 });

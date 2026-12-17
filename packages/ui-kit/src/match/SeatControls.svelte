@@ -5,6 +5,7 @@
   // watching.
   import type { SeatInfo } from '@chosen8/protocol';
   import Icon from './Icon.svelte';
+  import { takeFocus } from './focus.ts';
 
   interface Props {
     /** The host's state of this connection's own seat. */
@@ -35,6 +36,20 @@
 
   // svelte-ignore state_referenced_locally
   let asking = $state(confirming);
+  // Where the focus goes when one control takes the place of the one just pressed: into the question
+  // when "resign" opened it, back to "resign" when an answer closed it. Nothing moves before a press.
+  let moved = $state<'nowhere' | 'to-question' | 'to-resign'>('nowhere');
+
+  function ask(): void {
+    moved = 'to-question';
+    asking = true;
+  }
+
+  function answer(resign: boolean): void {
+    moved = 'to-resign';
+    asking = false;
+    if (resign) onresign();
+  }
 </script>
 
 {#if shown}
@@ -63,13 +78,13 @@
       {#if !resigning}
         <!-- Shown by the other part. -->
       {:else if asking}
-        <div class="confirm" role="group" aria-label="Resign from this match?">
+        <div class="confirm" role="group" aria-label="Resign from this match?" tabindex="-1" use:takeFocus={moved === 'to-question'}>
           <p>Resign from this match? A bot takes your seat and you are placed below everyone still playing. This cannot be undone.</p>
-          <button type="button" {disabled} data-action="resign-confirm" onclick={() => { asking = false; onresign(); }}>Yes, resign</button>
-          <button type="button" data-action="resign-cancel" onclick={() => (asking = false)}>Keep playing</button>
+          <button type="button" {disabled} data-action="resign-confirm" onclick={() => answer(true)}>Yes, resign</button>
+          <button type="button" data-action="resign-cancel" onclick={() => answer(false)}>Keep playing</button>
         </div>
       {:else}
-        <button type="button" class="quiet" {disabled} data-action="resign" onclick={() => (asking = true)}>Resign</button>
+        <button type="button" class="quiet" {disabled} data-action="resign" use:takeFocus={moved === 'to-resign'} onclick={ask}>Resign</button>
       {/if}
     {/if}
   </div>

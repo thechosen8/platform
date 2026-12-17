@@ -63,7 +63,7 @@
           {#if row.answered}
             <span class="answer" data-answer="answered"><Icon name="check" /> Answered</span>
           {:else if row.asked}
-            <span class="answer" data-answer="open"><Icon name="dots" /> To answer</span>
+            <span class="answer" class:timed={row.clock !== undefined} data-answer="open"><Icon name="dots" /> To answer</span>
           {/if}
           {#if row.clock !== undefined}
             <Clock {now} turnEndsAt={row.clock.turnEndsAt} dueAt={row.clock.dueAt} timedOut={row.timedOut} />
@@ -145,6 +145,57 @@
 
   .team {
     font-size: 0.875rem;
+  }
+
+  /*
+   * On a phone the seats are a short list, one line each: symbol, name, the state's icon and word, the
+   * answered mark and the clock. Eight seats then leave the decision on the first screen (FR-030).
+   * What is taken out of sight stays in the page for a screen reader.
+   */
+  @media (max-width: 40rem) {
+    .seat-bar {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.25rem;
+    }
+
+    .seat {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0 0.5rem;
+      padding: 0.125rem 0.5rem;
+      border-radius: 0.375rem;
+    }
+
+    .who {
+      flex: 1 1 6rem;
+      min-inline-size: 0;
+      gap: 0.375rem;
+    }
+
+    .state,
+    .turn {
+      flex-wrap: nowrap;
+      gap: 0.375rem;
+      font-size: 0.8125rem;
+    }
+
+    .chip,
+    .answer {
+      font-size: 0.8125rem;
+    }
+
+    /* The clock beside it says that the seat is still to answer; the words stay for a screen reader. */
+    .detail,
+    .answer.timed {
+      position: absolute;
+      clip-path: inset(50%);
+      overflow: hidden;
+      inline-size: 1px;
+      block-size: 1px;
+      margin: -1px;
+      white-space: nowrap;
+    }
   }
 
   .visually-hidden {

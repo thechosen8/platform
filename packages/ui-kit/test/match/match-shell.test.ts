@@ -190,7 +190,7 @@ describe('MatchShell: reconnecting (T039)', () => {
     // Commands wait for the connection: the chat's buttons are off, the board keeps its own.
     expect(elements(markup, 'button', /data-phrase/).every((button) => /\sdisabled/.test(openingTag(button)))).toBe(true);
 
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(750);
     h.socket().accept();
     expect(notices(shell(h.connection))).toEqual([]);
   });
@@ -254,6 +254,18 @@ describe('MatchShell: the end', () => {
     expect(handed(markup)['can-act']).toBe('false');
     // The seed is public now, and still nothing the page needs to show.
     expect(markup).not.toContain('cd'.repeat(32));
+  });
+
+  it('shows the ranking to someone who arrives after the end: the match.end that follows the match.sync of an ended match', async () => {
+    const h = harness();
+    const socket = await h.open();
+    socket.push({ t: 'match.sync', d: matchSync({ step: 13, phase: 'finished', decision: null, end: { how: 'complete', reason: '' } }) });
+    // Between the two messages there is no ranking yet, and nothing invented in its place.
+    expect(elements(shell(h.connection), 'tbody')).toHaveLength(0);
+    const outcome = { placements: [{ seat: 0, place: 2 }, { seat: 1, place: 1 }, { seat: 2, place: 3 }] };
+    socket.push({ t: 'match.end', d: { end: 'complete', step: 13, outcome, seed: 'cd'.repeat(32) } });
+    const rows = elements(elements(shell(h.connection), 'tbody')[0]!, 'tr').map((row) => text(row));
+    expect(rows).toEqual(['1st Careful bidder Bot', '2nd ada You', '3rd bryn']);
   });
 
   it('says how a match ended that was not played to its end', async () => {

@@ -27,7 +27,7 @@
     /** The game's board, from the registry's interface entry point; null while it loads. */
     board: Component<GameBoardProps> | null;
     /** The bot levels of the game, for the host in the lobby. */
-    bots?: BotChoice[];
+    bots?: readonly BotChoice[];
     /** The game's settings in the lobby, for the host. */
     lobbySettings?: Snippet;
     /** Where `connect` is asked; the page's own origin when left out. */

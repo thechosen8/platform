@@ -9,19 +9,24 @@
 //   single-use ticket; the socket is opened with two subprotocols, `chosen8.match.v1` and
 //   `ticket.<ticket>` (section 2). Every attempt asks for a new ticket.
 // - Every command gets an id and is answered once, by an `ack` or an `err` naming it in `re`; a `ping`
-//   by its `pong` (section 3). The promise a command returns settles on that answer.
+//   by its `pong` (section 3). The promise a command returns settles on that answer, also when the
+//   answer's payload is one this client cannot read (a code added later): its `re` is enough.
 // - Order is by step: a `match.step` that is neither the next step nor the held step again is not
 //   applied; the client sends `sync` and takes the `match.sync` that follows (section 7).
-// - When the socket drops, the client connects again after 0.5 s, doubling to 10 s, each delay varied
-//   by ±50% and never longer than 10 s, and sends every unanswered command again with its id. An `act`
-//   that was acknowledged is sent again, with its id, when a `match.sync` shows `mine: null` for the
-//   same step: the server restarted in between (section 7; spec FR-018, FR-019).
+// - When the socket drops, the client connects again after a delay drawn from
+//   [max(0.5 s, b/2), min(10 s, 1.5·b)], where the base `b` starts at 0.5 s, doubles up to 10 s and
+//   starts over only after a connection stayed open 10 s. After close code 1013 it waits at least
+//   5 s, and after a `429` from `connect` at least what `Retry-After` names. Every unanswered command
+//   is sent again with its id, except chat (settled as not sent when the socket is lost) and a command
+//   the server closed the connection on with 1009 (settled with a local error). An `act` that was
+//   acknowledged is sent again, with its id, when a `match.sync` shows `mine: null` for the same
+//   step: the server restarted in between (section 7; spec FR-018, FR-019).
 // - `ping` goes out when the socket opens and every 20 s; each `pong` gives the clock estimate one
-//   sample (clock.ts).
+//   sample (clock.ts). A `ping` without a `pong` or an `err` within 20 s means the connection is dead.
 //
 // The socket, `fetch`, the clock and the random source are handed in, so the tests drive all of it
 // with fakes; in a browser the defaults are the real ones.
-import { ClientMessage, ConnectResponse, QUICK_PHRASES, SUBPROTOCOL, ServerMessage, TICKET_SUBPROTOCOL_PREFIX } from '@chosen8/protocol';
+import { ClientMessage, ConnectResponse, ErrorInfo as ErrorInfoSchema, MAX_FRAME_BYTES, QUICK_PHRASES, SUBPROTOCOL, ServerMessage, TICKET_SUBPROTOCOL_PREFIX } from '@chosen8/protocol';
 import type { ChatChannel, ErrorInfo, LobbyState, MatchEnd, MatchSync, QuickPhrase, SocketErrorCode, You } from '@chosen8/protocol';
 import { PING_INTERVAL_MS, createClockEstimate } from './clock.ts';
 import type { ClockEstimate } from './clock.ts';
@@ -44,6 +49,8 @@ export interface SocketLike {
 
 export interface FetchResponseLike {
   readonly status: number;
+  /** The answer's headers; only `Retry-After` is read, on a `429`. */
+  readonly headers?: { get(name: string): string | null };
   json(): Promise<unknown>;
 }
 
@@ -99,6 +106,8 @@ export interface MatchPicture extends MatchSync {
 }
 
 export interface ChatLine {
+  /** The line's number on this connection, counted from 1: it stays the line's own when older lines are dropped. */
+  key: number;
   channel: ChatChannel;
   from: { seat: number | null; handle: string };
   phrase: QuickPhrase;
@@ -125,12 +134,22 @@ export interface MatchConnectionState {
   offsetMs: number;
 }
 
-/** A code only the client gives: the command was not sent, or its connection ended before an answer. */
-export type LocalCode = 'DISCONNECTED';
+/**
+ * Codes only the client gives. `DISCONNECTED`: the command was not sent, or its connection ended before
+ * an answer and it is not sent again. `TOO_LARGE`: the frame is over the protocol's limit, or the
+ * server closed the connection on it with 1009. `UNKNOWN`: the server refused with a payload that has
+ * no code this client can read.
+ */
+export type LocalCode = 'DISCONNECTED' | 'TOO_LARGE' | 'UNKNOWN';
 
 export type CommandResult =
   | { ok: true }
-  | { ok: false; code: SocketErrorCode | LocalCode; local: boolean; error?: ErrorInfo };
+  /**
+   * `code` is a code of version 1, a local one, or a code a later server sent that this client does
+   * not know (`refusalText` has a general sentence for it). `error` is there when the payload was a
+   * whole `err` of version 1.
+   */
+  | { ok: false; code: SocketErrorCode | LocalCode | (string & {}); local: boolean; error?: ErrorInfo };
 
 export interface MatchConnection {
   /** The Svelte store contract: `run` is called now and after every change; the result unsubscribes. */
@@ -165,23 +184,43 @@ export interface MatchConnection {
 // Constants
 // ---------------------------------------------------------------------------------------------------
 
-/** The first reconnect delay before its variation (section 7). */
+/** The first base delay, and the shortest delay there is (section 7). */
 export const RECONNECT_FIRST_MS = 500;
-/** No reconnect delay is longer, variation included (spec FR-019). */
+/** No reconnect delay of the client's own is longer (spec FR-019). */
 export const RECONNECT_MAX_MS = 10_000;
+/** The base delay returns to the first one only after a connection stayed open this long (section 7). */
+export const RECONNECT_RESET_AFTER_MS = 10_000;
+/** After close code 1013 (a spectator that cannot keep up) the client waits at least this long (section 7). */
+export const RECONNECT_AFTER_1013_MS = 5_000;
 /** Chat lines kept; older ones are dropped. Nothing is stored anywhere (spec, assumptions). */
 export const CHAT_LINES = 50;
 /** How long the "slow down" notice stays when the server names no time. */
 const SLOW_DOWN_DEFAULT_MS = 1_500;
 
 /**
- * The delay before reconnect attempt `attempt` (0 for the first): 0.5 s doubling to 10 s, varied by
- * ±50% with `random` in [0, 1), and never longer than 10 s.
+ * The delay before reconnect attempt `attempt` (0 for the first), as section 7 gives it: the base `b`
+ * is 0.5 s and doubles up to 10 s, and the delay is drawn uniformly from
+ * [max(0.5 s, b/2), min(10 s, 1.5·b)] with `random` in [0, 1).
  */
 export function reconnectDelay(attempt: number, random: number): number {
   const base = Math.min(RECONNECT_MAX_MS, RECONNECT_FIRST_MS * 2 ** Math.min(Math.max(0, attempt), 16));
-  const varied = base * (0.5 + Math.min(Math.max(random, 0), 1));
-  return Math.round(Math.min(RECONNECT_MAX_MS, varied));
+  const low = Math.max(RECONNECT_FIRST_MS, base / 2);
+  const high = Math.min(RECONNECT_MAX_MS, base * 1.5);
+  return Math.round(low + (high - low) * Math.min(Math.max(random, 0), 1));
+}
+
+/** The wait a `429` asks for in `Retry-After` (seconds, or an HTTP date), in milliseconds; null when it names none. */
+export function retryAfterMs(value: string | null | undefined, localNow: number): number | null {
+  if (value === null || value === undefined) return null;
+  const text = value.trim();
+  if (/^\d+$/.test(text)) return Number(text) * 1000;
+  const date = Date.parse(text);
+  return Number.isNaN(date) ? null : Math.max(0, date - localNow);
+}
+
+const encoder = new TextEncoder();
+function bytesOf(frame: unknown): number {
+  return encoder.encode(JSON.stringify(frame)).length;
 }
 
 const INITIAL: MatchConnectionState = {
@@ -200,6 +239,12 @@ const INITIAL: MatchConnectionState = {
 type Frame = ClientMessage;
 /** A client message without its id: the `d` of each `t` stays tied to it. */
 type Body = { [T in Frame['t']]: { t: T; d: Extract<Frame, { t: T }>['d'] } }[Frame['t']];
+
+interface ActSent {
+  id: string;
+  step: number;
+  action: unknown;
+}
 
 interface Waiting {
   frame: Frame;
@@ -257,19 +302,34 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
   /** Counts connection attempts, so that the answer of an abandoned one is ignored. */
   let generation = 0;
   let everOpen = false;
-  /** Reconnect attempts since a connection last showed a picture. */
+  /** Reconnect attempts since a connection last stayed open for `RECONNECT_RESET_AFTER_MS`. */
   let attempts = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let pingTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Runs while a socket is open: when it fires, the connection has proved itself and the delays start over. */
+  let steadyTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The socket URL of the last ticket: another one is another node, with another clock. */
+  let lastUrl: string | null = null;
+  let chatLines = 0;
 
   /** Commands without an answer, in the order they were given. */
   const waiting = new Map<string, Waiting>();
-  /** `ping`s without a `pong`, by id. */
+  /** `ping`s without a `pong` or an `err`, by id. */
   const pings = new Set<string>();
+  /** The commands sent on the current socket that have no answer yet: one of them is what a 1009 closed on. */
+  const sentHere = new Set<string>();
   /** The id of a `sync` that has no answer yet, so that a second one is not sent beside it. */
   let syncId: string | null = null;
-  /** This seat's last `act`: kept to send it again if a restarted server lost it. */
-  let lastAct: { id: string; step: number; action: unknown; acked: boolean } | null = null;
+  /** This seat's `act` that has no answer yet. */
+  let flightAct: ActSent | null = null;
+  /**
+   * This seat's last acknowledged `act` of the open step: what the server holds as its submission. It
+   * is kept apart from the one in flight, so that a refused change of a revisable answer does not lose
+   * it: it is sent again if a restarted server no longer has it (section 7, FR-018).
+   */
+  let heldAct: ActSent | null = null;
+  /** A `match.sync` showed that the server lost `heldAct` while another `act` was in flight. */
+  let heldActLost = false;
 
   function set(change: Partial<MatchConnectionState>): void {
     state = { ...state, ...change };
@@ -279,7 +339,9 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
   // --- sending ---
 
   function transmit(frame: Frame): void {
-    if (socket !== null && socketOpen) socket.send(JSON.stringify(frame));
+    if (socket === null || !socketOpen) return;
+    if (frame.t !== 'ping') sentHere.add(frame.id);
+    socket.send(JSON.stringify(frame));
   }
 
   /** Gives a command its id, keeps it until it is answered and sends it if the socket is open. */
@@ -288,6 +350,12 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
     if (!built.success) return { id: null, done: Promise.resolve({ ok: false, code: 'BAD_MESSAGE', local: true }) };
     if (stopped || final !== null) return { id: null, done: Promise.resolve({ ok: false, code: 'DISCONNECTED', local: true }) };
     const frame = built.data;
+    // The server closes a connection on a larger frame (section 2): it is never sent.
+    if (bytesOf(frame) > MAX_FRAME_BYTES) return { id: null, done: Promise.resolve({ ok: false, code: 'TOO_LARGE', local: true }) };
+    // Chat is not kept for a later connection (section 7): without an open socket it is not sent.
+    if (frame.t === 'chat.send' && !(socket !== null && socketOpen)) {
+      return { id: null, done: Promise.resolve({ ok: false, code: 'DISCONNECTED', local: true }) };
+    }
     const done = new Promise<CommandResult>((settle) => {
       waiting.set(frame.id, { frame, settle });
     });
@@ -307,6 +375,7 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
     const entry = waiting.get(id);
     if (entry === undefined) return;
     waiting.delete(id);
+    sentHere.delete(id);
     if (syncId === id) syncId = null;
     entry.settle(result);
   }
@@ -319,16 +388,18 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
   }
 
   function sendPing(): void {
-    const frame: Frame = { id: makeId(), t: 'ping', d: { t0: now() } };
-    pings.add(frame.id);
-    transmit(frame);
+    const built = ClientMessage.safeParse({ id: makeId(), t: 'ping', d: { t0: now() } });
+    if (!built.success) return;
+    pings.add(built.data.id);
+    transmit(built.data);
   }
 
   function schedulePing(): void {
     pingTimer = setTimeout(() => {
       pingTimer = null;
       if (socket === null || !socketOpen) return;
-      // The last ping has no pong after a whole interval: the socket is dead, whatever it says.
+      // A ping has had no `pong` or `err` within 20 s: the connection is dead, whatever the socket
+      // says (section 7). A socket that died right after an answered ping is noticed one interval later.
       if (pings.size > 0) {
         dropSocket();
         scheduleReconnect();
@@ -344,8 +415,10 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
   function clearTimers(): void {
     if (reconnectTimer !== null) clearTimeout(reconnectTimer);
     if (pingTimer !== null) clearTimeout(pingTimer);
+    if (steadyTimer !== null) clearTimeout(steadyTimer);
     reconnectTimer = null;
     pingTimer = null;
+    steadyTimer = null;
   }
 
   /** Lets go of the current socket without waiting for it to say that it closed. */
@@ -354,10 +427,17 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
     socket = null;
     socketOpen = false;
     if (pingTimer !== null) clearTimeout(pingTimer);
+    if (steadyTimer !== null) clearTimeout(steadyTimer);
     pingTimer = null;
+    steadyTimer = null;
     pings.clear();
+    sentHere.clear();
     // A `sync` is not sent again: the server sends the picture by itself after the next upgrade.
     if (syncId !== null) settle(syncId, { ok: false, code: 'DISCONNECTED', local: true });
+    // Nor is chat: the server remembers no chat ids, so a second sending would be a second line (section 7).
+    for (const [id, entry] of [...waiting]) {
+      if (entry.frame.t === 'chat.send') settle(id, { ok: false, code: 'DISCONNECTED', local: true });
+    }
     if (old === null) return;
     old.onopen = null;
     old.onmessage = null;
@@ -376,14 +456,15 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
     clearTimers();
     dropSocket(1000);
     for (const id of [...waiting.keys()]) settle(id, { ok: false, code: 'DISCONNECTED', local: true });
-    lastAct = null;
+    forgetActs();
     set({ status: 'closed', closed: reason });
   }
 
-  function scheduleReconnect(): void {
+  /** `atLeast`: a wait the server asked for (1013, `Retry-After`); the client's own delay is never shorter than it. */
+  function scheduleReconnect(atLeast = 0): void {
     if (stopped || final !== null || reconnectTimer !== null) return;
     set({ status: everOpen ? 'reconnecting' : 'connecting' });
-    const delay = reconnectDelay(attempts, random());
+    const delay = Math.max(reconnectDelay(attempts, random()), atLeast);
     attempts++;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
@@ -419,7 +500,8 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
       else if (answer.status === 403) finish(code === 'SPECTATORS_OFF' ? 'spectators-off' : 'refused');
       else if (answer.status === 404) finish('not-found');
       else if (answer.status === 409) finish('match-over');
-      else scheduleReconnect();   // a limit or a fault of the server: try again later
+      else if (answer.status === 429) scheduleReconnect(retryAfterMs(answer.headers?.get('retry-after'), now()) ?? 0);
+      else scheduleReconnect();   // a fault of the server: try again later
       return;
     }
     const ticket = ConnectResponse.safeParse(body);
@@ -427,6 +509,10 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
       scheduleReconnect();
       return;
     }
+
+    // Another node has another clock: the estimate starts over (the first message gives a new guess).
+    if (lastUrl !== null && lastUrl !== ticket.data.url) clock.reset();
+    lastUrl = ticket.data.url;
 
     let opened: SocketLike;
     try {
@@ -447,6 +533,10 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
       socketOpen = true;
       everOpen = true;
       set({ status: 'open' });
+      steadyTimer = setTimeout(() => {
+        steadyTimer = null;
+        attempts = 0;
+      }, RECONNECT_RESET_AFTER_MS);
       // Everything without an answer goes out again, with the ids it had (section 7).
       for (const entry of waiting.values()) transmit(entry.frame);
       sendPing();
@@ -455,13 +545,32 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
     opened.onmessage = (event) => {
       if (socket === opened) receive(event.data);
     };
-    opened.onclose = () => {
+    opened.onclose = (event) => {
       if (socket !== opened) return;
+      const code = event?.code;
+      // 1009: a frame was too large for the server. The largest command sent here without an answer
+      // is the one; it is settled and never sent again (section 7).
+      let tooLarge: string | null = null;
+      if (code === 1009) {
+        let most = -1;
+        for (const id of sentHere) {
+          const entry = waiting.get(id);
+          const size = entry === undefined ? -1 : bytesOf(entry.frame);
+          if (size > most) {
+            most = size;
+            tooLarge = id;
+          }
+        }
+      }
       dropSocket();
+      if (tooLarge !== null) {
+        if (flightAct?.id === tooLarge) flightAct = null;
+        settle(tooLarge, { ok: false, code: 'TOO_LARGE', local: true });
+      }
       if (final !== null) return;
       if (state.result !== null) finish('match-ended');
       else if (state.lobbyClosed !== null) finish('lobby-closed');
-      else scheduleReconnect();
+      else scheduleReconnect(code === 1013 ? RECONNECT_AFTER_1013_MS : 0);
     };
     opened.onerror = () => {
       // A browser reports nothing more here; `onclose` follows and decides.
@@ -479,9 +588,13 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
       return;
     }
     // A frame that is not a message of version 1 (a `t` of a later version, a payload that fails its
-    // schema) is ignored, as section 5 asks of a reader.
+    // schema) is ignored, as section 5 asks of a reader. An answer is the exception: an `ack`, `err`
+    // or `pong` this client cannot read still settles the command its `re` names (section 7).
     const parsed = ServerMessage.safeParse(json);
-    if (!parsed.success) return;
+    if (!parsed.success) {
+      settleUnread(json);
+      return;
+    }
     const message = parsed.data;
     if (clock.sampleCount() === 0) {
       clock.hint(message.now, now());
@@ -493,7 +606,10 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
         acknowledged(message.re);
         return;
       case 'err':
-        if (message.re !== undefined) refused(message.re, message.d);
+        if (message.re === undefined) return;
+        // A refused `ping` (the command limit) is an answer too: the connection is alive.
+        if (pings.delete(message.re)) return;
+        refused(message.re, message.d.code, message.d);
         return;
       case 'pong':
         if (!pings.delete(message.re)) return;
@@ -501,14 +617,12 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
         set({ offsetMs: clock.offset() });
         return;
       case 'lobby.state':
-        attempts = 0;
         set({ lobby: message.d, you: message.d.you, match: null });
         return;
       case 'lobby.closed':
         set({ lobbyClosed: message.d.reason });
         return;
       case 'match.sync':
-        attempts = 0;
         takeSync(message.d);
         return;
       case 'match.step':
@@ -524,7 +638,7 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
         set({ match: { ...held, locked: message.d.seats } });
         // Another connection of this seat answered (a second tab): `sync` gives this one `mine` (section 5).
         const seat = state.you?.role === 'player' ? state.you.seat : null;
-        if (seat !== null && message.d.seats.includes(seat) && held.mine === null && lastAct?.step !== held.step) void askSync();
+        if (seat !== null && message.d.seats.includes(seat) && held.mine === null && flightAct?.step !== held.step && heldAct?.step !== held.step) void askSync();
         return;
       }
       case 'match.seat': {
@@ -539,7 +653,7 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
       case 'match.end': {
         const held = state.match;
         const ended = message.d;
-        lastAct = null;
+        forgetActs();
         if (held === null) {
           set({ result: ended });
           return;
@@ -552,7 +666,7 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
         return;
       }
       case 'chat.msg':
-        set({ chat: [...state.chat, message.d].slice(-CHAT_LINES) });
+        set({ chat: [...state.chat, { key: ++chatLines, ...message.d }].slice(-CHAT_LINES) });
         return;
     }
   }
@@ -562,23 +676,68 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
     return typeof reason === 'string' ? reason : '';
   }
 
+  /** An answer whose payload is not version 1's: its `re` is read by itself and the command settled. */
+  function settleUnread(json: unknown): void {
+    if (typeof json !== 'object' || json === null) return;
+    const { t, re, d } = json as { t?: unknown; re?: unknown; d?: unknown };
+    if (typeof re !== 'string' || (t !== 'ack' && t !== 'err' && t !== 'pong')) return;
+    // Whatever it says, it answers the ping: the connection is alive. It gives no clock sample.
+    if (pings.delete(re)) return;
+    if (t === 'ack') acknowledged(re);
+    else if (t === 'err') {
+      const code = typeof d === 'object' && d !== null ? (d as { code?: unknown }).code : undefined;
+      const whole = ErrorInfoSchema.safeParse(d);
+      refused(re, typeof code === 'string' && code !== '' ? code.slice(0, 64) : 'UNKNOWN', whole.success ? whole.data : undefined);
+    }
+  }
+
+  function forgetActs(): void {
+    flightAct = null;
+    heldAct = null;
+    heldActLost = false;
+  }
+
+  function resendHeldAct(): void {
+    if (heldAct === null || waiting.has(heldAct.id)) return;
+    const frame: Frame = { id: heldAct.id, t: 'act', d: { step: heldAct.step, action: heldAct.action } };
+    waiting.set(frame.id, { frame, settle: () => undefined });
+    transmit(frame);
+  }
+
   function acknowledged(id: string): void {
-    if (lastAct?.id === id) {
-      lastAct.acked = true;
+    if (flightAct?.id === id) {
+      heldAct = flightAct;
+      flightAct = null;
+      heldActLost = false;
+    }
+    if (heldAct?.id === id) {
       const held = state.match;
       // The server now holds this as the seat's submission; `sync` would say the same in `mine`.
-      if (held !== null && held.step === lastAct.step) set({ match: { ...held, mine: lastAct.action } });
+      if (held !== null && held.step === heldAct.step) set({ match: { ...held, mine: heldAct.action } });
     }
     settle(id, { ok: true });
   }
 
-  function refused(id: string, error: ErrorInfo): void {
-    if (lastAct?.id === id) lastAct = null;
+  function refused(id: string, code: string, error: ErrorInfo | undefined): void {
     const entry = waiting.get(id);
-    if (entry?.frame.t === 'chat.send' && error.code === 'RATE_LIMITED') {
-      set({ slowDownUntil: now() + (retryAfterOf(error) ?? SLOW_DOWN_DEFAULT_MS) });
+    if (entry?.frame.t === 'chat.send' && code === 'RATE_LIMITED') {
+      set({ slowDownUntil: now() + ((error === undefined ? null : retryAfterOf(error)) ?? SLOW_DOWN_DEFAULT_MS) });
     }
-    settle(id, { ok: false, code: error.code, local: false, error });
+    const result: CommandResult = { ok: false, code, local: false };
+    if (error !== undefined) result.error = error;
+    settle(id, result);
+    if (flightAct?.id === id) {
+      flightAct = null;
+      // The change was refused, and the answer the server had acknowledged before is gone from it:
+      // that one goes out again.
+      if (heldActLost) {
+        heldActLost = false;
+        resendHeldAct();
+      }
+    } else if (heldAct?.id === id) {
+      // The server refused what it once acknowledged (the step moved on): there is nothing to restore.
+      heldAct = null;
+    }
   }
 
   function takeSync(picture: MatchSync): void {
@@ -589,18 +748,16 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
       lobby: null,
       match: { ...picture, events: [], timedOut: sameStep ? held.timedOut : [] },
     });
-    if (lastAct === null) return;
-    if (lastAct.step !== picture.step) {
-      lastAct = null;
-      return;
-    }
+    if (flightAct !== null && flightAct.step !== picture.step) flightAct = null;
+    if (heldAct !== null && heldAct.step !== picture.step) heldAct = null;
+    heldActLost = false;
+    if (heldAct === null || picture.mine !== null || picture.phase !== 'running') return;
     // Acknowledged, and the server no longer holds it: it restarted in between. The same id again,
-    // so a server that does still hold it answers as it did the first time (section 7).
-    if (lastAct.acked && picture.mine === null && picture.phase === 'running' && !waiting.has(lastAct.id)) {
-      const frame: Frame = { id: lastAct.id, t: 'act', d: { step: lastAct.step, action: lastAct.action } };
-      waiting.set(frame.id, { frame, settle: () => undefined });
-      transmit(frame);
-    }
+    // so a server that does still hold it answers as it did the first time (section 7). While a later
+    // `act` of this step is in flight (it went out again when the socket opened) the older one waits:
+    // sent now, it would arrive after the newer one and replace it.
+    if (flightAct !== null) heldActLost = true;
+    else resendHeldAct();
   }
 
   function takeStep(step: Extract<ServerMessage, { t: 'match.step' }>['d']): void {
@@ -613,7 +770,7 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
     }
     if (held.phase === 'finished' || held.phase === 'aborted') return;
     const advanced = step.step === held.step + 1;
-    if (advanced && lastAct !== null) lastAct = null;
+    if (advanced) forgetActs();
     set({
       lobby: null,
       match: {
@@ -675,7 +832,7 @@ export function createMatchConnection(options: ConnectionOptions): MatchConnecti
       if (held.phase !== 'running') return refuse('NOT_RUNNING');
       const step = held.step;
       const asked = issue({ t: 'act', d: { step, action } });
-      if (asked.id !== null) lastAct = { id: asked.id, step, action, acked: false };
+      if (asked.id !== null) flightAct = { id: asked.id, step, action };
       return asked.done;
     },
     resign() {
