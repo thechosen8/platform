@@ -29,8 +29,23 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 
 ## What can start now
 
-- **001 Foundation, all of it.** Nothing blocks it. Phases 1 and 2 (setup and shared prerequisites) come first; after them the five user stories are largely independent of each other.
-- **008 Lanternreach, the tuning work that needs only simulation** (T041, T042, T047, and the simulation parts of T075-T079 and T082): it uses the existing rules, bots and simulator. Parts that need beta players wait for the beta. Every rule change needs simulation evidence in `games/conquest/RULES.md`, and the lead keeps that file.
+- **001 Foundation, all of it** ([#1](https://github.com/thechosen8/platform/issues/1)). Nothing blocks it. Phases 1 and 2 (setup and shared prerequisites) come first and have one owner; after them the stories are largely independent of each other.
+- **008 Lanternreach, two tracks** ([#2](https://github.com/thechosen8/platform/issues/2)):
+  - the game's interface as a package: move the board out of the demo into `games/conquest/ui` (T007, T023), then the phone, keyboard and Tide-summary tasks of phases 4 and 5;
+  - rules package, balance and originality: T014-T016, the simulator measures and the acceptance report (T041, T042, T077, T047), the simulation parts of T075-T079 and T082, and T053-T055. Parts that need beta players wait for the beta. Every rule change needs simulation evidence in `games/conquest/RULES.md`, and the lead keeps that file.
+
+## Splitting the work between agents
+
+With three agents, each always has a feature or a track of its own, and the lead reviews and merges.
+
+| When | Agent 1 | Agent 2 | Agent 3 |
+|---|---|---|---|
+| Now | 001 phases 1 and 2 | 008 interface track | 008 rules and balance track |
+| After 001 phases 1 and 2 merge | 001 story 3 (Compose stack), then story 5 (backups) | 001 stories 1 and 2 (checks, import rules) | 001 story 4 (migrations) |
+| After the engine contract merges | 002 stories, split by story | 002 stories, split by story | 003, once 001 is far enough |
+| After M1 and M2 | 004 and later features, one issue each, tasked when their turn comes | | |
+
+Two things set the pace more than the number of agents: the engine contract, which the lead writes itself and which 002, 004 and most of 008 wait for, and review, because every PR is reviewed by the lead before it merges.
 
 ## What waits
 
