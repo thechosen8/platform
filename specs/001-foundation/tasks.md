@@ -62,16 +62,16 @@ description: "Task list for 001-foundation"
 
 ### Tests for User Story 1
 
-- [ ] T016 [P] [US1] Integration test helper that starts the server as a subprocess on a given runtime and waits for the port in `apps/server/test/helpers/spawn-server.ts`
-- [ ] T017 [US1] Integration test: server answers `GET /api/health` with its runtime name, run once per runtime, in `apps/server/test/health.int.test.ts`
-- [ ] T018 [P] [US1] Test that `env.ts` exits naming a missing variable and never prints secret values in `apps/server/test/env.test.ts`
+- [x] T016 [P] [US1] Integration test helper that starts the server as a subprocess on a given runtime and waits for the port in `apps/server/test/helpers/spawn-server.ts`
+- [x] T017 [US1] Integration test: server answers `GET /api/health` with its runtime name, run once per runtime, in `apps/server/test/health.int.test.ts`
+- [x] T018 [P] [US1] Test that `env.ts` exits naming a missing variable and never prints secret values in `apps/server/test/env.test.ts`
 
 ### Implementation for User Story 1
 
-- [ ] T019 [US1] Confirm the existing conquest rules and bots suites, `tools/sim` and `apps/demo` build and pass under the new workspace (FR-007); fix only wiring, never behaviour
-- [ ] T020 [US1] Write the CI workflow (install with frozen lockfile, typecheck, lint, boundaries, unit tests, then a `runtime: [bun, node]` matrix for integration tests with PostgreSQL and Redis service containers, demo build) in `.github/workflows/ci.yml` (FR-005, FR-006, research R9)
-- [ ] T021 [US1] Pin all GitHub Actions by commit SHA in `.github/workflows/ci.yml`
-- [ ] T022 [US1] Push a scratch PR with a failing test, confirm both matrix legs report correctly, then close it and delete the branch
+- [x] T019 [US1] Confirm the existing conquest rules and bots suites, `tools/sim` and `apps/demo` build and pass under the new workspace (FR-007); fix only wiring, never behaviour
+- [x] T020 [US1] Write the CI workflow (install with frozen lockfile, typecheck, lint, boundaries, unit tests, then a `runtime: [bun, node]` matrix for integration tests with PostgreSQL and Redis service containers, demo build) in `.github/workflows/ci.yml` (FR-005, FR-006, research R9)
+- [x] T021 [US1] Pin all GitHub Actions by commit SHA in `.github/workflows/ci.yml`
+- [x] T022 [US1] Push a scratch PR with a failing test, confirm both matrix legs report correctly, then close it and delete the branch
 
 **Checkpoint**: User Story 1 is complete: CI is green on `main` for both runtimes.
 
