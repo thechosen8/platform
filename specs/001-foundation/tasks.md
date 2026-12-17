@@ -132,15 +132,15 @@ description: "Task list for 001-foundation"
 
 ### Tests for User Story 4
 
-- [ ] T038 [P] [US4] Integration test: migrate on an empty database records every migration (data-model.md `MigrationRecord.id`, `MigrationRecord.hash`); a second run applies nothing; in `packages/db/test/migrate.int.test.ts`
-- [ ] T039 [P] [US4] Integration test: a fixture migration that fails part-way leaves no changes and exits non-zero naming the migration, and two concurrent runs serialise, in `packages/db/test/migrate-failure.int.test.ts` (FR-024, FR-025)
+- [x] T038 [P] [US4] Integration test: migrate on an empty database records every migration (data-model.md `MigrationRecord.id`, `MigrationRecord.hash`); a second run applies nothing; in `packages/db/test/migrate.int.test.ts`
+- [x] T039 [P] [US4] Integration test: a fixture migration that fails part-way leaves no changes and exits non-zero naming the migration, and two concurrent runs serialise, in `packages/db/test/migrate-failure.int.test.ts` (FR-024, FR-025)
 
 ### Implementation for User Story 4
 
-- [ ] T040 [P] [US4] Create `packages/db` with `package.json`, an empty `src/schema.ts` and `drizzle.config.ts` (research R7)
-- [ ] T041 [US4] Implement the migrate script with a PostgreSQL advisory lock and per-migration transaction in `packages/db/src/migrate.ts`
-- [ ] T042 [US4] Generate and commit the initial migration in `packages/db/drizzle/`
-- [ ] T043 [US4] Add a one-shot `migrate` service to `deploy/compose.yaml` and make `server` and `worker` depend on its successful completion
+- [x] T040 [P] [US4] Create `packages/db` with `package.json`, an empty `src/schema.ts` and `drizzle.config.ts` (research R7)
+- [x] T041 [US4] Implement the migrate script with a PostgreSQL advisory lock and per-migration transaction in `packages/db/src/migrate.ts`
+- [x] T042 [US4] Generate and commit the initial migration in `packages/db/drizzle/`
+- [x] T043 [US4] Add a one-shot `migrate` service to `deploy/compose.yaml` and make `server` and `worker` depend on its successful completion
 
 **Checkpoint**: Schema changes ship through migrations only.
 
