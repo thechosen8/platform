@@ -2,8 +2,10 @@
 // The file runs unchanged under Vitest on Node and under `bun test`.
 import { describe, expect, it } from 'vitest';
 import {
-  CLIENT_MESSAGE_TYPES, ClientEnvelope, ClientMessage, HOST_REPLY_CODES, ID_MAX, LOBBY_ERROR_CODES, MAX_SEATS, PROTOCOL_VERSION,
-  QUICK_PHRASES, SERVER_MESSAGE_TYPES, SOCKET_ERROR_CODES, SUBPROTOCOL, ServerEnvelope, ServerMessage, TEXT_MAX, readClientFrame,
+  CLIENT_MESSAGE_TYPES, ChatChannel, ClientEnvelope, ClientMessage, Controller, DecisionInfo, HOST_REPLY_CODES, ID_MAX, LOBBY_ERROR_CODES,
+  LeaveHow, MAX_FRAME_BYTES, MAX_SEATS, MatchEnd, MatchSync, PROTOCOL_VERSION, Phase, QUICK_PHRASES, ROOM_CODE_MAX, Role,
+  SERVER_MESSAGE_TYPES, SOCKET_ERROR_CODES, SUBPROTOCOL, ServerEnvelope, ServerLobbyClosed, ServerMessage, TEXT_MAX,
+  TICKET_SUBPROTOCOL_PREFIX, readClientFrame,
 } from '../src/index.ts';
 import { CLIENT_EXAMPLES, NOW, SEED, SERVER_EXAMPLES, SERVER_VARIANTS } from './examples.ts';
 
@@ -38,6 +40,15 @@ describe('the protocol version and the message lists', () => {
   it('is version 1 with its subprotocol', () => {
     expect(PROTOCOL_VERSION).toBe(1);
     expect(SUBPROTOCOL).toBe('chosen8.match.v1');
+    expect(TICKET_SUBPROTOCOL_PREFIX).toBe('ticket.');
+  });
+
+  it('has the limits of sections 2 and 10', () => {
+    expect(MAX_FRAME_BYTES).toBe(16_384);
+    expect(ID_MAX).toBe(64);
+    expect(TEXT_MAX).toBe(1024);
+    expect(MAX_SEATS).toBe(8);
+    expect(ROOM_CODE_MAX).toBe(16);
   });
 
   it('has exactly the messages of sections 4 and 5, and an example of each', () => {
@@ -265,10 +276,14 @@ describe('what is refused', () => {
     expect(accepts(ServerMessage, withD(server('lobby.state'), (d) => { (d['you'] as Json)['seat'] = 8; }))).toBe(false);
   });
 
-  it('an ack that names no command, while an err may', () => {
+  it('an ack or a pong that names no command, while an err may', () => {
     const ack = server('ack');
     delete ack['re'];
     expect(accepts(ServerMessage, ack)).toBe(false);
+    const pong = server('pong');
+    delete pong['re'];
+    expect(accepts(ServerMessage, pong)).toBe(false);
+    expect(accepts(ServerMessage, { ...server('pong'), re: '' })).toBe(false);
     const err = server('err');
     delete err['re'];
     expect(accepts(ServerMessage, err)).toBe(true);
@@ -309,6 +324,67 @@ describe('what is refused', () => {
     expect(accepts(ServerMessage, withD(server('lobby.state'), (d) => { d['seatCount'] = 9; }))).toBe(false);
     expect(accepts(ServerMessage, withD(server('match.locked'), (d) => { d['seats'] = [0, 1, 2, 3, 4, 5, 6, 7, 0]; }))).toBe(false);
     expect(accepts(ServerMessage, withD(server('match.locked'), (d) => { d['seats'] = [0, 1, 2, 3, 4, 5, 6, 7]; }))).toBe(true);
+  });
+});
+
+describe('every closed list is exactly the contract\'s', () => {
+  it('holds the listed values and no other', () => {
+    expect(Role.options).toEqual(['player', 'visitor', 'spectator']);
+    expect(Phase.options).toEqual(['countdown', 'running', 'finished', 'aborted']);
+    expect(Controller.options).toEqual(['human', 'autopilot', 'bot']);
+    expect(LeaveHow.options).toEqual(['resigned', 'forfeited', 'noShow']);
+    expect(ChatChannel.options).toEqual(['players', 'spectators']);
+    expect(DecisionInfo.shape.resolveWhen.options).toEqual(['all', 'any']);
+    expect(ServerLobbyClosed.shape.d.shape.reason.options).toEqual(['empty', 'idle']);
+    expect(MatchSync.shape.end.unwrap().shape.how.options).toEqual(['complete', 'cap', 'all-left', 'aborted']);
+    const [ranked, aborted] = MatchEnd.options;
+    expect(ranked.shape.end.options).toEqual(['complete', 'cap', 'all-left']);
+    expect(aborted.shape.end.value).toBe('aborted');
+    expect(MatchEnd.options).toHaveLength(2);
+  });
+
+  it('refuses a value outside it, in the message that carries it', () => {
+    const outside = ['host', 'waiting', 'default', 'kicked', 'all', 'first', 'full', 'won', 'player', ''];
+    const places: [string, (d: Json, value: string) => void, string[]][] = [
+      ['lobby.state', (d, value) => { (d['you'] as Json)['role'] = value; }, ['player', 'visitor', 'spectator']],
+      ['match.sync', (d, value) => { d['phase'] = value; }, ['countdown', 'running', 'finished', 'aborted']],
+      ['match.seat', (d, value) => { d['controller'] = value; }, ['human', 'autopilot', 'bot']],
+      ['match.seat', (d, value) => { d['left'] = value; }, ['resigned', 'forfeited', 'noShow']],
+      ['chat.msg', (d, value) => { d['channel'] = value; }, ['players', 'spectators']],
+      ['match.step', (d, value) => { (d['decision'] as Json)['resolveWhen'] = value; }, ['all', 'any']],
+      ['lobby.closed', (d, value) => { d['reason'] = value; }, ['empty', 'idle']],
+      ['match.sync', (d, value) => { d['end'] = { how: value, reason: 'x' }; }, ['complete', 'cap', 'all-left', 'aborted']],
+      ['match.end', (d, value) => { d['end'] = value; }, ['complete', 'cap', 'all-left']],
+    ];
+    for (const [t, set, listed] of places) {
+      for (const value of listed) {
+        expect(accepts(ServerMessage, withD(server(t), (d) => { set(d, value); })), `${t}: ${value}`).toBe(true);
+      }
+      for (const value of outside.filter((candidate) => !listed.includes(candidate))) {
+        expect(accepts(ServerMessage, withD(server(t), (d) => { set(d, value); })), `${t}: ${value}`).toBe(false);
+      }
+    }
+    for (const channel of outside) {
+      expect(accepts(ClientMessage, withD(client('chat.send'), (d) => { d['channel'] = channel; })), channel).toBe(false);
+    }
+  });
+});
+
+describe('re is on ack, err and pong and on no other message (section 3)', () => {
+  it('is dropped from every other server message', () => {
+    for (const t of SERVER_TYPES.filter((type) => !['ack', 'err', 'pong'].includes(type))) {
+      const parsed = ServerMessage.parse({ ...server(t), re: 'c1' });
+      expect(parsed, t).toEqual(SERVER_EXAMPLES[t]);
+      expect('re' in parsed, t).toBe(false);
+    }
+  });
+
+  it('is kept on the three that answer a command', () => {
+    for (const t of ['ack', 'err', 'pong']) {
+      expect(ServerMessage.parse(server(t))).toMatchObject({ re: (SERVER_EXAMPLES[t] as Json)['re'] });
+    }
+    // the envelope alone allows it, whatever the t
+    expect(ServerEnvelope.parse({ ...server('match.step'), re: 'c1' })).toMatchObject({ re: 'c1' });
   });
 });
 
@@ -365,16 +441,22 @@ describe('readClientFrame: one call for an inbound frame', () => {
     expect(readClientFrame(client('act'))).toEqual({ ok: true, message: CLIENT_EXAMPLES['act'] });
   });
 
-  it('gives the id to answer when the envelope can be read and the message cannot', () => {
-    expect(readClientFrame({ id: 'c1', t: 'join', d: {} })).toEqual({ ok: false, id: 'c1' });
-    expect(readClientFrame({ id: 'c2', t: 'lobby.seat', d: { seat: 8 } })).toEqual({ ok: false, id: 'c2' });
-    expect(readClientFrame({ id: 'c3', t: 'act', d: {} })).toEqual({ ok: false, id: 'c3' });
+  it('gives the id to answer for an object with a usable id, whatever else is wrong with it', () => {
+    expect(readClientFrame({ id: 'c1', d: {} }), 'no t').toEqual({ ok: false, id: 'c1' });
+    expect(readClientFrame({ id: 'c2', t: 'join', d: {} }), 'an unknown t').toEqual({ ok: false, id: 'c2' });
+    expect(readClientFrame({ id: 'c3', t: 'sync' }), 'no d').toEqual({ ok: false, id: 'c3' });
+    expect(readClientFrame({ id: 'c4', t: 'lobby.seat', d: { seat: 8 } }), 'a d that fails its schema').toEqual({ ok: false, id: 'c4' });
+    expect(readClientFrame({ id: 'c5', t: 'act', d: {} })).toEqual({ ok: false, id: 'c5' });
+    expect(readClientFrame({ id: 'c6', t: 5, d: {} })).toEqual({ ok: false, id: 'c6' });
+    expect(readClientFrame({ id: 'c7', t: 'sync', d: [] })).toEqual({ ok: false, id: 'c7' });
+    expect(readClientFrame({ id: 'c8' })).toEqual({ ok: false, id: 'c8' });
+    expect(readClientFrame({ id: 'x'.repeat(64), t: 'sync', d: null })).toEqual({ ok: false, id: 'x'.repeat(64) });
   });
 
-  it('gives no id when the envelope cannot be read', () => {
+  it('gives no id when there is none to answer', () => {
     const frames = [
-      null, 'text', 7, [], {}, { t: 'sync', d: {} }, { id: '', t: 'sync', d: {} }, { id: 'x'.repeat(65), t: 'sync', d: {} },
-      { id: 'c1', t: 'sync' }, { id: 'c1', t: 'sync', d: [] }, { id: 'c1', t: 5, d: {} }, { id: 'c1', d: {} },
+      null, 'text', 7, true, [], ['c1'], [{ id: 'c1' }], {}, { t: 'sync', d: {} }, { id: '', t: 'sync', d: {} }, { id: 'x'.repeat(65), t: 'sync', d: {} },
+      { id: 7, t: 'sync', d: {} }, { id: null, t: 'sync', d: {} }, { id: ['c1'], t: 'sync', d: {} }, { id: { id: 'c1' }, t: 'sync', d: {} },
     ];
     for (const frame of frames) {
       expect(readClientFrame(frame), JSON.stringify(frame)).toEqual({ ok: false });

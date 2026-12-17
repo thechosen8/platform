@@ -198,11 +198,11 @@ export type ErrorInfo = z.infer<typeof ErrorInfo>;
 
 const anyPayload = () => z.looseObject({});
 
-/** The envelope alone, for a frame whose `t` or `d` is not known: its `id` is what an `err` answers. */
+/** The envelope alone: what every client message has in common, whatever its `t`. */
 export const ClientEnvelope = named('ClientEnvelope', z.object({ id: CommandId, t: id(), d: anyPayload() }));
 export type ClientEnvelope = z.infer<typeof ClientEnvelope>;
 
-/** The envelope alone. A client that gets a `t` it does not know reads this and ignores the message. */
+/** The envelope alone; `re` is on `ack`, `err` and `pong`. A client that gets a `t` it does not know reads this and ignores the message. */
 export const ServerEnvelope = named('ServerEnvelope', z.object({ t: id(), re: CommandId.exactOptional(), now: Time, d: anyPayload() }));
 export type ServerEnvelope = z.infer<typeof ServerEnvelope>;
 
@@ -210,9 +210,12 @@ function clientMessage<T extends string, D extends z.ZodType>(name: string, t: T
   return named(name, z.object({ id: CommandId, t: z.literal(t), d }));
 }
 
-/** `re` names the command a message answers. `now` is the server's time when the message was sent. */
+/**
+ * A server message that answers no command and so carries no `re` (section 3: `re` is on `ack`, `err`
+ * and `pong` only). `now` is the server's time when the message was sent.
+ */
 function serverMessage<T extends string, D extends z.ZodType>(name: string, t: T, d: D) {
-  return named(name, z.object({ t: z.literal(t), re: CommandId.exactOptional(), now: Time, d }));
+  return named(name, z.object({ t: z.literal(t), now: Time, d }));
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -258,7 +261,7 @@ export const CLIENT_MESSAGE_TYPES: readonly ClientMessageType[] = ClientMessage.
 /** The command named by `re` was accepted. An `ack` always names its command. */
 export const ServerAck = named('ServerAck', z.object({ t: z.literal('ack'), re: CommandId, now: Time, d: empty() }));
 /** The command named by `re` was refused. Without `re`: a frame whose envelope could not be read. */
-export const ServerErr = serverMessage('ServerErr', 'err', ErrorInfo);
+export const ServerErr = named('ServerErr', z.object({ t: z.literal('err'), re: CommandId.exactOptional(), now: Time, d: ErrorInfo }));
 export const ServerLobbyState = serverMessage('ServerLobbyState', 'lobby.state', LobbyState);
 /** The room closed without a match; the connection is then closed with 1000. */
 export const ServerLobbyClosed = serverMessage('ServerLobbyClosed', 'lobby.closed', z.object({ reason: z.enum(['empty', 'idle']) }));
@@ -274,8 +277,8 @@ export const ServerChatMsg = serverMessage('ServerChatMsg', 'chat.msg', z.object
   phrase: QuickPhrase,
   at: Time,
 }));
-/** Reply to `ping`, echoing its `t0`; the envelope's `now` is the server's time. */
-export const ServerPong = serverMessage('ServerPong', 'pong', z.object({ t0: z.number() }));
+/** The one answer to the `ping` named by `re` (a `ping` gets no `ack`), echoing its `t0`; `now` is the server's time. */
+export const ServerPong = named('ServerPong', z.object({ t: z.literal('pong'), re: CommandId, now: Time, d: z.object({ t0: z.number() }) }));
 
 export const ServerMessage = named('ServerMessage', z.discriminatedUnion('t', [
   ServerAck, ServerErr, ServerLobbyState, ServerLobbyClosed, ServerMatchSync, ServerMatchStep,
@@ -296,9 +299,10 @@ export const SERVER_MESSAGE_TYPES: readonly ServerMessageType[] = ServerMessage.
 /**
  * What the server found in a frame's parsed JSON.
  * - `ok`: the message, narrowed by `t`.
- * - not `ok`, with `id`: the envelope could be read but `t` is unknown or `d` fails its schema; the
- *   answer is `err BAD_MESSAGE` with `re` set to `id`.
- * - not `ok`, without `id`: the envelope could not be read; the answer is `err BAD_MESSAGE` without `re`.
+ * - not `ok`, with `id`: the frame is a JSON object with a usable `id` (text of 1 to 64 characters);
+ *   whatever else is wrong with it (no `t`, an unknown `t`, no `d`, a `d` that fails its schema), the
+ *   answer is `err BAD_MESSAGE` with `re` set to `id` (section 3).
+ * - not `ok`, without `id`: there is no `id` to answer; the answer is `err BAD_MESSAGE` without `re`.
  */
 export type ClientFrame =
   | { ok: true; message: ClientMessage }
@@ -308,6 +312,7 @@ export type ClientFrame =
 export function readClientFrame(value: unknown): ClientFrame {
   const message = ClientMessage.safeParse(value);
   if (message.success) return { ok: true, message: message.data };
-  const envelope = ClientEnvelope.safeParse(value);
-  return envelope.success ? { ok: false, id: envelope.data.id } : { ok: false };
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { ok: false };
+  const id = CommandId.safeParse((value as { id?: unknown }).id);
+  return id.success ? { ok: false, id: id.data } : { ok: false };
 }

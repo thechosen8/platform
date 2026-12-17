@@ -28,9 +28,12 @@ export const SOCKET_ERROR_CODES = [
   'BAD_MESSAGE',      // unknown `t`, or a `d` that fails the message's schema
 ] as const;
 
-/** The codes the room routes answer with (section 1), beside those of the platform's HTTP layer (003). */
+/**
+ * The codes the room routes answer with (section 1), beside those of the platform's HTTP layer (003):
+ * a caller without a session gets 003's `UNAUTHENTICATED`, which is not a code of these routes.
+ */
 export const ROOM_HTTP_ERROR_CODES = [
-  'ROOM_INVALID', 'SIGNED_OUT', 'RATE_LIMITED', 'ROOM_NOT_FOUND', 'MATCH_NOT_FOUND', 'SPECTATORS_OFF', 'MATCH_OVER', 'MATCH_RUNNING',
+  'ROOM_INVALID', 'RATE_LIMITED', 'ROOM_NOT_FOUND', 'MATCH_NOT_FOUND', 'SPECTATORS_OFF', 'MATCH_OVER', 'MATCH_RUNNING',
 ] as const;
 
 export const HostReplyCode = named('HostReplyCode', z.enum(HOST_REPLY_CODES));

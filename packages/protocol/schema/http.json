@@ -413,6 +413,23 @@
       ],
       "type": "object"
     },
+    "RoomInvalidDetail": {
+      "properties": {
+        "field": {
+          "enum": [
+            "gameId",
+            "options",
+            "seatCount",
+            "clockPreset"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "type": "object"
+    },
     "RoomLookupResponse": {
       "properties": {
         "gameId": {
@@ -571,7 +588,7 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "Protocol version 1. POST /api/rooms: CreateRoomRequest, CreateRoomResponse. GET /api/rooms/:code: RoomLookupResponse. POST /api/matches/:id/connect: ConnectResponse. GET /api/matches/:id/replay: ReplayResponse. Every refusal: ErrorBody. Unknown keys are to be ignored. Values without a schema are the game's own.",
+  "description": "Protocol version 1. POST /api/rooms: CreateRoomRequest, CreateRoomResponse. GET /api/rooms/:code: RoomLookupResponse. POST /api/matches/:id/connect: ConnectResponse. GET /api/matches/:id/replay: ReplayResponse. Every refusal: ErrorBody; the detail of a ROOM_INVALID: RoomInvalidDetail. Unknown keys are to be ignored. Values without a schema are the game's own.",
   "protocol": 1,
   "title": "CHOSEN8 room and match HTTP payloads"
 }

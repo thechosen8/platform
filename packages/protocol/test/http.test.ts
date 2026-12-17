@@ -2,14 +2,15 @@
 // The file runs unchanged under Vitest on Node and under `bun test`.
 import { describe, expect, it } from 'vitest';
 import {
-  ConnectResponse, CreateRoomRequest, CreateRoomResponse, ErrorBody, ROOM_HTTP_ERROR_CODES, ReplayResponse, RoomLookupResponse,
+  ConnectResponse, CreateRoomRequest, CreateRoomResponse, ErrorBody, ROOM_HTTP_ERROR_CODES, ROOM_INVALID_FIELDS, ReplayResponse,
+  RoomInvalidDetail, RoomLookupResponse, StepRecord, URL_MAX,
 } from '../src/index.ts';
 import { HTTP_EXAMPLES, SEED, TICKET } from './examples.ts';
 
 type Json = Record<string, unknown>;
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const example = (name: string): Json => copy(HTTP_EXAMPLES[name]) as Json;
-const SCHEMAS = { CreateRoomRequest, CreateRoomResponse, RoomLookupResponse, ConnectResponse, ReplayResponse, ErrorBody };
+const SCHEMAS = { CreateRoomRequest, CreateRoomResponse, RoomLookupResponse, ConnectResponse, ReplayResponse, RoomInvalidDetail, ErrorBody };
 
 describe('the HTTP payloads', () => {
   for (const [name, schema] of Object.entries(SCHEMAS)) {
@@ -23,7 +24,44 @@ describe('the HTTP payloads', () => {
   }
 
   it('names the codes the room routes add', () => {
-    expect([...ROOM_HTTP_ERROR_CODES]).toEqual(['ROOM_INVALID', 'SIGNED_OUT', 'RATE_LIMITED', 'ROOM_NOT_FOUND', 'MATCH_NOT_FOUND', 'SPECTATORS_OFF', 'MATCH_OVER', 'MATCH_RUNNING']);
+    // a caller without a session gets 003's UNAUTHENTICATED, which is not a code of these routes
+    expect([...ROOM_HTTP_ERROR_CODES]).toEqual(['ROOM_INVALID', 'RATE_LIMITED', 'ROOM_NOT_FOUND', 'MATCH_NOT_FOUND', 'SPECTATORS_OFF', 'MATCH_OVER', 'MATCH_RUNNING']);
+    expect(URL_MAX).toBe(2048);
+  });
+
+  it('the detail of a ROOM_INVALID names one of the four fields of the request', () => {
+    expect([...ROOM_INVALID_FIELDS]).toEqual(['gameId', 'options', 'seatCount', 'clockPreset']);
+    expect(RoomInvalidDetail.shape.field.options).toEqual(['gameId', 'options', 'seatCount', 'clockPreset']);
+    for (const field of ROOM_INVALID_FIELDS) {
+      expect(RoomInvalidDetail.safeParse({ field }).success, field).toBe(true);
+    }
+    for (const field of ['spectatorsAllowed', 'seats', '', 3, null]) {
+      expect(RoomInvalidDetail.safeParse({ field }).success, String(field)).toBe(false);
+    }
+    expect(RoomInvalidDetail.safeParse({}).success).toBe(false);
+  });
+
+  it('every closed list is exactly the contract\'s', () => {
+    expect(RoomLookupResponse.shape.status.options).toEqual(['waiting', 'countdown', 'running']);
+    expect(StepRecord.shape.batch.element.shape.by.options).toEqual(['player', 'bot', 'default']);
+    for (const by of ['player', 'bot', 'default']) {
+      const replay = example('ReplayResponse');
+      ((replay['steps'] as Json[])[0]!['batch'] as Json[])[0]!['by'] = by;
+      expect(ReplayResponse.safeParse(replay).success, by).toBe(true);
+    }
+    for (const by of ['server', 'autopilot', 'human', '']) {
+      const replay = example('ReplayResponse');
+      ((replay['steps'] as Json[])[0]!['batch'] as Json[])[0]!['by'] = by;
+      expect(ReplayResponse.safeParse(replay).success, by).toBe(false);
+    }
+  });
+
+  it('a stored step is numbered from 1: a step 0 is refused', () => {
+    for (const [step, ok] of [[0, false], [-1, false], [1.5, false], [1, true], [2, true]] as const) {
+      const replay = example('ReplayResponse');
+      (replay['steps'] as Json[])[0]!['step'] = step;
+      expect(ReplayResponse.safeParse(replay).success, String(step)).toBe(ok);
+    }
   });
 
   it('a room request: spectatorsAllowed may be left out, nothing else', () => {

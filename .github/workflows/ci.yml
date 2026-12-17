@@ -143,6 +143,11 @@ jobs:
         if: matrix.runtime == 'bun'
         run: bun run --filter @chosen8/games-registry test:bun
 
+      # The protocol's schemas and its generated documents: the server parses frames with them under Bun.
+      - name: Protocol tests on Bun
+        if: matrix.runtime == 'bun'
+        run: bun run --filter @chosen8/protocol test:bun
+
       # The property kit: its pinned state hashes must be the same under Bun as on Node.
       - name: Property kit tests on Bun
         if: matrix.runtime == 'bun'

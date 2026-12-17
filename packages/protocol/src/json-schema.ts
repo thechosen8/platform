@@ -61,9 +61,9 @@ export function httpSchemaDocument(): SchemaDocument {
   return documentOf(
     'CHOSEN8 room and match HTTP payloads',
     'Protocol version 1. POST /api/rooms: CreateRoomRequest, CreateRoomResponse. GET /api/rooms/:code: RoomLookupResponse. '
-    + 'POST /api/matches/:id/connect: ConnectResponse. GET /api/matches/:id/replay: ReplayResponse. Every refusal: ErrorBody. '
+    + 'POST /api/matches/:id/connect: ConnectResponse. GET /api/matches/:id/replay: ReplayResponse. Every refusal: ErrorBody; the detail of a ROOM_INVALID: RoomInvalidDetail. '
     + 'Unknown keys are to be ignored. Values without a schema are the game\'s own.',
-    [http.CreateRoomRequest, http.CreateRoomResponse, http.RoomLookupResponse, http.ConnectResponse, http.ReplayResponse, http.ErrorBody],
+    [http.CreateRoomRequest, http.CreateRoomResponse, http.RoomLookupResponse, http.ConnectResponse, http.ReplayResponse, http.ErrorBody, http.RoomInvalidDetail],
   );
 }
 

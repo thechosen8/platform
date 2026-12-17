@@ -124,5 +124,6 @@ export const HTTP_EXAMPLES: Record<string, unknown> = {
     leaves: [{ seat: 1, how: 'resigned', step: 1, at: NOW, acted: true }],
     end: { end: 'complete', step: 1, outcome: { placements: [{ seat: 0, place: 1 }, { seat: 1, place: 2 }], reason: 'points' }, seed: SEED },
   },
+  RoomInvalidDetail: { field: 'seatCount' },
   ErrorBody: { code: 'ROOM_INVALID', message: 'The room could not be made.', detail: { field: 'seatCount' } },
 };

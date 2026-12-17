@@ -1038,9 +1038,6 @@
         "now": {
           "$ref": "#/$defs/Time"
         },
-        "re": {
-          "$ref": "#/$defs/CommandId"
-        },
         "t": {
           "const": "chat.msg",
           "type": "string"
@@ -1122,9 +1119,6 @@
         "now": {
           "$ref": "#/$defs/Time"
         },
-        "re": {
-          "$ref": "#/$defs/CommandId"
-        },
         "t": {
           "const": "lobby.closed",
           "type": "string"
@@ -1144,9 +1138,6 @@
         },
         "now": {
           "$ref": "#/$defs/Time"
-        },
-        "re": {
-          "$ref": "#/$defs/CommandId"
         },
         "t": {
           "const": "lobby.state",
@@ -1168,9 +1159,6 @@
         "now": {
           "$ref": "#/$defs/Time"
         },
-        "re": {
-          "$ref": "#/$defs/CommandId"
-        },
         "t": {
           "const": "match.end",
           "type": "string"
@@ -1190,9 +1178,6 @@
         },
         "now": {
           "$ref": "#/$defs/Time"
-        },
-        "re": {
-          "$ref": "#/$defs/CommandId"
         },
         "t": {
           "const": "match.locked",
@@ -1214,9 +1199,6 @@
         "now": {
           "$ref": "#/$defs/Time"
         },
-        "re": {
-          "$ref": "#/$defs/CommandId"
-        },
         "t": {
           "const": "match.seat",
           "type": "string"
@@ -1237,9 +1219,6 @@
         "now": {
           "$ref": "#/$defs/Time"
         },
-        "re": {
-          "$ref": "#/$defs/CommandId"
-        },
         "t": {
           "const": "match.step",
           "type": "string"
@@ -1259,9 +1238,6 @@
         },
         "now": {
           "$ref": "#/$defs/Time"
-        },
-        "re": {
-          "$ref": "#/$defs/CommandId"
         },
         "t": {
           "const": "match.sync",
@@ -1338,6 +1314,7 @@
       },
       "required": [
         "t",
+        "re",
         "now",
         "d"
       ],

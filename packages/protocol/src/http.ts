@@ -154,11 +154,18 @@ export type ReplayResponse = z.infer<typeof ReplayResponse>;
 // Refusals
 // ---------------------------------------------------------------------------------------------------
 
+/** The fields of a room request that `ROOM_INVALID` can name. */
+export const ROOM_INVALID_FIELDS = ['gameId', 'options', 'seatCount', 'clockPreset'] as const;
+
+/** The `detail` of a `422 ROOM_INVALID`: the failing field of the request. */
+export const RoomInvalidDetail = named('RoomInvalidDetail', z.object({ field: z.enum(ROOM_INVALID_FIELDS) }));
+export type RoomInvalidDetail = z.infer<typeof RoomInvalidDetail>;
+
 /**
  * The error body of the platform's routes (003, contracts/http-api.md): `{ code, message }`.
  * `code` is text, not a closed list: these routes also answer with the codes of the platform's HTTP
  * layer. The codes the room routes add are `ROOM_HTTP_ERROR_CODES` in errors.ts.
- * `detail` is what a refusal has to say beyond its code: with `ROOM_INVALID`, the failing field.
+ * `detail` is what a refusal has to say beyond its code: with `ROOM_INVALID`, a `RoomInvalidDetail`.
  */
 export const ErrorBody = named('ErrorBody', z.object({
   code: id(),
