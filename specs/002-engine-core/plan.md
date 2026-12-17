@@ -45,6 +45,19 @@ Build `packages/engine` (game contract, cryptographic seeded random source, pure
 
 Post-design re-check (after Phase 1): unchanged. The one addition beyond the constitution's package list is recorded in Complexity Tracking.
 
+Re-check as built (T046, 2026-12-17, lead, at the end of wave 6): every principle passes, now with what was built and run as evidence.
+
+| # | Principle | Status | As built |
+|---|---|---|---|
+| I | Pure, Deterministic Rules | Pass | The lint reports `Math.random`, `Date`, `performance`, the timers and `crypto` in `games/*/rules/src` and `packages/engine/src`, with a fixture for each (T050). The kit's determinism, round-trip and resume properties run on every match the simulator plays. Refbid (10,000 matches) and the Lanternreach prototype (1,000) gave the same hash for every match on Bun and on Node in the nightly workflow. |
+| II | Server Authority, Per-Player Views | Pass | The host builds every message from `view`, the public decision and the events addressed to that viewer. Non-interference runs for every seat and the spectator, over hidden states (`hiddenVariant`) and hidden actions (`hiddenBatch`), and broken copies of refbid that leak are caught by it. Golden replays hold one hash over every viewer's view at every step. |
+| III | The Engine Knows No Game | Pass | Import rules `engine-imports-nothing` and `game-rules-only-engine`; `packages/engine/package.json` has no dependencies and a test fails if one is added (T045). Lanternreach went onto the contract without a rule change and without a change to engine logic: two optional members were added (`GameEntry.audience`, an optional `GameTesting.hiddenVariant`), recorded in `contract-fit-lanternreach.md`. |
+| IV | Proven by Tests and Simulation | Pass | The property kit, with broken games that each fail the property they break and no other. CI plays 100 matches of every table of every registered game on both runtimes and compares the hashes on every pull request (2,800 matches a runtime today); the nightly plays 10,000 of refbid and 1,000 of the prototype. The acceptance check of M1 ran on GitHub, not only locally. |
+| V | Settled Once, Recomputable Forever | Pass | The host persists a step before it sends it and saves each leave at once; `initialState` and `applyStep` rebuild a match from its config and steps, and "replay equals live" is tested. Refbid version 1 is frozen by golden replays, and the registry is keyed by game and rules version. Settlement itself is 005; this feature hands over the same result on every retry. |
+| VI | Original Work Only | Pass | `bun run originality` passes on the game's files. Refbid and the prototype are registered with `audience: 'tools'`, so neither is offered to players. |
+| VII | Small, Portable, Explicit | Pass | The engine has no dependency; the tests of the engine, the kit, the registry, refbid and the simulator, and the simulator itself, run on Bun and on Node in CI. Both entries of Complexity Tracking still hold: `packages/engine-testkit` is its own package, and `tools/sim` still has the balance simulator beside `match.ts` until 008 moves the game fully onto the contract. |
+| VIII | Players First | Pass | A player who runs out of time, never shows up or leaves is played on by the stand-in bot, so no match stalls; the scripted lifecycle cases cover each path. Six owner questions on leaving, cancelling, reclaiming and timeouts are open on issue #7; the recommended behaviour is what is built. |
+
 ## Project Structure
 
 ### Documentation (this feature)

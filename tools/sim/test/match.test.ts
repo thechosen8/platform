@@ -124,7 +124,9 @@ describe('a run of the simulator', () => {
   }, LONG);
 
   it('plays every registered entry for --game all', async () => {
-    const { code, lines } = await run(['--game', 'all', '--seats', '2', '--matches', '1']);
+    // Eight seats: the one seat count every registered game has a table for.
+    expect(games.length).toBeGreaterThan(1);
+    const { code, lines } = await run(['--game', 'all', '--seats', '8', '--matches', '1']);
     expect(code).toBe(0);
     for (const entry of games) expect(lines).toContain(`sim: ${entry.definition.id} rules version ${entry.definition.rulesVersion} on ${RUNTIME} ${process.versions[RUNTIME]}, run seed ${runSeedOf('1')}`);
   }, LONG);
@@ -331,7 +333,7 @@ describe('the arguments', () => {
   it('that cannot be played end the run with code 2 and the usage, before any match', async () => {
     const refused: [string[], RegExp][] = [
       [[], /--game is needed/],
-      [['--game', 'nothing'], /No registered game is called "nothing" \(registered: refbid\)/],
+      [['--game', 'nothing'], /No registered game is called "nothing" \(registered: refbid, conquest-prototype\)/],
       [['--game', 'refbid', '--rules-version', '2'], /refbid has no rules version 2/],
       [['--game', 'refbid', '--speed', '3'], /Unknown argument "--speed"/],
       [['--game', 'refbid', '--matches'], /--matches needs a value/],

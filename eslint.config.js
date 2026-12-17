@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { purityBlocks } from './packages/config/eslint-purity.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const requireFromConfig = createRequire(new URL('./packages/config/package.json', import.meta.url));
@@ -23,6 +24,17 @@ function loadGitignorePatterns() {
     });
 }
 
+// What every file is held to (FR-010). The purity blocks below repeat the list of globals for the
+// files they cover, because a later block's rule replaces an earlier one's.
+const BUN_GLOBAL = {
+  name: 'Bun',
+  message: 'FR-010: the Bun global may only be used in apps/server/src/runtime/bun.ts.',
+};
+const BUN_ON_GLOBAL_THIS = {
+  selector: "MemberExpression[object.name='globalThis'][property.name='Bun']",
+  message: 'FR-010: globalThis.Bun may only be used in apps/server/src/runtime/bun.ts.',
+};
+
 export default [
   {
     ignores: [
@@ -40,20 +52,8 @@ export default [
       sourceType: 'module',
     },
     rules: {
-      'no-restricted-globals': [
-        'error',
-        {
-          name: 'Bun',
-          message: 'FR-010: the Bun global may only be used in apps/server/src/runtime/bun.ts.',
-        },
-      ],
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: "MemberExpression[object.name='globalThis'][property.name='Bun']",
-          message: 'FR-010: globalThis.Bun may only be used in apps/server/src/runtime/bun.ts.',
-        },
-      ],
+      'no-restricted-globals': ['error', BUN_GLOBAL],
+      'no-restricted-syntax': ['error', BUN_ON_GLOBAL_THIS],
       'no-restricted-imports': [
         'error',
         {
@@ -77,6 +77,8 @@ export default [
       ],
     },
   },
+  // Rules and the engine read no clock, draw no randomness of their own and start no timer (T050).
+  ...purityBlocks({ globals: [BUN_GLOBAL] }),
   {
     files: ['apps/server/src/runtime/bun.ts'],
     rules: {

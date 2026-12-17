@@ -562,7 +562,8 @@ function nonInterference<G extends GameTypes>(c: Case<G>): Problem | null {
         viewAfter: once(() => def.view(real.resolved().state, viewer)),
       };
       for (let draw = 0; draw < c.draws; draw++) {
-        const variant = testing.hiddenVariant(state, viewer, createRng(deriveSeed(c.seed, D_VARIANT, step, index * c.draws + draw)));
+        // A game that gives no hook hides nothing in its state: the same as a hook that answers null.
+        const variant = testing.hiddenVariant === undefined ? null : testing.hiddenVariant(state, viewer, createRng(deriveSeed(c.seed, D_VARIANT, step, index * c.draws + draw)));
         if (variant === null) continue;
         c.stats.variants++;
         if (difference(state, variant.state) === null) {
