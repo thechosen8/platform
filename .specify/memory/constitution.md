@@ -2,7 +2,7 @@
 Sync Impact Report
 - Version change: 1.0.0 → 1.0.1 (PATCH, approved by the owner 2026-12-17): Development Workflow
   clarifies that the engine contract and match state machine are owned by the lead and written on
-  its side by its architecture model, rather than by the lead session itself. No principle changed.
+  its side, rather than by the lead session itself. No principle changed.
 - Earlier: (template) → 1.0.0
 - Principles added: I. Pure, Deterministic Rules; II. Server Authority, Per-Player Views;
   III. The Engine Knows No Game; IV. Proven by Tests and Simulation;
@@ -129,8 +129,7 @@ usable and safe.
   `specs/NNN-name/`. Game rules live in each game's `RULES.md`, which is the source of truth for
   rule numbers; specs refer to it and do not duplicate the numbers.
 - The engine contract and the match state machine are owned by the lead: written on its side
-  (by its architecture model, see AGENTS.md "Models") and reviewed by it, never handed to a
-  contributor. Other work may be delegated to agents, and every delegated result is reviewed
+  and reviewed by it, never handed to a contributor. Other work may be delegated to agents, and every delegated result is reviewed
   before it is used.
 - Every plan MUST pass the Constitution Check before implementation starts and again before the
   feature is called done.
