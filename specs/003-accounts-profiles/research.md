@@ -127,3 +127,41 @@ Three answers change what later tasks must do. They are marked **Changes a later
 - **`drizzle-orm` 0.45.4 in `packages/platform`**: the Drizzle adapter (`better-auth/adapters/drizzle`) needs it as a peer (`^0.45.2 || >=1.0.0-rc.1 <2.0.0`). 0.45.4 is the version 001's `packages/db` pins; the two must stay the same version, or the adapter and the schema would use two copies of the library.
 - **Playwright without a browser download**: `apps/web/playwright.config.ts` drives an installed browser by channel (Edge on Windows, as `apps/demo` does; Chrome elsewhere, which GitHub's Ubuntu runners have), one worker. Nothing in CI installs a browser; the job that will run these tests needs none either.
 - **`packages/ui-kit` is plain TypeScript for now** (checked by `tsc`, tested by Vitest). When it gets its first Svelte component it moves to `svelte-check`, as `games/conquest/ui` is.
+
+### Configuration and development mail (T005, T006)
+
+- **Variable names**: `AUTH_SECRET`, `ALLOWED_ORIGINS`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM`, `MIN_ACCOUNT_AGE`, `TERMS_VERSION`, `PRIVACY_VERSION`.
+- **Required at startup**: `AUTH_SECRET` (at least 32 characters, the length below which the library warns), `ALLOWED_ORIGINS`, `SMTP_HOST` and `MAIL_FROM`. Accounts do not work without any of them, and 001's rule is to stop at startup with the variable's name rather than fail later. The secret is passed to the library explicitly (T008) under our own name, not read by it from the environment.
+- **Pairs**: a provider's id and secret, and the SMTP user and password, are set together or not at all; the half that is missing is the one named. A provider is offered only when its pair is set, which is what makes another provider configuration only (FR-033).
+- **`ALLOWED_ORIGINS`** is a comma-separated list of exact `http` or `https` origins as a browser sends them (no path, no trailing slash, lower case, no wildcard), because they are compared with the `Origin` header as strings. Origins with another scheme, which a shell around the web interface may send, are refused for now; accepting them is an additive change for the task that builds that client (R10).
+- **Not decided here**: the server also needs the site's public address for links in mail and for provider redirect addresses. T006 does not list a variable for it; T008 either takes the first entry of `ALLOWED_ORIGINS` or adds one variable.
+- **`SMTP_SECURE`** is `true` for TLS from the first byte (port 465) and `false` (default, port 587) for a connection that is upgraded when the server offers it.
+- **`MIN_ACCOUNT_AGE`** is a whole number from 1 to 120, default 16 (R9). The bounds only catch typing mistakes; the number itself is the owner's decision (FR-030).
+- **`TERMS_VERSION` and `PRIVACY_VERSION`** default to `draft-1`, which names the placeholder texts of T039. The owner changes them with the texts.
+- **An optional variable set to an empty string counts as unset**, because Compose passes unset variables that way.
+- **The stack**: `deploy/compose.yaml` hands the new variables to the server, so the required ones are required there too, and the nightly smoke test sets made-up values for them.
+- **Mailpit**: `axllent/mailpit:v1.35.1` (the latest release, 2026-12-13) in `deploy/compose.dev.yaml`, messages in memory only. Two ports, both on the loopback address: 8025 for the inbox page and its API (quickstart D, and tests read mail through it), 1025 for SMTP from a server run outside the stack and from integration tests. The overlay also sets the server's SMTP variables to Mailpit, so with the overlay no mail leaves the machine whatever `deploy/.env` holds.
+
+### Handle rules (T013)
+
+- **Reserved names are matched exactly, ignoring letter case**, plus everything that starts with `guest-`. Variants with a separator added (`admin_`, `chosen-8`) are reserved only where the list names them; the platform's own name is listed in its separator forms.
+- **A hold applies to everyone**, the player who released the handle included: `handle_holds` has no column for who released it (data-model.md). Spec FR-021 says "not available to others", so whether a player may take their own old handle back within the 90 days is a question for the owner.
+- **Guest handles use the 32 characters `0-9` and `a-z` without `i`, `l`, `o`, `u`**: no two look alike, and fewer words appear by accident. R2 says "base32" without naming an alphabet. The random part comes from Web Crypto, which Node and Bun both have as a global.
+- **The reason order is invalid, reserved, taken, held**, the first that applies.
+- **The 30-day limit on changes** (FR-021) is not part of T013; it belongs to T049 with `profiles.handle_changed_at`.
+
+### Avatar (T014)
+
+- **The middle 4 by 4 cells stay clear** so the letter always stands on the plain background; the pattern is the ring around it, 24 free cells mirrored left to right (about 16 million shapes). A pattern with fewer than 4 of the 24 set is inverted, so there is always a shape.
+- **Hash**: FNV-1a over the seed's UTF-16 code units with a final mix, written out in `packages/ui-kit/src/avatar/hash.ts` with integer arithmetic only, so server and browser agree. Not a security function.
+- **Palette**: 12 entries of background, pattern and letter colour. The tests compute the WCAG 2 contrast ratio of each entry: at least 4.5 for the letter and 3 for the pattern against the background.
+- **Only one checked character of the handle reaches the markup**: its first character when it is an ASCII letter, in upper case, otherwise `?`. Every guest therefore shows `G`; guests differ by pattern, and are marked as guests by the interface (FR-004).
+- **Accessible name**: hidden from assistive technology unless a label is passed, since the handle is normally written next to the avatar.
+
+### Mail (T016)
+
+- **`Mailer.send` rejects when the server did not accept the message**; logging the failure is the SMTP implementation's part (T017, FR-031).
+- **The development mailer is plain SMTP to Mailpit** through Nodemailer, without TLS or login, checked on Node and Bun against Mailpit v1.35.1. `createRecordingMailer` keeps messages in memory for unit tests.
+- **Templates build both parts from the same blocks.** Subjects are fixed strings. In the HTML part everything is escaped; in both parts control characters in a handle or address become spaces; a link must be a whole `http` or `https` address or the template throws.
+- **The email-change notice to the old address shows the new address in full and carries no link.** Whether it should show the address or hide part of it is the owner's to confirm.
+- **Lifetimes named in the texts** (24 hours, 1 hour) are constants beside the templates; T035 sets the library's token lifetimes to the same numbers.
