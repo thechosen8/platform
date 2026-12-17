@@ -63,7 +63,7 @@ Single-use tokens for email verification, email change and password reset; `expi
 | `handle_lower` | text, PK | |
 | `held_until` | timestamptz | 90 days after release (FR-021). |
 | `reason` | text | `changed` or `deleted`. |
-| `released_by` | text, nullable, FK → user | The identity that gave the handle up by changing it; null when the reason is `deleted`. Stored so that the previous owner can be allowed to take the handle back if the owner decides so (issue #8); until then nothing reads it and the hold applies to everyone. |
+| `released_by` | text, nullable, FK → user | The identity that gave the handle up by changing it; null when the reason is `deleted`. The hold keeps the handle from others (FR-021), so this identity may take it back inside the 90 days; a `deleted` hold holds for everyone. |
 
 ## Exports registry (code, not a table)
 

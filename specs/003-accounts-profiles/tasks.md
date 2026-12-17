@@ -67,7 +67,7 @@ description: "Task list for 003-accounts-profiles"
 - [x] T014 [P] Deterministic SVG avatar (8×8 mirrored glyph plus the handle's first letter, contrast-checked palette) in `packages/ui-kit/src/avatar/` with a unit test that the same seed gives the same SVG and that it contains a letter, not only colour (spec FR-024; research R4)
 - [ ] T015 [P] Redis token buckets with configurable limits in `packages/platform/src/ratelimit.ts` and a unit test against a fake store (research R8)
 - [x] T016 [P] `Mailer` interface, development implementation and plain-text plus HTML templates (verify, reset, email-change notice) in `packages/platform/src/mail/` (research R5)
-- [ ] T017 SMTP implementation selected by environment in `packages/platform/src/mail/smtp.ts`, with delivery failures logged (spec FR-031)
+- [ ] T017 SMTP implementation selected by environment in `packages/platform/src/mail/smtp.ts`, with delivery failures logged (spec FR-031). From the review of PR #30: when a login is configured the connection must be encrypted before it is sent (implicit TLS, or STARTTLS required and not merely used when offered), with a test against a server that offers no STARTTLS; the development mailer can never be selected in production, with a negative test; STARTTLS and port 465 with authentication are checked on both runtimes (research A7)
 - [ ] T018 Integration tests for T012: a request without a session gets `401` from `GET /api/me`; a mutating request with an `Origin` outside the allow-list is rejected; a bearer token for a valid session works from an allow-listed other origin; an expired or revoked token is rejected, in `apps/server/test/auth/session.int.test.ts` (spec FR-016, FR-032) Also: the bare value of `session.token` sent as a bearer token is refused, only the signed form works (research.md D2); an account's session last refreshed 31 days ago is refused and a guest's is not (D6); `POST /api/auth/delete-user` and `POST /api/auth/delete-anonymous-user` remove nothing (D3, D1)
 
 **Checkpoint**: The schema is migrated, `/api/auth/*` answers, and the guest-upgrade approach is proven.
@@ -163,7 +163,7 @@ description: "Task list for 003-accounts-profiles"
 ### Implementation for User Story 4
 
 - [ ] T048 [US4] `GET /api/profiles/:handle` with an explicit field allow-list and an empty `sections` object for later features, and `GET /api/handles/:handle/available` with a rate limit taken from configuration, in `apps/server/src/routes/profiles.ts` (contracts/http-api.md section 2; spec FR-025)
-- [ ] T049 [US4] `PATCH /api/me/profile` with the 30-day rule and a `handle_holds` row on change, in `apps/server/src/routes/me.ts` (data-model.md `profiles.handle_changed_at`, `handle_holds.held_until`, `handle_holds.reason`)
+- [ ] T049 [US4] `PATCH /api/me/profile` with the 30-day rule and a `handle_holds` row on change that records who released the handle, in `apps/server/src/routes/me.ts`; the previous owner may take their held handle back, nobody else may (spec FR-021 "not available to others"), with a negative test for another identity (data-model.md `profiles.handle_changed_at`, `handle_holds.held_until`, `handle_holds.reason`, `handle_holds.released_by`)
 - [ ] T050 [P] [US4] Server-rendered profile page with meta tags, canonical redirect and 404, in `apps/web/src/routes/u/[handle]/+page.server.ts` and `+page.svelte` (research R6)
 - [ ] T051 [P] [US4] Profile settings page (handle, display name, next allowed change date) in `apps/web/src/routes/settings/profile/`
 
@@ -220,7 +220,7 @@ description: "Task list for 003-accounts-profiles"
 
 ## Phase 9: Polish & Cross-Cutting Concerns
 
-- [ ] T067 ⚑ Ask first. Add 003's environment variables to the table in `specs/001-foundation/contracts/operations.md` section 2
+- [ ] T067 ⚑ Ask first. Add 003's environment variables to the table in `specs/001-foundation/contracts/operations.md` section 2 (the lead adds the variables of T006 when wave 1 merges, since some are required from then on; this task checks the table against the final `env.ts`)
 - [ ] T068 When the owner answers spec FR-030 (minimum age), record the dated decision in `specs/003-accounts-profiles/spec.md` FR-030 and research R9, set the `MIN_ACCOUNT_AGE` default in `apps/server/src/env.ts`, and adjust the sign-up wording; no other code change is expected. Until then the default `16` applies and this task is not a blocker
 - [ ] T069 [P] Timing checks: guest under 3 s (SC-003), email sign-up and verification under 3 minutes (SC-004), profile readable within 1 s on a throttled mobile profile (SC-006), recorded in the milestone PR
 - [ ] T070 Measure email delivery (95% within 1 minute, SC-005) against the provider the owner chooses; blocked on that choice (research R5)
