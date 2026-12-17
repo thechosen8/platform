@@ -1,69 +1,69 @@
-# Terms the game must not use: other games' names and trademarks, their publishers and their distinctive terms (one per line, matched as whole words in any case).
+# Terms the game must not use: other games' names and trademarks, their publishers and their distinctive terms (one per line, whole words, matched as written or in capitals; [any case] marks invented names matched in any case).
 Risk
 Risk Legacy
 Global Domination
-Hasbro
+Hasbro [any case]
 Parker Brothers
 Winning Moves
 Avalon Hill
 Diplomacy
 Supply Center
 Supply Centre
-Kamchatka
-Irkutsk
-Yakutsk
-Catan
-Settlers of Catan
+Kamchatka [any case]
+Irkutsk [any case]
+Yakutsk [any case]
+Catan [any case]
+Settlers of Catan [any case]
 Longest Road
 Largest Army
 Kosmos
 Axis & Allies
 Axis and Allies
-Twilight Imperium
+Twilight Imperium [any case]
 Twilight Struggle
 Small World
-Smallworld
+Smallworld [any case]
 Days of Wonder
 Ticket to Ride
-Carcassonne
-Kingdomino
+Carcassonne [any case]
+Kingdomino [any case]
 Blood Rage
 Scythe
-Cyclades
-Kemet
+Cyclades [any case]
+Kemet [any case]
 El Grande
 Dune Imperium
-Stratego
+Stratego [any case]
 Monopoly
 Lanterns: The Harvest Festival
 Fantasy Flight
-Asmodee
+Asmodee [any case]
 Games Workshop
-Warhammer
+Warhammer [any case]
 Wizards of the Coast
-Ravensburger
+Ravensburger [any case]
 Civilization
 Sid Meier
-Polytopia
-StarCraft
-Warcraft
+Polytopia [any case]
+StarCraft [any case]
+Warcraft [any case]
 Blizzard
 Age of Empires
 Command & Conquer
 Clash of Clans
-Supercell
+Supercell [any case]
 Total War
-Europa Universalis
+Europa Universalis [any case]
 Hearts of Iron
-Stellaris
+Stellaris [any case]
 Paradox Interactive
 Advance Wars
-Galcon
+Galcon [any case]
 Neptune's Pride
-Lux Delux
+Lux Delux [any case]
 Conquer Club
 Warzone
-Warlight
-Territorial.io
+Warlight [any case]
+Territorial.io [any case]
 Hex Empire
-Antiyoy
+Antiyoy [any case]

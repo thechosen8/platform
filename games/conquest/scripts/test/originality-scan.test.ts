@@ -1,29 +1,65 @@
 // The originality scan (FR-030, FR-034): finds blocked terms in player-visible texts and metadata.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BLOCKLIST_FILE, findHits, loadBlocklist, parseBlocklist, scanRepository, scannedFiles } from '../originality-scan.ts';
+import { ALLOW_MARKER, BLOCKLIST_FILE, findHits, loadBlocklist, parseBlocklist, scanRepository, scannedFiles } from '../originality-scan.ts';
 
-// Made-up terms, so this file never holds a real blocked term.
-const TERMS = ['Moonbadger', 'Grey Harbour', "Odin's Kettle", 'Quill & Lamp', 'Rook.io'];
+// Made-up terms, so this file never holds a real blocked term. "Harbour" stands for a name that is
+// also an ordinary word (matched as written); "Moonbadger" for an invented name (any case).
+const TERMS = parseBlocklist(
+  [
+    '# made-up terms',
+    'Moonbadger [any case]',
+    'Harbour',
+    'Grey Harbour',
+    "Odin's Kettle",
+    'Quill & Lamp',
+    'Rook.io [any case]',
+  ].join('\n'),
+);
 
-test('the blocklist file is one comment line, then one term per line', () => {
-  assert.deepEqual(parseBlocklist('# what this is\n\nMoonbadger\n  Grey Harbour  \n'), ['Moonbadger', 'Grey Harbour']);
-  const terms = loadBlocklist();
-  assert.ok(terms.length > 20, 'the real blocklist has terms');
-  assert.equal(new Set(terms.map((t) => t.toLowerCase())).size, terms.length, 'no term is listed twice');
+test('the blocklist file is one comment line, then one term per line with an optional [any case] mark', () => {
+  assert.deepEqual(parseBlocklist('# what this is\n\nMoonbadger [any case]\n  Grey Harbour  \n'), [
+    { term: 'Moonbadger', anyCase: true },
+    { term: 'Grey Harbour', anyCase: false },
+  ]);
+  const raw = loadBlocklist();
+  assert.ok(raw.length > 20, 'the real blocklist has terms');
+  assert.equal(new Set(raw.map((t) => t.term.toLowerCase())).size, raw.length, 'no term is listed twice');
 });
 
-test('a term matches as a whole word in any case, with its line and column', () => {
+test('a term marked [any case] matches as a whole word in any case, with its line and column', () => {
   const hits = findHits('Play the game.\nIt plays a bit like MOONBADGER does.', TERMS);
   assert.deepEqual(hits, [{ term: 'Moonbadger', line: 2, column: 21, excerpt: 'It plays a bit like MOONBADGER does.' }]);
+  assert.equal(findHits('moonbadger', TERMS).length, 1);
   assert.deepEqual(findHits('moonbadgers and supermoonbadger', TERMS), [], 'only whole words');
   assert.equal(findHits('"moonbadger"', TERMS).length, 1, 'quotes are word boundaries');
 });
 
+test('a name that is also an ordinary word matches only as written or in capitals', () => {
+  assert.deepEqual(findHits('// the harbour is low; we harbour no doubt', TERMS), [], 'the ordinary word in a comment is no hit');
+  assert.equal(findHits("<p>Plan your moves as in Harbour.</p>", TERMS).length, 1, 'the capitalised name in a UI string is a hit');
+  assert.equal(findHits('title: "HARBOUR NIGHTS"', TERMS).length, 1, 'all capitals is a hit');
+  assert.equal(findHits('HarBour', TERMS).length, 0, 'other mixed case is no hit');
+});
+
+test('a line holding the allow marker is skipped; the next line is not', () => {
+  const text = `const a = 'Harbour'; // ${ALLOW_MARKER}: quoting a review\nconst b = 'Harbour';`;
+  assert.deepEqual(
+    findHits(text, TERMS).map((h) => h.line),
+    [2],
+  );
+  const split = findHits(`// ${ALLOW_MARKER}: a phrase over two lines, Grey\nHarbour`, TERMS);
+  assert.deepEqual(
+    split.map((h) => [h.term, h.line]),
+    [['Harbour', 2]],
+    'a match that starts on an allowed line is skipped',
+  );
+});
+
 test('phrases match across spaces and line breaks; punctuation in a term is literal', () => {
-  assert.equal(findHits('the grey\n  harbour map', TERMS).length, 1);
+  assert.equal(findHits('the Grey\n  Harbour map', TERMS).filter((h) => h.term === 'Grey Harbour').length, 1);
   assert.equal(findHits('Odin’s Kettle', TERMS).length, 1, 'a curly apostrophe matches a straight one');
-  assert.equal(findHits('quill & lamp', TERMS).length, 1);
+  assert.equal(findHits('Quill & Lamp', TERMS).length, 1);
   assert.equal(findHits('rook.io', TERMS).length, 1);
   assert.equal(findHits('rookxio', TERMS).length, 0, 'a dot in a term is not a wildcard');
 });

@@ -2,6 +2,10 @@
 // Searches every player-visible string, metadata file and the registry entry for the terms in
 // originality-blocklist.txt and exits non-zero on any hit.
 //
+// A term matches as a whole word, as written in the blocklist or in all capitals; a term marked
+// `[any case]` (an invented name that is no ordinary word) matches in any case. A line holding the
+// marker `originality-allow`, followed by the reason, is skipped (a legitimate use).
+//
 //   npm run originality          (from the repository root)
 //   node games/conquest/scripts/originality-scan.ts
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -39,48 +43,69 @@ export interface FileHit extends Hit {
   file: string;
 }
 
+/** One blocklist entry. */
+export interface BlockedTerm {
+  term: string;
+  /** Match in any case (invented names); otherwise as written or in all capitals. */
+  anyCase: boolean;
+}
+
+/** Marker for a legitimate use: hits starting on a line that holds it are skipped. */
+export const ALLOW_MARKER = 'originality-allow';
+
+const ANY_CASE = /\s*\[any case\]$/;
+
 /** Terms from the blocklist text: '#' lines are comments, blank lines are skipped. */
-export function parseBlocklist(text: string): string[] {
+export function parseBlocklist(text: string): BlockedTerm[] {
   return text
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l !== '' && !l.startsWith('#'));
+    .filter((l) => l !== '' && !l.startsWith('#'))
+    .map((l) => ({ term: l.replace(ANY_CASE, ''), anyCase: ANY_CASE.test(l) }));
 }
 
 /** The repository's blocklist. */
-export function loadBlocklist(): string[] {
+export function loadBlocklist(): BlockedTerm[] {
   return parseBlocklist(readFileSync(join(ROOT, BLOCKLIST_FILE), 'utf8'));
 }
 
 const patterns = new Map<string, RegExp>();
 
-/** Whole-word, any-case pattern for a term; spaces match any whitespace, an apostrophe either form. */
-function patternOf(term: string): RegExp {
-  let re = patterns.get(term);
+/** Regex source for a term: spaces match any whitespace, an apostrophe either form, the rest literally. */
+function sourceOf(term: string): string {
+  return term
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['’]/g, "['’]"))
+    .join('\\s+');
+}
+
+/** Whole-word pattern for a term: any case, or as written and in all capitals. */
+function patternOf({ term, anyCase }: BlockedTerm): RegExp {
+  const key = `${anyCase ? 'i' : 's'}:${term}`;
+  let re = patterns.get(key);
   if (!re) {
-    const body = term
-      .trim()
-      .split(/\s+/)
-      .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['’]/g, "['’]"))
-      .join('\\s+');
-    re = new RegExp(`(?<![\\p{L}\\p{N}_])${body}(?![\\p{L}\\p{N}_])`, 'giu');
-    patterns.set(term, re);
+    const body = anyCase ? sourceOf(term) : `(?:${sourceOf(term)}|${sourceOf(term.toUpperCase())})`;
+    re = new RegExp(`(?<![\\p{L}\\p{N}_])${body}(?![\\p{L}\\p{N}_])`, anyCase ? 'giu' : 'gu');
+    patterns.set(key, re);
   }
   re.lastIndex = 0;
   return re;
 }
 
-/** Every occurrence of any term in a text, in reading order. */
-export function findHits(text: string, terms: readonly string[]): Hit[] {
+/** Every occurrence of any term in a text, in reading order, except on lines holding ALLOW_MARKER. */
+export function findHits(text: string, terms: readonly BlockedTerm[]): Hit[] {
   const hits: Array<Hit & { index: number }> = [];
-  for (const term of terms) {
-    const re = patternOf(term);
+  for (const entry of terms) {
+    const re = patternOf(entry);
     for (let m = re.exec(text); m !== null; m = re.exec(text)) {
       const lineStart = text.lastIndexOf('\n', m.index - 1) + 1;
       const lineEnd = text.indexOf('\n', m.index);
+      const lineText = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd);
+      if (lineText.includes(ALLOW_MARKER)) continue;
       const line = text.slice(0, m.index).split('\n').length;
-      const excerpt = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd).trim().slice(0, 160);
-      hits.push({ term, line, column: m.index - lineStart + 1, excerpt, index: m.index });
+      const excerpt = lineText.trim().slice(0, 160);
+      hits.push({ term: entry.term, line, column: m.index - lineStart + 1, excerpt, index: m.index });
     }
   }
   hits.sort((a, b) => a.index - b.index || a.term.localeCompare(b.term));
@@ -118,7 +143,7 @@ export function scannedFiles(): string[] {
 }
 
 /** Scan the repository with the given terms (default: the blocklist). */
-export function scanRepository(terms: readonly string[] = loadBlocklist()): { files: string[]; hits: FileHit[] } {
+export function scanRepository(terms: readonly BlockedTerm[] = loadBlocklist()): { files: string[]; hits: FileHit[] } {
   const files = scannedFiles();
   const hits: FileHit[] = [];
   for (const file of files) {
