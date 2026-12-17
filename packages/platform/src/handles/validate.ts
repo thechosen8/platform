@@ -40,6 +40,8 @@ export interface HandleClaimFacts {
   readonly takenByAnother: boolean;
   /** The `handle_holds` row for this handle, if there is one. */
   readonly hold?: HandleHold | undefined;
+  /** The identity asking, when it has one. The identity that released a handle by a change may take it back. */
+  readonly askingUserId?: string | undefined;
 }
 
 /**
@@ -50,6 +52,9 @@ export interface HandleClaimFacts {
  * index in the database, not here.
  */
 export function decideHandleClaim(value: string, facts: HandleClaimFacts): HandleCheck {
+  if (Number.isNaN(facts.now.getTime())) {
+    throw new RangeError('decideHandleClaim: the current time is not a valid date');
+  }
   const checked = checkHandle(value);
   if (!checked.ok) {
     return checked;
@@ -60,7 +65,7 @@ export function decideHandleClaim(value: string, facts: HandleClaimFacts): Handl
   if (facts.takenByAnother) {
     return { ok: false, reason: 'taken' };
   }
-  if (isHandleHeld(facts.hold, facts.now)) {
+  if (isHandleHeld(facts.hold, facts.now, facts.askingUserId)) {
     return { ok: false, reason: 'held' };
   }
   return checked;

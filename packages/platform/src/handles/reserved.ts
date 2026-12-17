@@ -1,26 +1,33 @@
-import { handleKey } from './format.ts';
+import { HANDLE_MIN_LENGTH, handleKey } from './format.ts';
 
-/**
- * Generated guest handles start with this, and no account may take a handle that does
- * (spec edge case "A guest chooses a handle while upgrading"), so an account never looks like a guest.
- */
+/** Generated guest handles start with this (research R2). */
 export const GUEST_HANDLE_PREFIX = 'guest-';
 
+/** No account may take a handle whose skeleton starts with this, so an account never looks like a guest. */
+const GUEST_SKELETON_PREFIX = 'guest';
+
 /**
- * Handles nobody may take (spec FR-020), in lower case. Matching ignores letter case.
+ * What a reserved name is compared on: the handle in lower case with `_` and `-` removed, so
+ * `Admin_`, `ad-min` and `admin` are one name. Look-alike characters (`1` for `l`, `0` for `o`)
+ * are not folded; that is with the owner (issue #8).
+ */
+export function handleSkeleton(handle: string): string {
+  return handleKey(handle).replace(/[_-]/g, '');
+}
+
+/**
+ * Names nobody may take (spec FR-020), as skeletons. A handle is refused when its skeleton, or
+ * its skeleton without trailing digits, is on this list.
  *
- * Kept by the platform: add a word here when a new route, role or system name appears. Entries
- * shorter than a handle can be are listed anyway, so the list reads as the full set of names.
+ * Kept by the platform: add a word here when a new route, role or system name appears.
+ * `test/handles/reserved.test.ts` pins the whole list.
  */
 export const RESERVED_HANDLES: readonly string[] = [
   // The platform and its first game.
   'chosen8',
-  'chosen-8',
-  'chosen_8',
   'thechosen8',
-  'the-chosen8',
-  'the_chosen8',
   'lanternreach',
+  'conquest',
   'platform',
   'official',
   'system',
@@ -57,7 +64,6 @@ export const RESERVED_HANDLES: readonly string[] = [
   'webmaster',
   'hostmaster',
   'noreply',
-  'no-reply',
 
   // Routes and addresses.
   'api',
@@ -112,8 +118,6 @@ export const RESERVED_HANDLES: readonly string[] = [
   'anonymous',
   'anon',
   'deleted',
-  'deleted-player',
-  'deleted_player',
   'deletedplayer',
   'unknown',
   'nobody',
@@ -132,10 +136,24 @@ export const RESERVED_HANDLES: readonly string[] = [
   'self',
 ];
 
+/** The platform's and the game's names: refused anywhere inside a handle's skeleton. */
+export const RESERVED_ANYWHERE: readonly string[] = ['chosen8', 'thechosen8', 'lanternreach'];
+
 const reserved: ReadonlySet<string> = new Set(RESERVED_HANDLES);
 
-/** True for a handle on the reserved list or starting with the guest prefix, in any letter case. */
+/**
+ * True for a handle no account may take:
+ * - its skeleton starts with `guest`;
+ * - its skeleton contains the platform's or the game's name;
+ * - its skeleton is on the list;
+ * - its skeleton without trailing digits is on the list (`admin1`, `mod_2`). This last rule skips
+ *   listed names shorter than a handle can be (`u`, `me`, `ws`), so `me2` stays free.
+ */
 export function isReservedHandle(handle: string): boolean {
-  const key = handleKey(handle);
-  return key.startsWith(GUEST_HANDLE_PREFIX) || reserved.has(key);
+  const skeleton = handleSkeleton(handle);
+  if (skeleton.startsWith(GUEST_SKELETON_PREFIX)) return true;
+  if (RESERVED_ANYWHERE.some((name) => skeleton.includes(name))) return true;
+  if (reserved.has(skeleton)) return true;
+  const withoutDigits = skeleton.replace(/[0-9]+$/, '');
+  return withoutDigits.length >= HANDLE_MIN_LENGTH && reserved.has(withoutDigits);
 }
