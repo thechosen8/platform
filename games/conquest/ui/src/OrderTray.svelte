@@ -4,7 +4,8 @@
   import { placeName, sparksWord } from './describe.ts';
   import { isBraced, kindleOn } from './planner.ts';
   import { ROMAN } from './guilds.ts';
-  import { isLastBell, multiplierOf, multiplierTag, tollOn } from './rulesText.ts';
+  import { tick } from 'svelte';
+  import { isLastBell, multiplierOf, multiplierTag, rekindleSparks, tailwindReason, tollOn } from './rulesText.ts';
 
   interface Props {
     session: ConquestSession;
@@ -30,9 +31,22 @@
     dims: fc.filter((f) => f === 'dims').length,
     dim: fc.filter((f) => f === 'dim').length,
   });
+
+  // Removing an order (or stepping a drift down to nothing) takes its button away. Keep a keyboard
+  // player's place: hand the focus to the list of planned orders instead of dropping it to the page.
+  let tray: HTMLDivElement | undefined = $state();
+  let list: HTMLUListElement | undefined = $state();
+  async function keepFocus(act: () => void): Promise<void> {
+    const had = tray !== undefined && tray.contains(document.activeElement);
+    act();
+    if (!had) return;
+    await tick();
+    const a = document.activeElement;
+    if (!a || a === document.body || !a.isConnected) list?.focus();
+  }
 </script>
 
-<div class="tray" aria-label="Orders for this Tide">
+<div class="tray" aria-label="Orders for this Tide" bind:this={tray}>
   {#if bellAhead !== null}
     <div class="bell-ahead" role="note">
       <p class="ba-title"><span class="caps">Bell {ROMAN[bellAhead - 1]}{isLastBell(bellAhead) ? ', the last,' : ''}</span> rings at the end of this Tide{multiplierOf(session.rules, bellAhead) !== 1 ? ` and counts ${multiplierTag(session.rules, bellAhead)}` : ''}.</p>
@@ -46,7 +60,7 @@
   {/if}
   <div class="editor">
     {#if session.adrift}
-      <p class="adrift"><b>You are Adrift:</b> all your lanterns are out. Tap a highlighted shard to Rekindle your {plan?.income ?? 4} sparks there.</p>
+      <p class="adrift"><b>You are Adrift:</b> all your lanterns are out. Tap a highlighted shard to Rekindle your {rekindleSparks(session.rules)} sparks there.</p>
       {#if session.orders.rekindle}
         <p class="sel-title">Rekindle on {name(session.orders.rekindle.shard)}</p>
       {/if}
@@ -69,7 +83,7 @@
         {#if focus && focusDrift}
           <div class="stepper drift" role="group" aria-label="Drift to {name(focus.to)}">
             <span class="step-label">Drift to {shortName(focus.to)}</span>
-            <button class="btn icon" aria-label="Drift one fewer" onclick={() => session.driftBy(focus.from, focus.to, -1)}>−</button>
+            <button class="btn icon" aria-label="Drift one fewer" onclick={() => keepFocus(() => session.driftBy(focus.from, focus.to, -1))}>−</button>
             <output class="count" aria-live="polite">{focusDrift.count}</output>
             <button class="btn icon" aria-label="Drift one more" disabled={!session.canDrift(focus.from, focus.to, 1)} onclick={() => session.driftBy(focus.from, focus.to, 1)}>+</button>
           </div>
@@ -81,15 +95,15 @@
       <p class="hint lead">Tap one of your lanterns to give it orders, or press <b>Suggest</b> for a sensible plan.</p>
     {/if}
 
-    <ul class="chips" aria-label="Planned orders">
+    <ul class="chips" aria-label="Planned orders" tabindex="-1" bind:this={list}>
       {#each session.orders.kindles as k (k.shard)}
-        <li class="chip kindle"><span>Kindle +{k.count} · {name(k.shard)}</span><button aria-label="Remove kindle on {name(k.shard)}" onclick={() => session.removeKindle(k.shard)}>×</button></li>
+        <li class="chip kindle"><span>Kindle +{k.count} · {name(k.shard)}</span><button aria-label="Remove kindle on {name(k.shard)}" onclick={() => keepFocus(() => session.removeKindle(k.shard))}>×</button></li>
       {/each}
       {#each session.orders.drifts as d (d.from * 64 + d.to)}
-        <li class="chip drift"><span>Drift {d.count} · {name(d.from)} → {name(d.to)}</span><button aria-label="Remove drift from {name(d.from)} to {name(d.to)}" onclick={() => session.removeDrift(d.from, d.to)}>×</button></li>
+        <li class="chip drift"><span>Drift {d.count} · {name(d.from)} → {name(d.to)}</span><button aria-label="Remove drift from {name(d.from)} to {name(d.to)}" onclick={() => keepFocus(() => session.removeDrift(d.from, d.to))}>×</button></li>
       {/each}
       {#each session.orders.braces as b (b.shard)}
-        <li class="chip brace"><span>Brace · {name(b.shard)}</span><button aria-label="Remove brace on {name(b.shard)}" onclick={() => session.removeBrace(b.shard)}>×</button></li>
+        <li class="chip brace"><span>Brace · {name(b.shard)}</span><button aria-label="Remove brace on {name(b.shard)}" onclick={() => keepFocus(() => session.removeBrace(b.shard))}>×</button></li>
       {/each}
       {#if session.orders.kindles.length + session.orders.drifts.length + session.orders.braces.length === 0}
         <li class="empty">No orders yet.</li>
@@ -123,7 +137,7 @@
           <span>+{inc.fromShards} for {inc.countedShards} shard{inc.countedShards === 1 ? '' : 's'}</span>
           {#if inc.fromReaches}<span>+{inc.fromReaches} Reach</span>{/if}
           {#if inc.fromHeartring}<span>+{inc.fromHeartring} Heartring</span>{/if}
-          {#if inc.catchUp}<span class="tailwind" title="Your Glow is below the fourth-highest total, so the Tailwind adds 1 income.">+{inc.catchUp} Tailwind</span>{/if}
+          {#if inc.catchUp}<span class="tailwind" title={tailwindReason(inc.catchUp)}>+{inc.catchUp} Tailwind</span>{/if}
         </p>
       {/if}
     </div>
@@ -385,9 +399,15 @@
     cursor: pointer;
     color: var(--text-2);
     font-size: 1.1rem;
-    min-width: 32px;
-    min-height: 32px;
+    /* A 44 x 44 px target (FR-013); the glyph stays small. */
+    min-width: 44px;
+    min-height: 44px;
     border-radius: 999px;
+  }
+  .chips:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 3px;
+    border-radius: 8px;
   }
   .chip button:hover {
     color: var(--text);
@@ -397,7 +417,7 @@
     color: var(--text-3);
     font-size: 0.9rem;
     font-style: italic;
-    min-height: 34px;
+    min-height: 46px;
     display: flex;
     align-items: center;
   }

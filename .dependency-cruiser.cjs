@@ -55,17 +55,45 @@ module.exports = {
     },
     {
       name: 'packages-no-game-imports',
-      comment: 'FR-009: engine and platform packages must not import any game.',
+      comment: 'FR-009: engine and platform packages must not import any game. The registry does by design; the property kit\'s own tests (never its source) play the reference game and its broken copies, and only that game (see testkit-tests-only-reference-game).',
       severity: 'error',
       from: {
         path: '^packages/',
         pathNot: [
           '^packages/games-registry/',
+          '^packages/engine-testkit/test/',
           '^packages/config/test/fixtures/',
         ],
       },
       to: {
         path: '^(games/|@chosen8/[^/]+-(rules|bots|ui)($|/))',
+      },
+    },
+    {
+      name: 'testkit-tests-only-reference-game',
+      comment: 'FR-009: the property kit\'s own tests are exempt from packages-no-game-imports for the reference game alone. They may import no other game.',
+      severity: 'error',
+      from: {
+        path: '^packages/engine-testkit/test/',
+      },
+      to: {
+        path: '^(games/|@chosen8/[^/]+-(rules|bots|ui)($|/))',
+        pathNot: '^(games/refbid/|@chosen8/refbid-(rules|bots)($|/))',
+      },
+    },
+    {
+      name: 'registry-testing-only-tools-and-tests',
+      comment: 'FR-009: the registry\'s testing hooks (@chosen8/games-registry/testing) are for tools and for tests. Nothing under apps/ and no package\'s or game\'s source may import them, so no server loads a game\'s testing hooks.',
+      severity: 'error',
+      from: {
+        pathNot: [
+          '^tools/',
+          '^(packages/[^/]+|games/[^/]+/[^/]+)/test/',
+          '^packages/games-registry/src/testing\\.ts$',
+        ],
+      },
+      to: {
+        path: '^(packages/games-registry/src/testing(\\.ts)?$|@chosen8/games-registry/testing($|/))',
       },
     },
     {

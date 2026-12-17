@@ -132,6 +132,8 @@ export interface BoardGeom {
   minDist: number;
   /** Half-size of the tightest square that holds every shard's hit area. */
   fitHalf: number;
+  /** Radius of the free circle at the centre of the map, inside the Heartring: it touches no shard's hit area. */
+  centreR: number;
   /** Horizontal and vertical stretch of the layout (1 = circle). */
   kx: number;
   ky: number;
@@ -299,17 +301,21 @@ export function buildGeometry(map: MapDef, seed: number, viewSeat: number, kx = 
   }
   let fitHalf = 0;
   for (const s of shards) fitHalf = Math.max(fitHalf, Math.abs(s.c.x) + s.hit, Math.abs(s.c.y) + s.hit);
-  return { shards, links, stars, sectorAngle, minDist, fitHalf: fitHalf + 1, kx, ky };
+  let centreR = Infinity;
+  for (const s of shards) centreR = Math.min(centreR, Math.hypot(s.c.x, s.c.y) - s.hit);
+  centreR = Number.isFinite(centreR) ? Math.max(0, centreR - 0.5) : 0;
+  return { shards, links, stars, sectorAngle, minDist, fitHalf: fitHalf + 1, centreR, kx, ky };
 }
 
 export type Direction = 'up' | 'down' | 'left' | 'right';
-const DIRS: Record<Direction, Pt> = { up: { x: 0, y: -1 }, down: { x: 0, y: 1 }, left: { x: -1, y: 0 }, right: { x: 1, y: 0 } };
+/** Unit vector of each arrow direction on screen (y grows downward). */
+export const DIRECTIONS: Readonly<Record<Direction, Pt>> = { up: { x: 0, y: -1 }, down: { x: 0, y: 1 }, left: { x: -1, y: 0 }, right: { x: 1, y: 0 } };
 
 /** The shard to move to from `from` when an arrow key is pressed: nearest in that direction, within 70 degrees. */
 export function neighbourInDirection(geom: BoardGeom, from: number, dir: Direction): number | null {
   const a = geom.shards[from];
   if (!a) return null;
-  const d = DIRS[dir];
+  const d = DIRECTIONS[dir];
   let best: number | null = null;
   let bestScore = Infinity;
   for (const b of geom.shards) {

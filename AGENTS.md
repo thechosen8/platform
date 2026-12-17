@@ -93,7 +93,7 @@ This repository is private and all rights are reserved. Never put a secret, a to
 
 ## Checks
 
-Run these locally with Bun (after `bun install --frozen-lockfile`) and paste the commands and results into the PR. CI runs most of them on every PR (typecheck, lint, boundaries, originality, tests, the demo build, and the server's integration test on Bun and on Node) and must be green before a merge. `demo:verify` and the simulator run only locally.
+Run these locally with Bun (after `bun install --frozen-lockfile`) and paste the commands and results into the PR. CI runs most of them on every PR (typecheck, lint, boundaries, originality, tests, the demo build, the server's integration tests and the web app's page-flow tests on Bun and on Node, and the generic simulator on both runtimes with its hash comparison) and must be green before a merge. `demo:verify` and the balance simulator (`bun run sim`) run only locally.
 
 | Command | What it proves |
 |---|---|
@@ -105,6 +105,7 @@ Run these locally with Bun (after `bun install --frozen-lockfile`) and paste the
 | `bun run demo:build` | The demo builds |
 | `bun run demo:verify` | Full matches through the real page in a headless browser, failing on any console error |
 | `bun run sim -- --matches 10000 --seed <n>` | The balance report; required for any rule or parameter change |
+| `bun tools/sim/match.ts --game <id\|all> --matches <n> --seed <n> --out <dir>`, then the same with `node`, then `cmp` on the two `hashes.txt` | The generic simulator: every match of every table of a registered game through the match host under the property kit, with the same hash for every match on both runtimes. CI plays 100 matches a table on every PR; nightly plays 10,000 |
 
 Run focused checks while developing and all of them before asking for review. Features add their own checks as they land (the Compose stack, both runtimes, the property kit); each feature's `quickstart.md` lists them.
 

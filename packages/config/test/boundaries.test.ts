@@ -77,7 +77,7 @@ describe('FR-009 import boundary rules (dependency-cruiser)', () => {
   it(
     'reports every fixture violation (relative, workspace, npm and Node built-in) and allows type-only api-client server import',
     () => {
-      const { report } = runDepCruise(fixturesDir, ['apps', 'packages', 'games']);
+      const { report } = runDepCruise(fixturesDir, ['apps', 'packages', 'games', 'tools']);
       expect(report.summary.error).toBeGreaterThan(0);
 
       // Confirm the CLI exits non-zero when violations exist (default err output).
@@ -161,6 +161,33 @@ describe('FR-009 import boundary rules (dependency-cruiser)', () => {
           'packages-no-game-imports',
         ),
       ).toBeDefined();
+
+      // 4b. The property kit: its source may not import a game; its own tests may import the
+      // reference game and no other
+      expect(
+        findViolation(
+          'packages/engine-testkit/src/bad.ts',
+          'games/alpha/rules/src/index.ts',
+          'packages-no-game-imports',
+        ),
+      ).toBeDefined();
+      expect(violations.filter((v) => v.from.endsWith('packages/engine-testkit/test/good.ts'))).toEqual([]);
+      expect(
+        findViolation(
+          'packages/engine-testkit/test/bad.ts',
+          'games/alpha/rules/src/index.ts',
+          'testkit-tests-only-reference-game',
+        ),
+      ).toBeDefined();
+
+      // 4c. The registry's testing hooks: for tools and for tests outside apps/, and for nothing
+      // else (an app or a package's source that imported them would load every game's hooks)
+      const hooks = 'registry-testing-only-tools-and-tests';
+      expect(findViolation('apps/server/src/bad-registry-testing.ts', '@chosen8/games-registry/testing', hooks)).toBeDefined();
+      expect(findViolation('apps/web/test/bad-registry-testing.ts', 'packages/games-registry/src/testing.ts', hooks)).toBeDefined();
+      expect(findViolation('packages/platform/src/bad-registry-testing.ts', 'packages/games-registry/src/testing.ts', hooks)).toBeDefined();
+      expect(violations.filter((v) => v.rule.name === hooks)).toHaveLength(3);
+      expect(violations.filter((v) => v.from.endsWith('good-registry-testing.ts'))).toEqual([]);
 
       // 5. Non-api-client package importing an app
       expect(

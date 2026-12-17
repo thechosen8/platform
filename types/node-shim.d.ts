@@ -35,6 +35,15 @@ declare module 'node:fs' {
   export function existsSync(path: string): boolean;
   export function writeFileSync(path: string, data: string): void;
   export function mkdirSync(path: string, options: { recursive: true }): void;
+  export function rmSync(path: string, options: { recursive: true; force: true }): void;
+}
+
+declare module 'node:crypto' {
+  interface Hash {
+    update(data: string, encoding: 'utf8'): Hash;
+    digest(encoding: 'hex'): string;
+  }
+  export function createHash(algorithm: 'sha256'): Hash;
 }
 
 declare module 'node:path' {
@@ -53,9 +62,17 @@ interface ImportMeta {
   main: boolean;
 }
 
+declare module 'node:child_process' {
+  export function spawnSync(
+    command: string, args: readonly string[], options: { cwd: string; encoding: 'utf8'; shell?: boolean },
+  ): { status: number | null; stdout: string; stderr: string };
+}
+
 declare const process: {
   argv: string[];
   exitCode: number | undefined;
+  /** The versions of the runtime's parts: `node` always, `bun` under Bun. */
+  versions: Record<string, string | undefined>;
 };
 
 declare const console: {

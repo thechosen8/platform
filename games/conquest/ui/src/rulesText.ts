@@ -66,6 +66,14 @@ export function incomeRule(p: RuleParams): string {
   return `Each Tide: ${parts.join(' + ')}.`;
 }
 
+/** Sparks an Adrift guild comes back with when it Rekindles: the base income. */
+export const rekindleSparks = (p: RuleParams): number => p.baseIncome;
+
+/** Why the income line shows a Tailwind part, with the amount this seat gets. */
+export function tailwindReason(amount: number): string {
+  return `Your Glow is in the bottom half of the table, so the Tailwind adds ${amount} income.`;
+}
+
 export function tailwindRule(p: RuleParams): string | null {
   if (!p.catchUpIncome) return null;
   return `Once a Bell has rung, a guild in the bottom half of the Glow table gets +${p.catchUpIncome} more, the Tailwind.`;

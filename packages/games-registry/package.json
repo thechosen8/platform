@@ -5,10 +5,13 @@
   "type": "module",
   "description": "Registry of games by id and rules version.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --config ../../packages/config/vitest.config.ts",
+    "test:bun": "bun test"
   },
   "dependencies": {
     "@chosen8/engine": "0.1.0",

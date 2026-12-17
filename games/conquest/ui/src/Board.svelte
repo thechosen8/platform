@@ -1,11 +1,16 @@
 <script lang="ts">
   // The sky map: one SVG with the engraved chart, constellation links, cut-paper shards with
   // their lanterns, planned drift arrows, playback effects, battle chips and the Bell with its toll.
-  // The board is one tab stop (roving focus): arrow keys move between shards, Enter or Space selects.
+  // The board is one tab stop (roving focus): arrow keys move between shards along the links, Enter or
+  // Space selects, and K, D, B, R give orders on the focused shard (reported through `onshortcut`).
+  // Each Reach carries its guild's sigil and name on the rim, so no guild is told by colour alone.
   import type { BattleEvent, BellTollEntry, MapDef, ShardState } from '@chosen8/conquest-rules';
   import { GOLD, GUILDS, INK, ROMAN, guild, mix } from './guilds.ts';
-  import { MAP_R, VIEW, alongLink, arrowPath, buildGeometry, fmt, neighbourInDirection } from './geometry.ts';
-  import type { Direction, ShardGeom } from './geometry.ts';
+  import { tick } from 'svelte';
+  import { MAP_R, VIEW, alongLink, arrowPath, buildGeometry, fmt } from './geometry.ts';
+  import type { ShardGeom } from './geometry.ts';
+  import { boardKeyCommand, nextShardInDirection } from './keyboard.ts';
+  import type { BoardShortcut } from './keyboard.ts';
   import { tollWindow } from './playback.ts';
   import type { PlaybackStep } from './playback.ts';
   import type { BellForecast, BellPhase } from './types.ts';
@@ -31,9 +36,13 @@
     seed: number;
     viewSeat: number;
     me: number | null;
+    /** Shards as drawn. While planning, the sparks already contain the planned Kindles (the preview numeral). */
     shards: readonly ShardState[];
     braced?: readonly boolean[];
+    /** Planned Kindle per shard: drawn as a "+n" tag and said in the shard's label. Part of `shards`' sparks. */
     kindles?: readonly number[];
+    /** Shard a Rekindle is planned on (Adrift), or null. */
+    rekindle?: number | null;
     drifts?: ReadonlyArray<{ from: number; to: number; count: number }>;
     selected?: number | null;
     focusDrift?: { from: number; to: number } | null;
@@ -41,6 +50,7 @@
     targetKind?: 'drift' | 'rekindle';
     interactive?: boolean;
     onactivate?: (id: number) => void;
+    onshortcut?: (action: BoardShortcut, id: number) => void;
     step?: PlaybackStep | null;
     t?: number;
     chips?: readonly BattleEvent[];
@@ -67,6 +77,7 @@
     shards,
     braced = [],
     kindles = [],
+    rekindle = null,
     drifts = [],
     selected = null,
     focusDrift = null,
@@ -74,6 +85,7 @@
     targetKind = 'drift',
     interactive = false,
     onactivate,
+    onshortcut,
     step = null,
     t = 0,
     chips = [],
@@ -105,10 +117,19 @@
   const targetSet = $derived(new Set(targets));
   const RINGS = [0.24, 0.42, 0.58, 0.76, 0.92];
 
-  const halfX = $derived(fit === 'width' ? geom.fitHalf : VIEW * kx);
-  const halfY = $derived(fit === 'width' ? geom.fitHalf : VIEW * ky);
+  /** Radius of the guild-name band: between the two engraved rim circles. */
+  const NAME_R = MAP_R * 1.055;
+  /** Space kept outside the name band on the phone board. */
+  const NAME_ROOM = 3.2;
+  // The phone board is cut tight around the shards, with room for the guild names on the rim.
+  const halfX = $derived(fit === 'width' ? Math.max(geom.fitHalf, NAME_R + NAME_ROOM) : VIEW * kx);
+  const halfY = $derived(fit === 'width' ? Math.max(geom.fitHalf, NAME_R + NAME_ROOM) : VIEW * ky);
   const basePpu = $derived(fit === 'width' ? rootW / (2 * halfX) : Math.min(rootW / (2 * halfX), rootH / (2 * halfY)));
-  const zoom = $derived(fit === 'width' && interactive && basePpu > 0 ? Math.max(1, TARGET_PX / (geom.minDist * basePpu)) : 1);
+  /** Extra zoom of the phone board after a tap on the centre of the Heartring. */
+  const HEART_ZOOM = 1.25;
+  let heartZoom = $state(false);
+  const baseZoom = $derived(fit === 'width' && interactive && basePpu > 0 ? Math.max(1, TARGET_PX / (geom.minDist * basePpu)) : 1);
+  const zoom = $derived(fit === 'width' && interactive && heartZoom ? baseZoom * HEART_ZOOM : baseZoom);
   /** CSS px per board unit. */
   const ppu = $derived(basePpu > 0 ? basePpu * zoom : 4);
   const boxW = $derived(basePpu > 0 ? Math.floor(2 * halfX * ppu) : 0);
@@ -117,12 +138,48 @@
   const narrow = $derived(fit === 'width');
   const panning = $derived(fit === 'width' && boxW > rootW + 1);
 
+  /** Zoom the phone board in on the Heartring, or back out: a tap on the map's centre, or the corner button. */
+  async function toggleHeartZoom(): Promise<void> {
+    heartZoom = !heartZoom;
+    await tick();
+    if (!scroller) return;
+    scroller.scrollLeft = Math.max(0, (boxW - rootW) / 2);
+    if (heartZoom) scroller.querySelector('.heart-zoom')?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  }
+
   // Keep the panned board centred when its size changes (the player's Reach is bottom centre).
   $effect(() => {
     const s = boxW;
     const w = rootW;
     if (scroller && fit === 'width') scroller.scrollLeft = Math.max(0, (s - w) / 2);
   });
+
+  // ---------------------------------------------------------------- guild names on the rim
+  // Letters of about 11 px on a small board; never larger than the band between the rim circles allows.
+  const nameSize = $derived(2.9 * Math.max(1, Math.min(1.5, 11 / (2.9 * ppu))));
+  /** One label per Reach: its guild's sigil and name, written along the rim and never upside down. */
+  const reachNames = $derived(
+    geom.sectorAngle.map((deg, seat) => {
+      const a = (deg * Math.PI) / 180;
+      const lower = Math.sin(a) > 0.01;
+      const span = (20 * Math.PI) / 180;
+      const pt = (ang: number): string => `${fmt(Math.cos(ang) * NAME_R * kx)} ${fmt(Math.sin(ang) * NAME_R * ky)}`;
+      // Upper half: left to right is clockwise on screen. Lower half: the other way round, so the letters stand upright.
+      const from = lower ? a + span : a - span;
+      const to = lower ? a - span : a + span;
+      const name = guild(seat).name;
+      // The sigil sits just before the first letter (half the word's length back along the stretched rim).
+      const lead = ((name.length * 0.33 + 1.4) * nameSize) / Math.hypot(NAME_R * kx * Math.sin(a), NAME_R * ky * Math.cos(a));
+      const sa = lower ? a + lead : a - lead;
+      return {
+        seat,
+        name,
+        d: `M${pt(from)}A${fmt(NAME_R * kx)} ${fmt(NAME_R * ky)} 0 0 ${lower ? 0 : 1} ${pt(to)}`,
+        sx: Math.cos(sa) * NAME_R * kx,
+        sy: Math.sin(sa) * NAME_R * ky,
+      };
+    }),
+  );
 
   // Per-guild paint, computed once.
   const paint = GUILDS.map((gd) => ({
@@ -167,8 +224,6 @@
   });
   const tabStop = $derived(focusId ?? selected ?? homeShard);
 
-  const KEY_DIR: Record<string, Direction> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
-
   function focusShard(id: number): void {
     focusId = id;
     const el = scroller?.querySelector<SVGGElement>(`[data-shard-id="${id}"]`);
@@ -176,18 +231,21 @@
   }
 
   function onKey(e: KeyboardEvent, id: number): void {
-    const dir = KEY_DIR[e.key];
-    if (dir) {
-      e.preventDefault();
-      const next = neighbourInDirection(geom, id, dir);
+    const cmd = boardKeyCommand(e.key, { ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey });
+    if (!cmd) return;
+    e.preventDefault();
+    if (cmd.type === 'move') {
+      const next = nextShardInDirection(geom, id, cmd.dir);
       if (next !== null) focusShard(next);
       return;
     }
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
+    if (cmd.type === 'activate') {
       focusId = id;
       onactivate?.(id);
+      return;
     }
+    focusId = id;
+    onshortcut?.(cmd.action, id);
   }
 
   function onShardClick(id: number): void {
@@ -381,6 +439,17 @@
     {/each}
   </g>
 
+  <!-- Each Reach's guild, by sigil and name, on the rim -->
+  <g class="guild-names" aria-hidden="true">
+    {#each reachNames as n (n.seat)}
+      <path id="name-arc-{n.seat}" d={n.d} fill="none" />
+      <text class="guild-name" data-guild-name={n.seat} font-size={fmt(nameSize)} fill={guild(n.seat).color}>
+        <textPath href="#name-arc-{n.seat}" startOffset="50%">{n.name}</textPath>
+      </text>
+      <Sigil seat={n.seat} x={Number(fmt(n.sx))} y={Number(fmt(n.sy))} size={Number(fmt(nameSize * 1.15))} />
+    {/each}
+  </g>
+
   <!-- Lantern light spilling onto the sky (under the islands) -->
   <g class="glows" aria-hidden="true">
     {#each geom.shards as s (s.id)}
@@ -399,6 +468,13 @@
       {/if}
     {/each}
   </g>
+
+  <!-- Phone: a tap on the centre of the Heartring zooms in on it (and back out). It lies under the shards and touches no hit circle. -->
+  {#if narrow && interactive && geom.centreR > 0}
+    <!-- Pointer shortcut only: the corner button does the same for keyboard and assistive technology. -->
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <circle class="heart-zoom" class:on={heartZoom} r={fmt(geom.centreR)} data-zoomed={heartZoom} aria-hidden="true" onclick={toggleHeartZoom} />
+  {/if}
 
   <!-- Shards. Only the invisible hit circle takes pointer events; hit circles never overlap. -->
   <g class="shards">
@@ -426,9 +502,15 @@
         data-forecast={fc ?? undefined}
         role={interactive ? 'button' : 'img'}
         tabindex={interactive ? (s.id === tabStop ? 0 : -1) : undefined}
-        aria-label={shardLabel(map, s.id, st, me) +
+        data-rekindle={rekindle === s.id ? '' : undefined}
+        aria-label={shardLabel(map, s.id, st, me, {
+          kindle: plus,
+          kindleIncluded: true,
+          braced: Boolean(braced[s.id]),
+          driftsOut: drifts.filter((d) => d.from === s.id).length,
+          rekindle: rekindle === s.id,
+        }) +
           (isTarget ? (targetKind === 'rekindle' ? ', Rekindle target' : ', drift target') : '') +
-          (plus ? `, kindling ${plus}` : '') +
           (fc === 'scores' ? ', scores at the Bell' : fc === 'dims' ? ', scores, then goes Dim after the toll' : fc === 'dim' ? ', Dim, scores nothing at the Bell' : '')}
         aria-pressed={interactive ? isSel : undefined}
         onclick={() => onShardClick(s.id)}
@@ -439,7 +521,7 @@
         {#if isTarget}
           <circle class="target-ring" class:rekindle={targetKind === 'rekindle'} cx={s.c.x} cy={s.c.y} r={s.r + 2.4} />
         {/if}
-        {#if isSel}
+        {#if isSel || rekindle === s.id}
           <circle class="sel-halo" cx={s.c.x} cy={s.c.y} r={s.r + 3.2} />
           <circle class="sel-ring" cx={s.c.x} cy={s.c.y} r={s.r + 2.2} />
         {/if}
@@ -753,9 +835,39 @@
     <div class="edge left" aria-hidden="true"></div>
     <div class="edge right" aria-hidden="true"></div>
   {/if}
+  {#if narrow && interactive}
+    <button
+      type="button"
+      class="zoom-heart"
+      aria-pressed={heartZoom}
+      aria-label={heartZoom ? 'Reset map zoom' : 'Zoom to Heartring centre'}
+      onclick={toggleHeartZoom}
+    >
+      {heartZoom ? 'Reset zoom' : 'Heartring'}
+    </button>
+  {/if}
 </div>
 
 <style>
+  .zoom-heart {
+    position: absolute;
+    top: 0.4rem;
+    right: 0.4rem;
+    z-index: 4;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 0.7rem;
+    border-radius: 999px;
+    border: 1px solid var(--rule);
+    background: rgb(19 17 40 / 0.88);
+    color: var(--gold-hi);
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+  .zoom-heart[aria-pressed='true'] {
+    border-color: var(--gold);
+    background: rgb(235 190 90 / 0.2);
+  }
   .board-frame {
     position: relative;
     width: 100%;
@@ -900,6 +1012,24 @@
     fill-opacity: 0.18;
   }
 
+  .heart-zoom {
+    fill: transparent;
+    cursor: zoom-in;
+  }
+  .heart-zoom.on {
+    cursor: zoom-out;
+  }
+  .guild-names {
+    pointer-events: none;
+  }
+  .guild-name {
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    stroke: #0d0b1e;
+    stroke-width: 0.9;
+    paint-order: stroke;
+  }
+
   /* Links */
   .link {
     fill: none;
@@ -936,12 +1066,7 @@
   }
   .glow.flare {
     @media (prefers-reduced-motion: reduce) {
-      animation: flare-fade 1.6s ease-out both;
-    }
-  }
-  @keyframes flare-fade {
-    30% {
-      opacity: 1;
+      opacity: 0.9;
     }
   }
   @keyframes flare {
@@ -1267,7 +1392,8 @@
     position: absolute;
     z-index: 3;
     translate: -50% 0;
-    padding: 0.55rem 2rem 0.6rem 0.8rem;
+    padding: 0.55rem 2.8rem 0.6rem 0.8rem;
+    min-height: 48px;
     border-radius: 10px;
     background: #17142e;
     border: 1px solid rgb(235 190 90 / 0.7);
@@ -1286,8 +1412,9 @@
     position: absolute;
     top: 2px;
     right: 2px;
-    min-width: 32px;
-    min-height: 32px;
+    /* A 44 x 44 px target (FR-013); the glyph stays small. */
+    min-width: 44px;
+    min-height: 44px;
     border: 0;
     border-radius: 999px;
     background: none;
@@ -1423,33 +1550,17 @@
       animation: bell-mark 0.6s ease-out both;
     }
   }
-  /* Reduced motion: the Bell is still a moment, told with light rather than movement. */
+  /* Reduced motion: the Bell is still a moment, told with static light rather than animation. */
   @media (prefers-reduced-motion: reduce) {
     .sweep-wash {
       transform: scale(1);
-      animation: bell-glow 2.6s ease-in-out both;
+      opacity: 0.45;
     }
     .sweep.halo {
-      animation: bell-glow 2.6s ease-in-out both;
+      opacity: 0.55;
     }
     .bell-mark {
-      animation: fade-in 0.8s ease-out both;
-    }
-  }
-  @keyframes bell-glow {
-    0% {
-      opacity: 0;
-    }
-    30% {
       opacity: 1;
-    }
-    100% {
-      opacity: 0.35;
-    }
-  }
-  @keyframes fade-in {
-    from {
-      opacity: 0;
     }
   }
   @keyframes bell-mark {

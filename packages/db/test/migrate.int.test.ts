@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { defaultMigrationsFolder, readMigrationPlan, runMigrations } from '../src/migrate.ts';
 import { runMigrateCli, selectedCliRuntimes } from './helpers/run-cli.ts';
-import { createScratchDatabase } from './helpers/scratch-db.ts';
+import { createScratchDatabase } from '../src/testing/scratch-db.ts';
 
 const baseDatabaseUrl = process.env.DATABASE_URL;
 const isCi = process.env.REQUIRE_DB_TESTS === '1';
@@ -79,16 +79,16 @@ describe('versioned migrations against PostgreSQL (T038)', () => {
       const scratch = await createScratchDatabase(baseDatabaseUrl);
       try {
         const first = await runMigrations({ databaseUrl: scratch.url });
-        expect(first.applied).toEqual(['0000_init']);
+        expect(first.applied).toEqual(plan.map((entry) => entry.tag));
         expect(first.skipped).toEqual([]);
-        expect(first.records.length).toBe(1);
+        expect(first.records.length).toBe(plan.length);
         expect(first.records[0]?.id).toBe(1);
         expect(first.records[0]?.hash).toMatch(/^[0-9a-f]{64}$/);
         expect(first.records[0]?.created_at).toBe(plan[0]?.when);
 
         const second = await runMigrations({ databaseUrl: scratch.url });
         expect(second.applied).toEqual([]);
-        expect(second.skipped).toEqual(['0000_init']);
+        expect(second.skipped).toEqual(plan.map((entry) => entry.tag));
         expect(second.records).toEqual(first.records);
       } finally {
         await scratch.drop();
@@ -114,7 +114,7 @@ describe('versioned migrations against PostgreSQL (T038)', () => {
             appliedAt: string;
           };
           expect(firstJson.msg).toBe('migrations_applied');
-          expect(firstJson.applied).toEqual(['0000_init']);
+          expect(firstJson.applied).toEqual(readMigrationPlan(defaultMigrationsFolder).map((entry) => entry.tag));
           expect(typeof firstJson.appliedAt).toBe('string');
 
           const second = runMigrateCli(runtime, { DATABASE_URL: scratch.url });

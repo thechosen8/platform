@@ -170,8 +170,17 @@ export type HostEffect<G extends GameTypes> =
   | { t: 'send'; to: Seat | 'spectator' | 'all'; msg: HostMessage<G> }
   | { t: 'runBot'; seat: Seat; step: number; bot: string; view: G['view']; rngSeed: string; budgetMs: number }
   | { t: 'finish'; result: MatchResult<G> }
-  | { t: 'abort'; reason: string; at: number }
+  | { t: 'abort'; reason: string; at: number; fault?: GameFault }   // `fault` with `game-fault` only
   | { t: 'schedule'; at: number };
+
+/** What failed in the game's code. Server-only (section 14). */
+export interface GameFault {
+  fn: 'setup' | 'decision' | 'resolve' | 'view' | 'outcome' | 'facts' | 'maxSteps';
+  message: string;   // the error's text, or what was wrong with the returned value
+}
+
+export const DEFAULT_HOST_SETTINGS: Readonly<HostSettings>;   // the defaults named above, frozen
+export function hostGameState<G extends GameTypes>(h: HostState<G>): G['state'];   // for server-side tools (section 12)
 ```
 
 ## 3. Time
@@ -318,7 +327,7 @@ The game is not told. The stand-in plays the seat on, so the game's state is wha
 | `cap` | `runningSince + clock.matchCapMs` reached; unresolved answers are dropped | `finish` |
 | `all-left` | No human seat is left in the match, and a human had acted | `finish`, at once; bots do not play on |
 | `never-started` | No human seat is left in the match, and no human ever acted | `abort` |
-| cancelled, `game-fault` | `cancel`, or a failing rules function | `abort` |
+| cancelled, `game-fault` | `cancel`, or a failing rules function, or a decision still open after `maxSteps` steps (section 14) | `abort` |
 
 For every `finish` the host computes the result the same way:
 
@@ -386,7 +395,7 @@ The kit's resume property runs this for every game: a match resumed from any sna
 8. `finish`: store the result (settlement, 005), then announce the end with the outcome and the seed. `abort`: store the reason, then announce it.
 9. Report a seat as up when its first connection opens and as down when its last one closes.
 10. Create the match seed from a cryptographic random source, 32 bytes, when the match is created, and check the finished config with `checkConfig` before `startHost`. `startHost` throws on a config that fails it.
-11. Treat `HostState` as opaque. Read it only through `hostSync`; store it only inside snapshots. Never send it, never log it (engine contract, section 6).
+11. Treat `HostState` as opaque. Read it only through `hostSync`; store it only inside snapshots. Never send it, never log it (engine contract, section 6). A server-side tool that neither sends nor logs it (the property kit, the simulator, a replay check) reads the game state inside it with `hostGameState(h)`, and nothing else from it.
 12. **Spectator delay** (004 FR-025) is a shell matter: hold each `'spectator'` step message for the configured number of steps, answer a joining spectator from that buffer and not from `hostSync`, and flush at the end.
 13. Call `hostSync` with `'omniscient'` only for a finished match.
 
@@ -436,6 +445,7 @@ Because the host builds every payload, the tests of the host cover what leaves a
 | 26 | Restart after the end | The stored steps end the game | `resumeHost` returns `finish` with the same outcome, facts and seats as the uninterrupted match. The same holds for a match that ended by the cap or by `all-left` with things in its last, unresolved decision that were never written (a timeout, a reclaim, a bot incident, an accepted submission). |
 | 27 | Clock steps back | An input with `now` below the host's latest | Handled as arriving at the latest time. |
 | 28 | Game fault | `resolve` throws | `abort` with `game-fault`; no `persistStep` for the failed step; no `finish`. |
+| 29 | Too many steps | `maxSteps` is 3; the third step resolves and `decision` still names a seat | `abort` with `game-fault` and `fault.fn: 'maxSteps'`; steps 1 and 2 are written, step 3 is not; no `finish`. |
 
 ## 14. Settled when the host was built
 
@@ -444,7 +454,7 @@ Added on 2026-12-17 by the lead, from the review of the first host (PR #26). Eac
 **Changes to the types (additive):** `Leave.acted`, `HostState.written`, the meaning of `runningSince` (the planned end of the countdown, not the time of the tick that noticed it), and the key of `replies`.
 
 - **`startHost` checks the config** with every check of `checkConfig` except whether the named bots exist, because it is given the definition and not the entry. It throws `HostError` on a config that fails. A shell runs `checkConfig(entry, config)` first.
-- **A failing `setup`.** `startHost` returns a host in phase `aborted` and the single effect `abort` (`game-fault`). Nothing was written, so there is nothing to resume.
+- **A failing `setup`.** `startHost` returns a host in phase `aborted` and the single effect `abort` (`game-fault`). Nothing was written, so there is nothing to resume. This is also what happens to a config whose options and seats disagree in a way only the game can see (the reference game with `teams: true` and seats without teams): it passes `checkConfig`, which knows no game, and `setup` refuses it. Whoever builds configs from players' choices (004's rooms) therefore builds them from the game's own options and never passes a player's raw choice through (found under the real host in PR #27, 2026-12-17).
 - **A game fault while a step resolves is all or nothing.** `resolve`, the next `decision`, every view to be sent and, at the end, `outcome` and `facts` are all computed before anything is kept. If one fails or returns something invalid, the result is `abort` alone: no `persistStep`, no send.
 - **`hostSync` and a failing `view`:** `HostError`. It is read-only and cannot end a match.
 - **`'omniscient'`** is allowed once the match has ended, finished or aborted.
@@ -458,6 +468,13 @@ Added on 2026-12-17 by the lead, from the review of the first host (PR #26). Eac
 - **Forfeits by missed decisions are also applied after the game's last step.** Such a seat is placed as a leaver of that step.
 - **A snapshot** is taken after the step's ledgers are final and before that step's forfeits. Forfeits are leaves; a restart applies them again from their records.
 - **`end.reason`** of a finished match is the reason of the game's outcome. `startsAt` is in a step message only during a countdown.
+
+Added on 2026-12-17 by the lead, from the review of the property kit (PR #32). All additive.
+
+- **A match cannot outrun `maxSteps`.** The engine contract (section 3, rule 7) has every game end within `maxSteps(setup)` steps; until now nothing held a game to it, and a match on a clock without `matchCapMs` whose game never ended ran for ever. `startHost` calls `maxSteps` once, before `setup`; a call that throws or returns anything but a whole number of at least 1 is handled like a failing `setup` (above). When a step resolves, the steps resolved with it have reached that number and the next `decision` is not `null`, the step is a game fault like any other: `abort` alone, no `persistStep` for it. A `decision` that itself fails there is reported as `decision`. `resumeHost` checks the same after each stored record it applies and for the decision it is about to reopen, so stored steps past the number and a snapshot taken at it are caught too. The number is not kept in `HostState`: the function is pure (engine contract, section 9), and each call that resolves a step asks it again. A game that keeps rule 7 never sees any of this.
+- **`abort` says what failed.** With `game-fault` the effect carries `fault`: the rules function and the error's text, or what was wrong with the value it returned (for `maxSteps`, the number of steps). It is for the server: a tool reads it (the property kit names the function in its report), and a shell stores it with the reason. A game's error text can quote hidden state, so `fault` is never sent to a client and is not in `HostState` or `hostSync`; of the two fields a shell may log `fn`.
+- **`DEFAULT_HOST_SETTINGS`** is exported, frozen. A tool that builds configs copies it and does not repeat the numbers.
+- **`hostGameState(h)`** returns `h.state`. Section 12, item 11 keeps `HostState` opaque for a shell; this is the one read a server-side tool needs.
 
 ## 15. What changed from draft v0
 

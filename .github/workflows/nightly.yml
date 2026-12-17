@@ -4,6 +4,23 @@ on:
   schedule:
     - cron: "0 3 * * *"
   workflow_dispatch:
+  # Also on a pull request that changes what an image is built from or how the stack is put
+  # together (001 T059): the server image on main could not start from #33 until #35, and only
+  # this workflow builds and starts the images. On a pull request the Compose smoke test runs
+  # alone; the 10,000-match simulation stays nightly.
+  pull_request:
+    paths:
+      - "**/Dockerfile"
+      - "**/.dockerignore"
+      - ".dockerignore"
+      - "deploy/**"
+      - "**/package.json"
+      - "bun.lock"
+      - ".github/workflows/nightly.yml"
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -35,6 +52,10 @@ jobs:
           POSTGRES_PASSWORD: "ci_smoke_password_fixture"
           DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
           REDIS_URL: "redis://redis:6379"
+          AUTH_SECRET: "ci_smoke_auth_secret_fixture_0123456789"
+          ALLOWED_ORIGINS: "http://127.0.0.1"
+          SMTP_HOST: "mail.invalid"
+          MAIL_FROM: "no-reply@chosen8.example.com"
         run: |
           SHORT_SHA="${GITHUB_SHA:0:7}"
           cat > compose.ci-override.yaml <<'EOF'
@@ -50,6 +71,14 @@ jobs:
           echo "$BODY" | grep -q '"runtime":"bun"'
           echo "$BODY" | grep -q "\"version\":\"0.1.0+${SHORT_SHA}\""
           docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy wget -qO- http://127.0.0.1/ | grep -q 'CHOSEN8'
+          # Play as a guest through Caddy, web and server together (feature 003): the form post
+          # gives a session cookie, and the home page then shows that guest. The cookie is not printed.
+          GUEST=$(docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy curl -s -o /dev/null -D - -X POST -H 'Origin: http://127.0.0.1' http://127.0.0.1/play/guest)
+          echo "$GUEST" | grep -q '^HTTP/1.1 303'
+          COOKIE=$(echo "$GUEST" | grep -i '^set-cookie: chosen8.session_token=' | sed -E 's/^[^:]*: ([^;]*);.*/\1/' | tr -d '\r')
+          test -n "$COOKIE"
+          docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy curl -s -H "Cookie: $COOKIE" http://127.0.0.1/ | grep -Eq 'data-testid="identity-handle">guest-[0-9a-z]{6}<'
+          echo "Bun: a guest was made through Caddy and the home page shows it"
           MIG_SECOND=$(docker compose -f compose.yaml -f compose.ci-override.yaml run --rm --no-deps migrate)
           echo "Second migrate run: $MIG_SECOND"
           echo "$MIG_SECOND" | grep -q '"migrations_up_to_date"'
@@ -94,6 +123,10 @@ jobs:
           POSTGRES_PASSWORD: "ci_smoke_password_fixture"
           DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
           REDIS_URL: "redis://redis:6379"
+          AUTH_SECRET: "ci_smoke_auth_secret_fixture_0123456789"
+          ALLOWED_ORIGINS: "http://127.0.0.1"
+          SMTP_HOST: "mail.invalid"
+          MAIL_FROM: "no-reply@chosen8.example.com"
         run: |
           SHORT_SHA="${GITHUB_SHA:0:7}"
           docker compose -f compose.yaml -f compose.ci-override.yaml up -d --no-build --wait server
@@ -102,6 +135,14 @@ jobs:
           echo "$BODY" | grep -q '"status":"ok"'
           echo "$BODY" | grep -q '"runtime":"node"'
           echo "$BODY" | grep -q "\"version\":\"0.1.0+${SHORT_SHA}\""
+          # Play as a guest through Caddy, web and server together (feature 003): the form post
+          # gives a session cookie, and the home page then shows that guest. The cookie is not printed.
+          GUEST=$(docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy curl -s -o /dev/null -D - -X POST -H 'Origin: http://127.0.0.1' http://127.0.0.1/play/guest)
+          echo "$GUEST" | grep -q '^HTTP/1.1 303'
+          COOKIE=$(echo "$GUEST" | grep -i '^set-cookie: chosen8.session_token=' | sed -E 's/^[^:]*: ([^;]*);.*/\1/' | tr -d '\r')
+          test -n "$COOKIE"
+          docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy curl -s -H "Cookie: $COOKIE" http://127.0.0.1/ | grep -Eq 'data-testid="identity-handle">guest-[0-9a-z]{6}<'
+          echo "Node: a guest was made through Caddy and the home page shows it"
 
       - name: Tear down stack and remove volumes
         if: always()
@@ -113,6 +154,75 @@ jobs:
           POSTGRES_PASSWORD: "ci_smoke_password_fixture"
           DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
           REDIS_URL: "redis://redis:6379"
+          AUTH_SECRET: "ci_smoke_auth_secret_fixture_0123456789"
+          ALLOWED_ORIGINS: "http://127.0.0.1"
+          SMTP_HOST: "mail.invalid"
+          MAIL_FROM: "no-reply@chosen8.example.com"
         run: |
           docker compose -f compose.yaml -f compose.ci-override.yaml down -v --remove-orphans
           rm -f compose.ci-override.yaml
+
+  # The acceptance check of spec 002 (SC-001, FR-033): 10,000 matches of every registered game,
+  # spread evenly over its tables, on each runtime. The run seed is the number of this nightly run,
+  # the same for both runtimes, so every night plays other matches and the two hash files stay
+  # comparable. The golden replays of the reference game are replayed on both runtimes as well.
+  simulator:
+    name: simulator, 10,000 matches (${{ matrix.runtime }})
+    # Nightly and by hand only. The job that compares the two hash files needs this one, so it
+    # is skipped with it.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime:
+          - bun
+          - node
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Golden replays of the reference game (${{ matrix.runtime }})
+        run: bun run --filter @chosen8/refbid-rules ${{ matrix.runtime == 'bun' && 'test:bun' || 'test' }}
+
+      - name: Simulate 10,000 matches of every registered game (${{ matrix.runtime }})
+        run: ${{ matrix.runtime }} tools/sim/match.ts --game all --total 10000 --seed ${{ github.run_number }} --out sim-out/${{ matrix.runtime }}
+
+      - name: Keep the hash file and the summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sim-nightly-${{ matrix.runtime }}
+          path: sim-out/${{ matrix.runtime }}/
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true   # a re-run of a failed job replaces the artifact of its first attempt
+
+  simulator-hashes:
+    name: simulator hashes (bun = node)
+    needs: simulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sim-nightly-*
+          path: sim-out
+
+      - name: Compare the hash files of Bun and Node
+        run: |
+          test -s sim-out/sim-nightly-bun/hashes.txt
+          test -s sim-out/sim-nightly-node/hashes.txt
+          cmp sim-out/sim-nightly-bun/hashes.txt sim-out/sim-nightly-node/hashes.txt
+          echo "identical: $(wc -l < sim-out/sim-nightly-bun/hashes.txt) hashes"

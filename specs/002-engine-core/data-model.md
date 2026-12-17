@@ -163,13 +163,19 @@ A match that ends without a result emits `abort` with a reason instead: `never-s
 
 | Field | Type | Rules |
 |---|---|---|
-| `gameId`, `rulesVersion`, `options`, `seatCount` | | |
-| `matches` | integer | |
-| `seed` | string | Run seed; match `i` uses `deriveSeed(runSeed, 100, i)` (engine contract, section 5). |
-| `runtime` | `'bun' \| 'node'` + version | |
-| `hashes` | array of `{ match, sha256 }` | Written to a file for cross-runtime comparison. |
-| `stats` | object | Finish rate, places per seat, mean/max steps, rejected bot actions, autopilot uses. |
-| `failures` | array of `{ match, property, seed, step, reproduce }` | `reproduce` is a one-line command. |
+| `gameId`, `rulesVersion` | | One run per registered game played. |
+| `tables` | array of `{ table, label, options, seatCount, matches }` | The tables played, from the game's `GameTesting.tables`; `table` is the index in that list. `--matches` is per table, `--total` for the whole run. |
+| `matches` | integer | In the whole run. |
+| `seed` | string | Run seed; match `i` takes its match seed from `deriveSeed(runSeed, 100, i)` (engine contract, section 5), and which bot its deal starts with from `deriveSeed(matchSeed, 101)`, so a match seed alone repeats a match. |
+| `runtime` | `bun` or `node`, and its version | |
+| `properties` | array of property names | The kit's properties checked on every match (all by default). |
+| `hashes` | array of `{ match, table, seed, sha256 }` | One per match, over the whole match: the last state, every step's batch and events, and how it ended. Written to `hashes.txt` (`<game>@<version> <match> <table> <seed> <sha256>`), the file two runtimes are compared by; `summary.json` holds only their number. A match that could not be played has `unplayable` in place of the hash. |
+| `stats` | object | Matches, finish rate, mean, smallest and largest number of steps, rejected bot actions and autopilot uses, in all and per table; per table also how often each seat took each place. |
+| `counts` | object | What the kit looked at: hidden variants given (and how many were also compared through the next step), other batches resolved and compared, public parts compared, default actions checked. |
+| `bots` | map of bot id to seats played | |
+| `failures` | array of `{ match, table, property, seed, step, message, reproduce }` | `property` is a property of the kit, or `match` for a match that could not be played, `hash` or `golden` for one that could not be written. `reproduce` is one line that plays that match alone, the same in a POSIX shell and in PowerShell. |
+
+Nothing is written without `--out` (and `--golden` for golden replays); the folders are made before the first match. Exit code 0: no failure; 1: at least one failure; 2: a run that cannot be played as asked.
 
 ## Phase transitions
 

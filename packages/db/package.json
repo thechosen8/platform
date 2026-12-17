@@ -6,8 +6,10 @@
   "description": "CHOSEN8 PostgreSQL schema and versioned migration runner (Drizzle).",
   "exports": {
     ".": "./src/index.ts",
-    "./schema": "./src/schema.ts",
-    "./migrate": "./src/migrate.ts"
+    "./schema": "./src/schema/index.ts",
+    "./migrate": "./src/migrate.ts",
+    "./client": "./src/client.ts",
+    "./testing": "./src/testing/index.ts"
   },
   "scripts": {
     "db:generate": "drizzle-kit generate --config ./drizzle.config.ts",

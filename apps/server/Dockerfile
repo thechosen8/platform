@@ -22,6 +22,10 @@ ENV APP_VERSION=0.1.0+${GIT_SHA}
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/server/node_modules ./apps/server/node_modules
+# The workspace packages: `apps/server/node_modules/@chosen8/*` are links into `packages/`, so
+# without them the server cannot start (it imports `@chosen8/db` and `@chosen8/platform` since
+# feature 003). Taken from the `deps` stage, so each package's own `node_modules` comes along.
+COPY --from=deps /app/packages ./packages
 COPY package.json ./
 COPY apps/server/package.json ./apps/server/package.json
 COPY apps/server/src ./apps/server/src
@@ -43,6 +47,10 @@ ENV APP_VERSION=0.1.0+${GIT_SHA}
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/server/node_modules ./apps/server/node_modules
+# The workspace packages: `apps/server/node_modules/@chosen8/*` are links into `packages/`, so
+# without them the server cannot start (it imports `@chosen8/db` and `@chosen8/platform` since
+# feature 003). Taken from the `deps` stage, so each package's own `node_modules` comes along.
+COPY --from=deps /app/packages ./packages
 COPY package.json ./
 COPY apps/server/package.json ./apps/server/package.json
 COPY apps/server/src ./apps/server/src

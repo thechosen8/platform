@@ -1,0 +1,246 @@
+// Rate limits of the accounts feature (spec FR-003, FR-008, FR-011; research.md R8, D4, D8).
+//
+// Each limit is a bucket of `limit` tokens per subject (an address, an account). A take spends one
+// token, and a spent token comes back `windowMs` after it was taken. So no subject ever gets more
+// than `limit` takes inside any window of that length, which is what the spec's "3 per hour" and
+// "5 per minute" say. The buckets live in Redis, so every server process shares them and a
+// restart does not reset a count; the authentication library's own limiter is off.
+//
+// This file imports nothing: the Redis client and the key for the subject hashes are handed in by
+// the server.
+
+/** One limit: at most `limit` takes per subject inside any `windowMs`. */
+export interface RateLimit {
+  readonly name: string;
+  readonly limit: number;
+  readonly windowMs: number;
+}
+
+export type LimitName = 'guestCreation' | 'signIn' | 'verificationResend' | 'upgrade';
+
+const MINUTE_MS = 60_000;
+
+/** The spec's numbers. A deployment may change a number, never switch a limit off. */
+export const DEFAULT_LIMITS: Readonly<Record<LimitName, RateLimit>> = {
+  /** Guests per network address (FR-003). */
+  guestCreation: { name: 'guest-creation', limit: 3, windowMs: 60 * MINUTE_MS },
+  /** Sign-in attempts, per account and per address (FR-011). */
+  signIn: { name: 'sign-in', limit: 5, windowMs: MINUTE_MS },
+  /** Verification mails per account (FR-008). */
+  verificationResend: { name: 'verification-resend', limit: 1, windowMs: MINUTE_MS },
+  /** Upgrade attempts, per guest and per address, like sign-in (research.md D8). */
+  upgrade: { name: 'upgrade', limit: 5, windowMs: MINUTE_MS },
+};
+
+export interface TakeResult {
+  readonly allowed: boolean;
+  /** Tokens left after this take; 0 when refused. */
+  readonly remaining: number;
+  /** When refused: how long until a token is back. 0 when allowed. */
+  readonly retryAfterMs: number;
+}
+
+/** One bucket of a take: its key and its limit. */
+export interface BucketTake {
+  readonly key: string;
+  readonly limit: number;
+  readonly windowMs: number;
+}
+
+/**
+ * Where the buckets are kept.
+ *
+ * `take` spends one token in every bucket it is given, or in none: when one of them has no
+ * token the take is refused and nothing is spent anywhere. It is atomic: of many takes at the
+ * same moment exactly as many are allowed as there are tokens. `id` tells two takes at the same
+ * millisecond apart. `now` is `null` in a running server, and the store then uses its own
+ * clock (Redis: the clock of Redis, one for every server process); tests pass a time.
+ */
+export interface BucketStore {
+  take(buckets: readonly BucketTake[], now: number | null, id: string): Promise<TakeResult>;
+}
+
+/** The store could not answer, or not in time. The limiter does not guess: the caller refuses the request. */
+export class RateLimitUnavailableError extends Error {
+  constructor() {
+    // No cause and no detail: a Redis error can carry the connection address with its password.
+    super('rate limit store unavailable');
+    this.name = 'RateLimitUnavailableError';
+  }
+}
+
+/** How long a take waits for the store before it gives up and refuses. */
+export const DEFAULT_STORE_TIMEOUT_MS = 1000;
+
+export interface RateLimiterOptions {
+  readonly store: BucketStore;
+  /**
+   * The key under which subjects are hashed into bucket keys (HMAC-SHA-256), at least 32 bytes.
+   * A plain hash of an address or an email can be found again by hashing guesses; with a key
+   * only the server can. The server derives it from its secret with a label of its own and never
+   * passes the secret itself.
+   */
+  readonly keySecret: Uint8Array;
+  /** Other numbers for some limits. */
+  readonly limits?: Partial<Record<LimitName, { readonly limit: number; readonly windowMs: number }>> | undefined;
+  /** A clock for tests. Without it the store's own clock counts. */
+  readonly now?: (() => number) | undefined;
+  /** `DEFAULT_STORE_TIMEOUT_MS` unless given. */
+  readonly timeoutMs?: number | undefined;
+}
+
+export interface RateLimiter {
+  readonly limits: Readonly<Record<LimitName, RateLimit>>;
+  /**
+   * Spends one token of `subject`'s bucket for this limit. Rejects with
+   * `RateLimitUnavailableError` when the store fails or does not answer in time.
+   *
+   * The subject is used as it is given: the caller writes an address or an account name in one
+   * form (an email in lower case) before it gets here.
+   */
+  take(limit: LimitName, subject: string): Promise<TakeResult>;
+  /**
+   * Spends one token in each bucket (for example per account and per address), or in none: when
+   * one bucket refuses, the others keep their tokens. So a caller refused by address cannot use
+   * up an account's tokens.
+   */
+  takeAll(takes: ReadonlyArray<readonly [limit: LimitName, subject: string]>): Promise<TakeResult>;
+}
+
+const KEY_PREFIX = 'c8:rl';
+const MIN_KEY_BYTES = 32;
+
+function checkedLimit(base: RateLimit, override: { readonly limit: number; readonly windowMs: number } | undefined): RateLimit {
+  const merged = { name: base.name, limit: override?.limit ?? base.limit, windowMs: override?.windowMs ?? base.windowMs };
+  if (!Number.isSafeInteger(merged.limit) || merged.limit < 1) {
+    throw new RangeError(`rate limit ${base.name}: limit must be a whole number of at least 1`);
+  }
+  if (!Number.isSafeInteger(merged.windowMs) || merged.windowMs < 1) {
+    throw new RangeError(`rate limit ${base.name}: windowMs must be a whole number of at least 1`);
+  }
+  return merged;
+}
+
+function hex(bytes: ArrayBuffer): string {
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
+  const clock = options.now;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_STORE_TIMEOUT_MS;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new RangeError('rate limit: timeoutMs must be a number above 0');
+  }
+  if (!(options.keySecret instanceof Uint8Array) || options.keySecret.byteLength < MIN_KEY_BYTES) {
+    throw new RangeError(`rate limit: keySecret must be at least ${MIN_KEY_BYTES} bytes`);
+  }
+  const limits = Object.fromEntries(
+    (Object.keys(DEFAULT_LIMITS) as LimitName[]).map((name) => [name, checkedLimit(DEFAULT_LIMITS[name], options.limits?.[name])]),
+  ) as Record<LimitName, RateLimit>;
+
+  let hmacKey: Promise<CryptoKey> | undefined;
+  const subjectHash = async (subject: string): Promise<string> => {
+    hmacKey ??= crypto.subtle.importKey('raw', new Uint8Array(options.keySecret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return hex(await crypto.subtle.sign('HMAC', await hmacKey, new TextEncoder().encode(subject)));
+  };
+
+  const bucketOf = async (name: LimitName, subject: string): Promise<BucketTake> => {
+    if (typeof subject !== 'string' || subject.length === 0) {
+      throw new RangeError('rate limit: the subject must not be empty');
+    }
+    const limit = limits[name];
+    return { key: `${KEY_PREFIX}:${limit.name}:${await subjectHash(subject)}`, limit: limit.limit, windowMs: limit.windowMs };
+  };
+
+  /** One call to the store, bounded in time. A late answer is ignored; a take it made still counts. */
+  const spend = async (buckets: readonly BucketTake[]): Promise<TakeResult> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLate = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+    });
+    try {
+      const answer = options.store.take(buckets, clock === undefined ? null : clock(), crypto.randomUUID());
+      // The slower of the two is left behind; its rejection must not go unhandled.
+      answer.catch(() => {});
+      return await Promise.race([answer, tooLate]);
+    } catch {
+      throw new RateLimitUnavailableError();
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  return {
+    limits,
+    take: async (name, subject) => spend([await bucketOf(name, subject)]),
+    takeAll: async (takes) => {
+      if (takes.length === 0) throw new RangeError('rate limit: takeAll needs at least one bucket');
+      return spend(await Promise.all(takes.map(([name, subject]) => bucketOf(name, subject))));
+    },
+  };
+}
+
+/** The one Redis command the store needs; an `ioredis` client has it. */
+export interface RedisEvalClient {
+  eval(script: string, numberOfKeys: number, ...args: Array<string | number>): Promise<unknown>;
+}
+
+// KEYS: the buckets. ARGV[1]: the time in ms, or '' for the clock of Redis. ARGV[2]: the id of
+// this take. Then for each bucket its window (ms) and its limit.
+// A bucket is a sorted set of the takes still inside the window, scored by their time. The
+// script first looks at every bucket and spends only when all of them have a token.
+const TAKE_SCRIPT = `
+local now = tonumber(ARGV[1])
+if not now then
+  local time = redis.call('TIME')
+  now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+end
+local retry = 0
+local remaining = -1
+for i = 1, #KEYS do
+  local window = tonumber(ARGV[2 * i + 1])
+  local limit = tonumber(ARGV[2 * i + 2])
+  redis.call('ZREMRANGEBYSCORE', KEYS[i], '-inf', now - window)
+  local used = redis.call('ZCARD', KEYS[i])
+  if used >= limit then
+    local oldest = redis.call('ZRANGE', KEYS[i], 0, 0, 'WITHSCORES')
+    local wait = tonumber(oldest[2]) + window - now
+    if wait > retry then retry = wait end
+  else
+    local left = limit - used - 1
+    if remaining < 0 or left < remaining then remaining = left end
+  end
+end
+if retry > 0 then return {0, 0, retry} end
+for i = 1, #KEYS do
+  redis.call('ZADD', KEYS[i], now, ARGV[2])
+  redis.call('PEXPIRE', KEYS[i], tonumber(ARGV[2 * i + 1]))
+end
+return {1, remaining, 0}
+`;
+
+/**
+ * Buckets in Redis. One script call per take, so a take is atomic across server processes, also
+ * a take from several buckets. With no time given the script reads the clock of Redis, so server
+ * processes whose clocks differ still share one window.
+ */
+export function createRedisBucketStore(client: RedisEvalClient): BucketStore {
+  return {
+    take: async (buckets, now, id) => {
+      if (buckets.length === 0) throw new RangeError('rate limit: a take needs at least one bucket');
+      const answer = await client.eval(
+        TAKE_SCRIPT,
+        buckets.length,
+        ...buckets.map((bucket) => bucket.key),
+        now === null ? '' : String(now),
+        id,
+        ...buckets.flatMap((bucket) => [String(bucket.windowMs), String(bucket.limit)]),
+      );
+      if (!Array.isArray(answer) || answer.length !== 3 || !answer.every((part) => typeof part === 'number')) {
+        throw new Error('rate limit: unexpected answer from the store');
+      }
+      const [allowed, remaining, retryAfterMs] = answer as [number, number, number];
+      return { allowed: allowed === 1, remaining, retryAfterMs };
+    },
+  };
+}
