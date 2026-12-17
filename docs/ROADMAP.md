@@ -50,7 +50,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 - **004 Live play** ([#40](https://github.com/thechosen8/platform/issues/40)): no wave is free now. Waves 1, 2 and 3 are merged (#42, #44, #41); waves 4 (the room) and 5 (the interface against a fake socket) are being built by the lead's agents; wave 6 (a match on the server) opens when wave 4 merges.
 - **001 Foundation** ([#1](https://github.com/thechosen8/platform/issues/1)): wave 6 (backups proven to restore, and polish) is free now that waves 1 to 5 are merged.
 - **008 Lanternreach, three tracks** ([#2](https://github.com/thechosen8/platform/issues/2)):
-  - the game's interface: the package `games/conquest/ui` (wave A1) and the phone and keyboard board (wave A2) are merged; the Tide summary (wave A3) is a contributor's (recklessfx0), with changes requested on its PR (#43);
+  - the game's interface: the package `games/conquest/ui` (wave A1) and the phone and keyboard board (wave A2) are merged; the Tide summary (wave A3) is a contributor's (recklessfx0), with changes requested on its PR (#43); the sound layer and opening theme (wave G, synthesised in the browser, on after the first click with a mute control always shown; Mihailo's decision of 2026-12-17 on [#17](https://github.com/thechosen8/platform/issues/17)) is a required wave that opens when A3 merges;
   - on the platform: the move of the game packages to the platform tooling with the property kit at 10,000 matches (wave C1) and the seat-filling bots' tasks (wave D) are free since M1 was reached;
   - rules package, balance and originality: the rules additions, the originality checks, the simulator measures and the draft 3 acceptance report are merged (waves B1 to B3); the acceptance task T047 stays open until the Bell 2 decision. Parts that need beta players wait for the beta. Every rule change needs simulation evidence in `games/conquest/RULES.md`, and the lead keeps that file.
 
@@ -99,7 +99,6 @@ Two things set the pace more than the number of agents: the engine contract, whi
 | 008 | The names Lanternreach and CHOSEN8 need a trademark check before public launch | Working titles |
 | 008 | A casual mode with the Tailwind and the double final Bell switched on | Not offered |
 | 008 FR-027, [#2](https://github.com/thechosen8/platform/issues/2) | How to judge that early play matters: with evened bots the Bell 2 rank correlation is 0.11 against a floor of 0.2; in a field of mixed strength it is 0.80 | Bots stay evened, no rule change, the acceptance task stays open. Recommended: apply the Bell 2 floor to the mixed-strength field and the Bell 4 band to equal bots |
-| 008, [#17](https://github.com/thechosen8/platform/issues/17) | An original sound layer and opening theme for Lanternreach (a contributor's proposal) | Not built |
 | 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | Leavers in the same step share a place | They share it |
 | 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | A match cancelled by an operator or stopped by a game error mid-match ends without a result | No result, no rating change |
 | 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | A connected player who never answers is forfeited after some limit | Never forfeited; the stand-in plays on |
