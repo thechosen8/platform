@@ -46,7 +46,11 @@ describe.skipIf(skipDatabaseTests)('what the library\'s routes refuse', () => {
     real = await createAuthFixture({ google: GOOGLE });
     hookOnly = await createAuthFixture({ google: GOOGLE }, idTokensAccepted);
     unprotected = await createAuthFixture({ google: GOOGLE }, (options) => withoutGuards(idTokensAccepted(options)));
-    settingOnly = await createAuthFixture({ google: GOOGLE }, (options) => withoutGuards(options));
+    // The provider as the platform configures it, except that it would take every token for
+    // valid: only the platform's `disableIdTokenSignIn` stands between the token and the link.
+    settingOnly = await createAuthFixture({ google: GOOGLE }, (options) =>
+      withoutGuards({ ...options, socialProviders: { google: { ...GOOGLE, ...options.socialProviders.google, verifyIdToken: async () => true } } }),
+    );
     const realFetch = globalThis.fetch;
     vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
