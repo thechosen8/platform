@@ -16,7 +16,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 | Bun workspaces, shared configuration, server skeleton on Bun and Node | Built: 001 wave 1 |
 | CI on Bun and Node (checks, tests on both runtimes) | Built: 001 wave 2 |
 | Import boundaries and the Bun lint, enforced in CI | Built: 001 wave 3 |
-| Compose stack: Caddy with HTTPS, web, server (Bun or Node image), worker, PostgreSQL, Redis; real health checks; nightly smoke test | Built: 001 wave 4; not yet run on the real server. Not to be put on a public address before 003's sign-in limits exist (T024 is built; T035 and T037 are in wave 4). The server image could not start from #33 until #35 and no check on a pull request saw it; the nightly test now also plays as a guest through the stack, and 001 T059 brings the test to pull requests that change an image |
+| Compose stack: Caddy with HTTPS, web, server (Bun or Node image), worker, PostgreSQL, Redis; real health checks; nightly smoke test | Built: 001 wave 4; not yet run on the real server. Not to be put on a public address before 003's sign-in limits exist (T024 is built; T035 and T037 are in wave 4). The server image could not start from #33 until #35 and no check on a pull request saw it; the nightly test now also plays as a guest through the stack, and since #37 (001 T059) it also runs on every pull request that changes an image's inputs |
 | Versioned migrations: one transaction each, under a lock, checked against the ledger; the one-shot `migrate` service | Built: 001 wave 5 |
 | Engine package: contract types, the frozen random source with its vectors, placements | Built: 002 wave 1 |
 | The game's interface as its own package (`games/conquest/ui`) | Built: 008 wave A1 |
