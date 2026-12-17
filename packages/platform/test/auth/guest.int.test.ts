@@ -122,9 +122,12 @@ describe.skipIf(skipDatabaseTests)('a guest and its profile (T023)', () => {
     expect(await counts()).toEqual(before);
   });
 
-  it('an account created by sign-up gets no guest profile', async () => {
+  it('an account created by sign-up gets its own profile, not a guest\'s', async () => {
     const account = await fixture.newAccount();
-    expect(await db.select().from(profiles).where(eq(profiles.userId, account.id))).toHaveLength(0);
+    const rows = await db.select().from(profiles).where(eq(profiles.userId, account.id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.isGuest).toBe(false);
+    expect(rows[0]?.handle.startsWith('guest-')).toBe(false);
   });
 
   it('knows a guest sign-in by method and path only', () => {

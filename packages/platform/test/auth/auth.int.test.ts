@@ -8,7 +8,7 @@ import {
   SESSION_LIFETIME_SECONDS,
   SESSION_REFRESH_SECONDS,
 } from '../../src/auth/index.ts';
-import { Browser, createAuthFixture, FIXTURE_PASSWORD, FIXTURE_SECRET, skipDatabaseTests, type AuthFixture } from './helpers.ts';
+import { Browser, createAuthFixture, FIXTURE_PASSWORD, FIXTURE_SECRET, signUpBody, skipDatabaseTests, type AuthFixture } from './helpers.ts';
 
 // T008 against the library and a real PostgreSQL: what the configuration of createAuth does.
 
@@ -69,11 +69,7 @@ describe.skipIf(skipDatabaseTests)('createAuth on PostgreSQL (T008)', () => {
     it('cannot create a second user by signing up: GUEST_USE_UPGRADE, and nothing is written', async () => {
       const guest = await fixture.newGuest();
       const users = await userCount();
-      const response = await fixture.post(guest.browser, '/sign-up/email', {
-        name: '',
-        email: `second-${Date.now()}@chosen8.example`,
-        password: FIXTURE_PASSWORD,
-      });
+      const response = await fixture.post(guest.browser, '/sign-up/email', signUpBody(`second-${Date.now()}@chosen8.example`));
       expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({ code: 'GUEST_USE_UPGRADE' });
       expect(await userCount()).toBe(users);
@@ -91,10 +87,11 @@ describe.skipIf(skipDatabaseTests)('createAuth on PostgreSQL (T008)', () => {
   describe('an account', () => {
     it('is stored with its address in lower case, and its password only as a hash', async () => {
       const email = `Mixed.Case-${Date.now()}@Chosen8.Example`;
-      const response = await fixture.post(new Browser(), '/sign-up/email', { name: '', email, password: FIXTURE_PASSWORD });
+      const response = await fixture.post(new Browser(), '/sign-up/email', signUpBody(email));
       expect(response.status).toBe(200);
-      const id = ((await response.json()) as { user: { id: string } }).user.id;
-      expect((await userRow(id))?.email).toBe(email.toLowerCase());
+      const [stored] = await fixture.database.db.select().from(user).where(eq(user.email, email.toLowerCase()));
+      const id = stored?.id ?? '';
+      expect(id).not.toBe('');
       const [credential] = await fixture.database.db.select().from(account).where(eq(account.userId, id));
       expect(credential?.providerId).toBe('credential');
       expect(credential?.password).toBeTruthy();

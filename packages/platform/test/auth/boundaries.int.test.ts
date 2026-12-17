@@ -3,7 +3,7 @@ import * as schema from '@chosen8/db/schema';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ACCOUNT_SESSION_IDLE_MS, CLOSED_LIBRARY_PATHS, createAuth } from '../../src/auth/index.ts';
-import { Browser, createAuthFixture, FIXTURE_PASSWORD, FIXTURE_SECRET, skipDatabaseTests, type AuthFixture } from './helpers.ts';
+import { accountSettings, Browser, createAuthFixture, FIXTURE_PASSWORD, FIXTURE_SECRET, signUpBody, skipDatabaseTests, type AuthFixture } from './helpers.ts';
 
 // What a client must not be able to do through the library's routes (review of PR #33, round 1).
 // Every test goes through the library's real request handler against PostgreSQL. Nothing here
@@ -149,7 +149,7 @@ describe.skipIf(skipDatabaseTests)('what the library\'s routes refuse', () => {
     ])('refuses %s and makes no user', async (email) => {
       const before = await userCount(real);
       const browser = new Browser();
-      const response = await real.post(browser, '/sign-up/email', { name: '', email, password: FIXTURE_PASSWORD });
+      const response = await real.post(browser, '/sign-up/email', signUpBody(email));
       expect(response.status).toBe(400);
       expect(((await response.json()) as { code: string }).code).toBe('INVALID_EMAIL');
       expect(browser.header()).toBe('');
@@ -157,18 +157,23 @@ describe.skipIf(skipDatabaseTests)('what the library\'s routes refuse', () => {
     });
 
     it('still takes an ordinary address that only looks similar', async () => {
-      const response = await real.post(new Browser(), '/sign-up/email', {
-        name: '',
-        email: `player-${Date.now()}@notplaceholder.invalid.chosen8.example`,
-        password: FIXTURE_PASSWORD,
-      });
+      const response = await real.post(new Browser(), '/sign-up/email', signUpBody(`player-${Date.now()}@notplaceholder.invalid.chosen8.example`));
       expect(response.status).toBe(200);
     });
   });
 
   describe('routes the contract does not offer (findings 4, 6)', () => {
     it('lists the closed routes', () => {
-      expect([...CLOSED_LIBRARY_PATHS].sort()).toEqual(['/account-info', '/get-access-token', '/refresh-token', '/update-user', '/verify-password']);
+      expect([...CLOSED_LIBRARY_PATHS].sort()).toEqual([
+        '/account-info',
+        '/change-email',
+        '/get-access-token',
+        '/refresh-token',
+        '/send-verification-email',
+        '/update-user',
+        '/verify-email',
+        '/verify-password',
+      ]);
     });
 
     it.each([
@@ -190,16 +195,10 @@ describe.skipIf(skipDatabaseTests)('what the library\'s routes refuse', () => {
     it('are empty after a sign-up that sends a long name and a script address as image', async () => {
       const browser = new Browser();
       const email = `named-${Date.now()}@chosen8.example`;
-      const response = await real.post(browser, '/sign-up/email', {
-        name: 'N'.repeat(5000),
-        image: 'javascript:alert(1)',
-        email,
-        password: FIXTURE_PASSWORD,
-      });
+      const response = await real.post(browser, '/sign-up/email', signUpBody(email, { name: 'N'.repeat(5000), image: 'javascript:alert(1)' }));
       expect(response.status).toBe(200);
-      const body = (await response.json()) as { user: { name: string; image: string | null } };
-      expect(body.user.name).toBe('');
-      expect(body.user.image ?? null).toBeNull();
+      // The answer says nothing about the account: no name, no picture, no address (FR-010).
+      expect(await response.json()).toEqual({ status: true });
       const [row] = await real.database.db.select().from(schema.user).where(eq(schema.user.email, email));
       expect(row).toMatchObject({ name: '', image: null });
     });
@@ -307,7 +306,7 @@ describe.skipIf(skipDatabaseTests)('what the library\'s routes refuse', () => {
       const { bearer } = await guestToken();
       expect(bearer).toContain('.');
       const before = await userCount(real);
-      const response = await real.post(new Browser(), '/sign-up/email', { name: '', email: `bearer-${Date.now()}@chosen8.example`, password: FIXTURE_PASSWORD }, { authorization: `Bearer ${bearer}` });
+      const response = await real.post(new Browser(), '/sign-up/email', signUpBody(`bearer-${Date.now()}@chosen8.example`), { authorization: `Bearer ${bearer}` });
       expect(response.status).toBe(403);
       expect(((await response.json()) as { code: string }).code).toBe('GUEST_USE_UPGRADE');
       expect(await userCount(real)).toBe(before);
@@ -337,6 +336,7 @@ describe('an error the library does not handle (finding 2)', () => {
       baseUrl: 'http://127.0.0.1:3000',
       allowedOrigins: ['http://127.0.0.1:3000'],
       log: (line) => lines.push(line),
+      ...accountSettings(),
     });
     const printed: string[] = [];
     const spies = (['error', 'warn', 'log', 'info'] as const).map((method) =>

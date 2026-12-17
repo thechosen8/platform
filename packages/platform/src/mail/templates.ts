@@ -10,8 +10,8 @@ export interface MailContent {
 const PLATFORM_NAME = 'CHOSEN8';
 
 /** Spec FR-008 and FR-009. The server's token lifetimes are set to the same numbers. */
-const VERIFY_LINK_HOURS = 24;
-const RESET_LINK_HOURS = 1;
+export const VERIFY_LINK_HOURS = 24;
+export const RESET_LINK_HOURS = 1;
 
 const CONTROL_RUN = /[\p{Cc}\p{Zl}\p{Zp}]+/gu;
 const FORMAT_CHARACTERS = /\p{Cf}/gu;
@@ -109,13 +109,21 @@ export function passwordResetMail(input: { readonly handle: string; readonly res
   ]);
 }
 
+/**
+ * How the new address is written in the notice to the old one: in full. The owner may decide to
+ * hide part of it (research.md D8); this is the one place that would change.
+ */
+export function newAddressInNotice(newEmail: string): string {
+  return newEmail;
+}
+
 /** Sent to the old address when an email change is requested (spec edge case "A player changes their email address"). */
 export function emailChangeNoticeMail(input: { readonly handle: string; readonly newEmail: string }): MailContent {
   if (!isOneAddress(input.newEmail)) {
     throw new RangeError('mail: the new address must be one bare address');
   }
   return compose(`Your ${PLATFORM_NAME} email address is being changed`, input.handle, [
-    say(`Someone signed in to your account asked to change its email address to ${input.newEmail}.`),
+    say(`Someone signed in to your account asked to change its email address to ${newAddressInNotice(input.newEmail)}.`),
     say(`The change happens only after that new address is confirmed. Until then this address stays on your account.`),
     say(
       `If this was not you, sign in and change your password now, then sign out your other sessions in your account settings.`,
