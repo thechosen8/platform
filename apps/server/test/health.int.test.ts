@@ -59,3 +59,6 @@ describe('GET /api/health (subprocess integration)', () => {
     });
   }
 });
+
+it('deliberate T022 failure check', () => { expect(1).toBe(2); });
+
