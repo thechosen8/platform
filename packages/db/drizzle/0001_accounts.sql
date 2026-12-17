@@ -36,7 +36,8 @@ CREATE TABLE "user" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"is_anonymous" boolean DEFAULT false,
 	"deleted_at" timestamp with time zone,
-	CONSTRAINT "user_email_unique" UNIQUE("email")
+	CONSTRAINT "user_email_unique" UNIQUE("email"),
+	CONSTRAINT "user_email_lower_case" CHECK ("user"."email" = lower("user"."email"))
 );
 --> statement-breakpoint
 CREATE TABLE "verification" (

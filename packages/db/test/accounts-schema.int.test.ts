@@ -284,6 +284,16 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('what the database refuses (T009, T01
     expect((await refusal(() => sql`INSERT INTO "user" (id, email) VALUES ('no-name-fixture', 'n@chosen8.example')`)).code).toBe(NOT_NULL);
   });
 
+  it('refuses an email with a capital letter, so one address cannot be stored twice in two cases', async () => {
+    const mixed = await refusal(() => sql`INSERT INTO "user" (id, name, email) VALUES ('case-fixture-1', '', 'Mixed.Case@chosen8.example')`);
+    expect(mixed).toEqual({ code: CHECK, constraint: 'user_email_lower_case' });
+    await sql`INSERT INTO "user" (id, name, email) VALUES ('case-fixture-2', '', 'mixed.case@chosen8.example')`;
+    const changed = await refusal(() => sql`UPDATE "user" SET email = 'MIXED.case@chosen8.example' WHERE id = 'case-fixture-2'`);
+    expect(changed).toEqual({ code: CHECK, constraint: 'user_email_lower_case' });
+    const [row] = await sql<{ email: string }[]>`SELECT email FROM "user" WHERE id = 'case-fixture-2'`;
+    expect(row?.email).toBe('mixed.case@chosen8.example');
+  });
+
   it('refuses a session or a sign-in method without a user, and two sessions with one token', async () => {
     const later = new Date(Date.now() + 60_000);
     const orphanSession = await refusal(
