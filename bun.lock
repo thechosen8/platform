@@ -80,11 +80,18 @@
       "version": "0.1.0",
       "dependencies": {
         "@chosen8/conquest-rules": "0.1.0",
+        "@chosen8/engine": "0.1.0",
+      },
+      "devDependencies": {
+        "@chosen8/engine-testkit": "0.1.0",
       },
     },
     "games/conquest/rules": {
       "name": "@chosen8/conquest-rules",
       "version": "0.1.0",
+      "dependencies": {
+        "@chosen8/engine": "0.1.0",
+      },
     },
     "games/conquest/ui": {
       "name": "@chosen8/conquest-ui",
@@ -172,6 +179,8 @@
       "name": "@chosen8/games-registry",
       "version": "0.1.0",
       "dependencies": {
+        "@chosen8/conquest-bots": "0.1.0",
+        "@chosen8/conquest-rules": "0.1.0",
         "@chosen8/engine": "0.1.0",
         "@chosen8/refbid-bots": "0.1.0",
         "@chosen8/refbid-rules": "0.1.0",

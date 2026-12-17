@@ -7,9 +7,10 @@
 // belong to which entry, and it is the registry that says so because it is the one package that may
 // import a game. Adding a game is one more line in `hooks`.
 
+import { conquestPrototypeTesting } from '@chosen8/conquest-rules';
 import type { GameTesting, GameTypes } from '@chosen8/engine';
 import { refbidTesting } from '@chosen8/refbid-rules';
-import { refbidV1 } from './index.ts';
+import { conquestPrototypeV1, refbidV1 } from './index.ts';
 import type { AnyGameEntry } from './index.ts';
 
 /** Testing hooks whose game types are not known to the caller. */
@@ -17,6 +18,7 @@ export type AnyGameTesting = GameTesting<GameTypes>;
 
 const hooks: readonly (readonly [AnyGameEntry, AnyGameTesting])[] = Object.freeze([
   [refbidV1, refbidTesting],
+  [conquestPrototypeV1, conquestPrototypeTesting],
 ]);
 
 /** The testing hooks of a registered entry, or undefined when the entry is not the registry's own. */

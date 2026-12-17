@@ -66,7 +66,10 @@ const REFBID_TABLES: readonly TestTable<RefbidOptions>[] = Object.freeze([
   refbidTable('sequential', [0, 0, 0, 0, 0, 0, 0, 0]),
 ].map((table) => Object.freeze({ label: table.label, options: Object.freeze(table.options), teams: Object.freeze(table.teams) })));
 
-export const refbidTesting: GameTesting<RefbidTypes> = Object.freeze<GameTesting<RefbidTypes>>({
+/** Refbid's hooks. The contract makes `hiddenVariant` optional; refbid hides things and always gives it, and the type says so. */
+type RefbidTesting = GameTesting<RefbidTypes> & Required<Pick<GameTesting<RefbidTypes>, 'hiddenVariant'>>;
+
+export const refbidTesting: RefbidTesting = Object.freeze<RefbidTesting>({
   /**
    * What a viewer must not be able to tell apart: the order of the face-down prizes, and another
    * seat's face-down bid of the round being played. One of the possible changes is drawn with `rng`;

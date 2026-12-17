@@ -11,6 +11,7 @@ import type { RefbidState, RefbidTypes } from '@chosen8/refbid-rules';
 import { describe, expect, it } from 'vitest';
 import { PROPERTIES, REPLAY_VARIABLE, checkGameProperties, formatFailure, formatReport, parseReplay, runGameProperties } from '../src/index.ts';
 import { brokenGames } from './broken-games/index.ts';
+import { leaksNextPrize } from './broken-games/leaks-next-prize.ts';
 import { readsClock } from './broken-games/reads-clock.ts';
 import { RUN_SEED, refbidEntry, smallConfig } from './tables.ts';
 
@@ -41,6 +42,29 @@ describe('the property kit', () => {
     // Both bots of the entry played, in turn: 24 seats in all.
     expect(report.bots).toEqual({ random: 12, heuristic: 12 });
     await expect(runGameProperties(refbidEntry, refbidTesting, { ...smallConfig, replay: null })).resolves.toEqual(report);
+  }, LONG);
+
+  it('takes a game that gives no hiddenVariant as one whose hook answers null everywhere', async () => {
+    // The hook is optional (engine contract, GameTesting): a game whose state hides nothing leaves it out.
+    const { hiddenVariant: _variant, hiddenBatch: _batch, ...without } = refbidTesting;
+    expect('hiddenVariant' in without).toBe(false);
+    const report = await checkGameProperties(refbidEntry, without, smallConfig);
+    expect(report.failures.map(formatFailure)).toEqual([]);
+    // Every property still looked at every match; non-interference had nothing to compare.
+    for (const property of PROPERTIES) expect(report.checked[property]).toBe(smallConfig.tables.length * smallConfig.matches!);
+    expect(report.variants).toBe(0);
+    expect(report.throughNextStep).toBe(0);
+    expect(report.hiddenBatches).toBe(0);
+    expect(report.publicParts).toBeGreaterThan(0);
+    // Exactly as with a hook that answers null, also for a game that leaks: with nothing offered,
+    // nothing is compared, and the leak that the real hook finds goes unseen.
+    const answersNull: GameTesting<RefbidTypes> = { ...without, hiddenVariant: () => null };
+    expect(await checkGameProperties(refbidEntry, answersNull, smallConfig)).toEqual(report);
+    const only = { ...smallConfig, only: ['nonInterference' as const] };
+    const leaking = await checkGameProperties(leaksNextPrize.entry, without, only);
+    expect(leaking.failed).toEqual([]);
+    expect(await checkGameProperties(leaksNextPrize.entry, answersNull, only)).toEqual(leaking);
+    expect((await checkGameProperties(leaksNextPrize.entry, leaksNextPrize.testing, only)).failed).toEqual(['nonInterference']);
   }, LONG);
 
   for (const game of brokenGames) {

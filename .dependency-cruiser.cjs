@@ -2,6 +2,17 @@
 module.exports = {
   forbidden: [
     {
+      name: 'engine-imports-nothing',
+      comment: 'SC-008: the engine has no dependencies. Its source imports only its own modules: no npm package, no Node or Bun built-in, no other workspace package.',
+      severity: 'error',
+      from: {
+        path: '^packages/engine/src/',
+      },
+      to: {
+        pathNot: '^packages/engine/src/',
+      },
+    },
+    {
       name: 'game-rules-only-engine',
       comment: 'FR-009: game rules may import only the engine contract package and their own internal modules.',
       severity: 'error',

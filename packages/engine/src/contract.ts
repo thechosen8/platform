@@ -100,14 +100,21 @@ export interface GameEntry<G extends GameTypes> {
   readonly definition: GameDefinition<G>;
   readonly bots: Readonly<Record<string, BotDefinition<G>>>;   // at least one
   readonly standInBot: string;   // key of `bots`: plays for an absent player and takes over a seat that was left
+  // Who the entry is for. Absent means `'players'`. An entry for `'tools'` (a prototype, a reference
+  // game) is registered for the simulator and the property kit: a shell offers, matches and lists
+  // only entries for players. `checkConfig`, the host, the kit and the simulator ignore the member,
+  // so a tool can start a match of any entry.
+  readonly audience?: 'players' | 'tools';
 }
 
 /** Hooks for the property kit. Exported from the rules package next to the definition; never registered. */
 export interface GameTesting<G extends GameTypes> {
   // A different state that `viewer` must not be able to tell from `state`, or null when the state
   // hides nothing from that viewer. `throughNextStep` says whether the difference also stays hidden
-  // from that viewer in everything the next step sends it.
-  hiddenVariant(state: G['state'], viewer: Seat | 'spectator', rng: Rng):
+  // from that viewer in everything the next step sends it. A game whose state hides nothing from
+  // anyone (every view is the whole state) leaves the hook out; that is the same as answering null
+  // for every state and viewer.
+  hiddenVariant?(state: G['state'], viewer: Seat | 'spectator', rng: Rng):
     { state: G['state']; throughNextStep: boolean } | null;
   // The parts of a view that setup generated from public randomness.
   publicParts?(view: G['view']): unknown;

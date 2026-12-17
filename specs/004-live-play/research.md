@@ -6,13 +6,13 @@ Library details (Hono WebSocket helpers, permessage-deflate support per runtime,
 
 ## R1. Transport
 
-- **Decision**: One WebSocket per match at `/ws/m/{node}/{matchId}`, served by Hono through 001's runtime adapter (Bun's native WebSocket on Bun, `@hono/node-ws` on Node). `GET /api/matches/:id/connect` returns the URL from the room directory. The home socket (`/ws/home`) is not part of this milestone.
+- **Decision**: One WebSocket per match at `/ws/m/{node}/{matchId}`, served by Hono through 001's runtime adapter (Bun's native WebSocket on Bun, `@hono/node-ws` on Node). `POST /api/matches/:id/connect` returns the URL from the room directory and a ticket (R14). The home socket (`/ws/home`) is not part of this milestone.
 - **Rationale**: Architecture draft section 3. Path-based routing through Caddy is the "sticky by match id" mechanism and needs no load-balancer state; at launch there is one node.
 - **Alternatives considered**: Colyseus rooms (would bring its own state-sync and room model; rejected in 002 R1); Server-Sent Events plus POST (two channels, harder ordering).
 
 ## R2. Full views, no diffs
 
-- **Decision**: Every resolved step sends each connection its full filtered view (`match.step`), compressed with permessage-deflate. Reconnect, a new tab or a detected gap simply sends `join` and gets `match.sync`.
+- **Decision**: Every resolved step sends each connection its full filtered view (`match.step`), compressed with permessage-deflate. A connection gets `match.sync` right after the upgrade; a client that detects a gap sends `sync` and gets it again.
 - **Rationale**: Views of the reference game and Lanternreach are small; full views make resync trivial and avoid a whole class of diff bugs.
 - **Check**: measure the Lanternreach view size compressed once its view exists; revisit only if it exceeds about 16 KB per step.
 - **Check at install time**: permessage-deflate support on both runtimes' WebSocket servers; if one lacks it, compress only on the other and record the difference.
@@ -72,6 +72,48 @@ Library details (Hono WebSocket helpers, permessage-deflate support per runtime,
 ## R13. Native-client readiness for connections and protocol
 
 - **Context**: A later native client, whether a rewrite in another framework (possibly not in TypeScript) or a shell around the web interface, must be able to connect and play.
-- **Decision (auth)**: Socket authentication accepts the browser cookie or a session token (003 research R10). Browsers cannot set headers on a WebSocket upgrade, so the token travels either as a subprotocol value or as a single-use ticket (valid about 30 s) returned by `GET /api/matches/:id/connect`; the ticket is preferred because it keeps long-lived tokens out of headers and logs. The `Origin` check uses a configured allow-list (`ALLOWED_ORIGINS`) shared with 003's trusted origins; clients that send no browser origin are accepted only with a token.
+- **Decision (auth)**: Settled in R14: every client, browser or native, gets a single-use ticket from `POST /api/matches/:id/connect`, which takes the session as cookie or bearer token (003 research R10). The `Origin` check uses the allow-list (`ALLOWED_ORIGINS`) shared with 003; a client that sends no origin is accepted on its ticket.
 - **Decision (language-neutral contract)**: JSON Schema documents are generated from the Zod definitions in `packages/protocol` (Zod's JSON Schema export or a converter; confirm at install time) for every socket message and every HTTP payload, published with each release (for example under `/api/schema/`), so a client in another language can generate its types. The protocol avoids TypeScript-specific behaviour: no `undefined` versus missing distinctions, integers only where JSON numbers are exact, times as epoch milliseconds, discriminated unions by an explicit `t` field. A CI check fails if the generated schemas change without a protocol version bump.
 - **Rationale**: Owner direction: store apps are most likely a rewrite in a game framework chosen later; the protocol must not assume a TypeScript client.
+
+## Settled when the feature was tasked (2026-12-17, lead)
+
+Feature 002 is complete and 003 has its auth core and guests, so the details the plan left for "install time" are decided here, against what is built.
+
+## R14. One way to authenticate a socket: a single-use ticket
+
+- **Decision**: `POST /api/matches/:id/connect` (session by cookie or bearer token, behind 003's origin rule like every POST) returns the socket URL and a ticket: 32 random bytes, base64url, stored in Redis as its SHA-256 with the identity and the match, valid 30 s, deleted at the upgrade that uses it. The client offers the subprotocols `chosen8.match.v1` and `ticket.<ticket>`; the server selects the first. The upgrade handler reads no cookie and no bearer token.
+- **Rationale**: One path for browsers and native clients means one set of negative tests. A browser cannot set headers on an upgrade, and a token in the URL would be logged by proxies; a subprotocol value is not. The ticket is useless after 30 s or one use, so even a logged one is harmless. FR-014a holds: the session is accepted as cookie or token, at the route that issues the ticket.
+- **Cost**: one extra HTTP round trip per connect and reconnect, inside SC-002's 2 s.
+- **Alternatives considered**: the cookie on the upgrade for browsers and a ticket only for token clients (two paths to test and to keep equal); the bearer token as a subprotocol (a long-lived secret in a header).
+
+## R15. Which games a room can be made for
+
+- **Decision**: Entries the registry offers to players (`offeredGames()`, 002's `GameEntry.audience`), in their newest rules version. `ROOM_TOOL_GAMES=1` also admits entries registered for tools. The development Compose file, the tests and the acceptance check set it; production does not.
+- **Rationale**: The reference game is a test fixture (`audience: 'tools'`), and M3's acceptance check plays it. Without the setting no room could be made until 008 registers the finished game; with it always on, a fixture would be offered on the live site.
+- **Open for the owner**: whether the live site offers the reference game between M3 and Lanternreach's publication. Recommendation: no. Recorded on the feature's issue.
+
+## R16. Match ids
+
+- **Decision**: A ULID (26 characters, Crockford base 32, 48 bits of milliseconds and 80 random bits from the runtime's cryptographic source) made by a function of about 20 lines in `packages/platform/src/ids.ts`. No library.
+- **Rationale**: Sortable by creation time, safe in a URL, and constitution VII prefers no dependency for 20 lines. The id is public (it is in the match link); it gives access to nothing by itself.
+
+## R17. A game's interface is looked up beside the registry, not in it
+
+- **Decision**: `packages/games-registry` gets a third entry point, `@chosen8/games-registry/ui`, mapping a game id and rules version to a lazy import of the game's `ui` package. The web app imports it; the server and the tools import only the root entry point, as they do today, so no Svelte code reaches them. An import rule holds that only `apps/web` and `apps/demo` reach the `ui` entry point.
+- **Rationale**: The plan said the registry "adds UI lookup". Inside the root entry point that would make the server load interface code, and the simulator with it.
+
+## R18. Releasing held spectator messages
+
+- **Decision**: As the protocol contract, section 7: each `'spectator'` message is held with the number of steps resolved when it was sent and released once that number plus the delay have resolved; what was held at step 0 goes out at once; the end releases everything. The room keeps the released picture (last released step message, seats and locked seats as released) and answers a joining spectator from it.
+- **Rationale**: One rule for `step`, `locked` and `seat` messages, so a delayed spectator never learns from a seat change or a lock what the delayed rounds have not shown yet. R8's ring buffer held step messages only.
+
+## R19. Bots run in the server process
+
+- **Decision**: The room carries out `runBot` by calling the entry's bot with the view, the seat, `createRng(rngSeed)` and the budget from the effect, on a later turn of the event loop (never inside the effect loop), and feeds the answer back as `botAction`. A bot that throws answers nothing; the host's budget then gives the seat the default action (host contract, section 7).
+- **Rationale**: R3. The reference game's bots answer in microseconds; Lanternreach's took 0.07 ms on average and 30 ms at worst (002 fit note). Worker threads wait until a bot needs them.
+
+## R20. What the first wave must not wait for
+
+- **Decision**: 004 needs from 003 only what is merged: the session by cookie or token (`resolveSession`), guests, the origin rule and the Redis rate limiter. Handles come from `profiles`; an identity without a profile cannot make or join a room (`401 SIGNED_OUT` for no session; a signed-in identity always has a profile since 003's wave 3).
+- **Rationale**: 003's remaining waves (email accounts, upgrade, profile pages, deletion) change nothing 004 reads. Deletion of an account that sits in a running match (003 edge case) is 003's hook; 004 subscribes to it in its last wave.

@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -189,6 +190,14 @@ describe('FR-009 import boundary rules (dependency-cruiser)', () => {
       expect(violations.filter((v) => v.rule.name === hooks)).toHaveLength(3);
       expect(violations.filter((v) => v.from.endsWith('good-registry-testing.ts'))).toEqual([]);
 
+      // 4d. The engine imports nothing but itself (SC-008): no npm package, no built-in, no workspace package
+      const alone = 'engine-imports-nothing';
+      expect(findViolation('packages/engine/src/bad-npm.ts', 'zod', alone)).toBeDefined();
+      expect(findViolation('packages/engine/src/bad-builtin.ts', 'crypto', alone)).toBeDefined();
+      expect(findViolation('packages/engine/src/bad-workspace.ts', '@chosen8/engine-testkit', alone)).toBeDefined();
+      expect(violations.filter((v) => v.rule.name === alone)).toHaveLength(3);
+      expect(violations.filter((v) => v.from.endsWith('packages/engine/src/good.ts'))).toEqual([]);
+
       // 5. Non-api-client package importing an app
       expect(
         findViolation(
@@ -272,4 +281,91 @@ describe('FR-010 Bun runtime lint rules (ESLint)', () => {
     },
     PROCESS_TEST_TIMEOUT_MS,
   );
+});
+
+describe('T050 purity lint: no clock, own randomness, timer or crypto in a game\'s rules or the engine (ESLint)', () => {
+  interface LintMessage { readonly ruleId: string | null; readonly line: number; readonly message: string }
+
+  /**
+   * What ESLint says of the fixtures, by file, as `line rule name` for the forbidden name each message
+   * is about. One run for all of them: starting ESLint is most of the cost.
+   */
+  let lint: Map<string, string[]> | undefined;
+  function reported(...segments: string[]): string[] | undefined {
+    if (lint === undefined) {
+      const targets = [resolve(fixturesDir, 'games', 'alpha'), resolve(fixturesDir, 'packages', 'engine')];
+      const args = [eslintBin, '--config', resolve(rootDir, 'eslint.config.js'), '--no-ignore', '--format', 'json', ...targets];
+      const proc = spawnSync(process.execPath, args, { cwd: rootDir, encoding: 'utf8', timeout: SPAWN_TIMEOUT_MS });
+      expect(proc.status).toBe(1);
+      const files = JSON.parse(proc.stdout) as { readonly filePath: string; readonly messages: readonly LintMessage[] }[];
+      lint = new Map(files.map((file) => [resolve(file.filePath), file.messages.map((message) => {
+        const name = /no \`([A-Za-z.]+)\`/.exec(message.message)?.[1] ?? /'([A-Za-z.]+)'/.exec(message.message)?.[1] ?? '?';
+        return `${message.line} ${message.ruleId} ${name}`;
+      })]));
+    }
+    return lint.get(resolve(fixturesDir, ...segments));
+  }
+  const GLOBAL = 'no-restricted-globals';
+  const MEMBER = 'no-restricted-properties';
+
+  const fixtures: readonly (readonly [string, readonly string[]])[] = [
+    ['impure-random.ts', [`2 ${MEMBER} Math.random`, `3 ${MEMBER} Math.random`, `4 ${MEMBER} Math.random`]],
+    ['impure-clock.ts', [`2 ${GLOBAL} Date`, `3 ${GLOBAL} Date`, `4 ${GLOBAL} performance`, `5 ${MEMBER} Date`, `5 ${MEMBER} performance`]],
+    ['impure-timers.ts', [
+      `3 ${GLOBAL} setTimeout`, `4 ${GLOBAL} setInterval`, `5 ${GLOBAL} setImmediate`, `6 ${GLOBAL} clearTimeout`,
+      `7 ${GLOBAL} clearInterval`, `8 ${GLOBAL} clearImmediate`, `9 ${GLOBAL} queueMicrotask`, `10 ${MEMBER} setTimeout`,
+    ]],
+    ['impure-crypto.ts', [`2 ${GLOBAL} crypto`, `3 ${MEMBER} crypto`]],
+  ];
+  for (const [fileName, expected] of fixtures) {
+    it(
+      `reports every use in a game's rules: ${fileName}`,
+      () => {
+        expect(reported('games', 'alpha', 'rules', 'src', fileName)).toEqual(expected);
+      },
+      PROCESS_TEST_TIMEOUT_MS,
+    );
+  }
+
+  it(
+    'reports them in the engine\'s source too, and the Bun global still',
+    () => {
+      expect(reported('packages', 'engine', 'src', 'impure.ts')).toEqual([
+        `2 ${GLOBAL} Date`, `3 ${MEMBER} Math.random`, `4 ${GLOBAL} setTimeout`, `5 ${GLOBAL} crypto`, `6 ${GLOBAL} performance`, `8 ${GLOBAL} Bun`,
+      ]);
+    },
+    PROCESS_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'leaves pure rules alone, and does not reach a game\'s bots',
+    () => {
+      expect(reported('games', 'alpha', 'rules', 'src', 'pure.ts')).toEqual([]);
+      expect(reported('games', 'alpha', 'bots', 'src', 'clock-allowed.ts')).toEqual([]);
+      expect(reported('games', 'alpha', 'rules', 'src', 'bad.ts')).toEqual([]);
+    },
+    PROCESS_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'passes on every game\'s rules and on the engine as they are',
+    () => {
+      const proc = spawnSync(
+        process.execPath,
+        [eslintBin, '--config', resolve(rootDir, 'eslint.config.js'), 'games/conquest/rules/src', 'games/refbid/rules/src', 'packages/engine/src'],
+        { cwd: rootDir, encoding: 'utf8', timeout: SPAWN_TIMEOUT_MS },
+      );
+      expect(`${proc.status} ${proc.stdout}`).toBe('0 ');
+    },
+    PROCESS_TEST_TIMEOUT_MS,
+  );
+});
+
+describe('SC-008 the engine has no dependencies', () => {
+  it('its package.json names none of any kind', () => {
+    const pkg = JSON.parse(readFileSync(resolve(rootDir, 'packages', 'engine', 'package.json'), 'utf8')) as Record<string, unknown>;
+    for (const kind of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies', 'bundledDependencies', 'bundleDependencies']) {
+      expect(pkg[kind], kind).toBeUndefined();
+    }
+  });
 });

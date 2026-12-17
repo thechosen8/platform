@@ -41,7 +41,7 @@ Non-interference has two halves, each fed by a hook of the game (engine contract
 
 `hiddenBatch` compares the step it varies and nothing after it: the other batch is resolved once, and the match is not played on from there. A hidden action that is kept back in its own step and given away by a later one (a bid that the event of the next bid names) is the same on both sides of this comparison. It is found by the first half, and only when `hiddenVariant` varies what the action left in the state (refbid: another seat's face-down bid) and says that the difference stays hidden through the next step. A game that hides actions needs both hooks.
 
-A game whose steps reveal their actions (every bid of a round turned up at once) leaves `hiddenBatch` out; nothing is asked of it then.
+A game whose steps reveal their actions (every bid of a round turned up at once) leaves `hiddenBatch` out; nothing is asked of it then. A game whose state hides nothing from anyone (every view is the whole state) leaves `hiddenVariant` out as well, which the kit takes exactly as a hook that answers `null` everywhere: the property passes with 0 variants counted.
 
 ## What it does not check
 

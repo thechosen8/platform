@@ -9,7 +9,7 @@ How `games/conquest/rules/src/game.ts` fills the engine contract. Member names f
 | `seats` | `{ min: SEATS, max: SEATS }` | a guild per Reach; empty seats are bots (RULES.md) |
 | `teams` | `'ffa'` | teams are a later layer |
 | `optionsSchema` | empty object | no player options at v1 |
-| `actionSchema` | `Orders` (`schema.ts`) | shape check only; legality is `validate` |
+| `actionSchema` | `Orders` (written by hand in `game.ts`) | shape check only; legality is `validate` |
 | `clockPresets` | `{ standard: { turnMs: PLAN_MS, firstTurnMs: FIRST_PLAN_MS, bankMs: 0, incrementMs: 0 } }` | `PLAN_MS`, `FIRST_PLAN_MS` exported from the rules package, mirrored from RULES.md. The longer first planning time comes from the clock's `firstTurnMs`, which the host gives each seat for its first decision on the clock, that is Tide 1 |
 | `maxSteps` | `matchTides(params)` for the version's `DEFAULT_PARAMS` | one step per Tide |
 | `setup(input)` | `createMatch(input.publicRng.int(2 ** 32), DEFAULT_PARAMS)` with the version's own `DEFAULT_PARAMS` | the map is public, so its seed comes from the public random source; `secretRng` is not used (the base game has no hidden draws); the match seed never enters state; no other lever values are reachable (data-model RuleParams) |
@@ -51,6 +51,7 @@ The engine's `GameEntry` joins the definition with its bots; the platform regist
   badges: conquestBadges, displayName: 'Lanternreach', pools: ['conquest:ffa:standard'] }
 ```
 
+- The entry is for players: it names no `audience`, or `'players'` (002 engine contract, `GameEntry.audience`). The prototype `('conquest-prototype', 1)` that 002 registered for tools is removed when this entry lands; its id is never reused.
 - `bots` holds the seat-filling personalities only; the ladder bots `strong` and `weak` and the `turtle` are not registered (spec FR-023).
 - `decisionAgreement(view, seat, orders, rng) → { agreement, size }` runs the strong ladder bot (`decideBotOrders(view, seat, 'strong', rng)`) on `view` with the platform-supplied `rng`, compares its orders with `orders` (see data-model.md DecisionAgreement), and sets `size` to owned shards plus orders given. It is pure, lives in the bots package, and is called by the platform's worker only after the match has ended, on views rebuilt from the replay. It belongs on the entry, not on the definition, because it runs a bot (002 engine contract, section 13).
 
