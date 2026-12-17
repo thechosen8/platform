@@ -107,11 +107,11 @@ describe('playMatch', () => {
   it('gives the same hashes on Bun and on Node', () => {
     // Pinned: a change here is a change in what refbid, the bots, the host or the hash produce.
     const sealed = playMatch(refbidEntry, { table: refbidTable('sealed', 4), seed: SEED });
-    expect(stateHash(sealed.states[13])).toBe('PINNED_SEALED_STATE');
-    expect(stateHash({ steps: sealed.steps, events: sealed.events, end: sealed.end })).toBe('PINNED_SEALED_MATCH');
+    expect(stateHash(sealed.states[13])).toBe('a7ed6e5f24e67b9d216210b7d09d4f5f850a529670e576ee0ed7480dd20afce5');
+    expect(stateHash({ steps: sealed.steps, events: sealed.events, end: sealed.end })).toBe('56378259a7f1c58844c30551a64e66566ce1292b6ff67327efce7d1f25104a43');
     const sequential = playMatch(refbidEntry, { table: refbidTable('sequential', [0, 1, 2, 0, 1, 2]), seed: SEED });
-    expect(stateHash(sequential.states[78])).toBe('PINNED_SEQUENTIAL_STATE');
-    expect(stateHash({ steps: sequential.steps, events: sequential.events, end: sequential.end })).toBe('PINNED_SEQUENTIAL_MATCH');
+    expect(stateHash(sequential.states[78])).toBe('ee0983b0fc2fee64d07735993fec0d829f9aa472e3d16e43a304de067e7878c9');
+    expect(stateHash({ steps: sequential.steps, events: sequential.events, end: sequential.end })).toBe('557576321cfca224393dec30c74ffa62830b816c0ba6051ee95e4488576d1347');
   });
 
   it('lets a script play a seat and shows the test exactly what that seat was sent', () => {
@@ -155,14 +155,29 @@ describe('playMatch', () => {
       ...refbidEntry,
       bots: { ...refbidEntry.bots, failing: { label: 'Failing', strength: 0, decide: () => { throw new Error('bot down'); } } },
     };
-    const junk: Script<RefbidTypes> = (view, _seat, step) => (step === 0 ? { bid: 99 } : { bid: view.hand![0]! });
-    const run = playMatch(entry, { table: refbidTable('sealed', 3), seed: SEED, bots: ['failing'], scripts: { 2: junk }, settings: { countdownMs: 0 } });
-    expect(run.replies[0]).toEqual({ seat: 2, cmdId: 'kit-1', reply: { ok: false, code: 'ILLEGAL', reason: 'NO_SUCH_CARD', detail: { bid: 99 } } });
-    expect(run.botCalls[0]).toMatchObject({ step: 0, seat: 0, bot: 'failing', error: 'Error: bot down' });
-    // The failing bots are answered by the default action when their budget runs out: an incident each.
-    expect(run.steps[0]!.at).toBeGreaterThanOrEqual(START_TIME + DEFAULT_SETTINGS.botBudgetMs);
-    expect(run.steps[0]!.batch.filter((move) => move.seat !== 2).map((move) => [move.action.bid, move.by])).toEqual([[1, 'default'], [1, 'default']]);
-    expect(run.steps[0]!.seats.map((seat) => seat.incidents).slice(0, 2)).toEqual([1, 1]);
+    // Seat 0 is a bot that throws, seat 1 a player who bids, seat 2 a player whose one submission is refused.
+    const junk: Script<RefbidTypes> = () => ({ bid: 99 });
+    const run = playMatch(entry, {
+      table: refbidTable('sealed', 3), seed: SEED, bots: ['failing'], scripts: { 1: lowestCard(), 2: junk }, settings: { countdownMs: 0 },
+    });
+    expect(run.replies.slice(0, 2)).toEqual([
+      { seat: 1, cmdId: 'kit-1', reply: { ok: true } },
+      { seat: 2, cmdId: 'kit-2', reply: { ok: false, code: 'ILLEGAL', reason: 'NO_SUCH_CARD', detail: { bid: 99 } } },
+    ]);
+    expect(run.botCalls[0]).toEqual({ step: 0, seat: 0, bot: 'failing', action: undefined, error: 'Error: bot down' });
+
+    // Seat 2 never had a submission accepted: a no-show once its turn time and bank are used up,
+    // and only then can the first step resolve. The failing bot got the default action long before.
+    const clock = refbid.clockPresets['standard']!;
+    const due = START_TIME + clock.turnMs + clock.bankMs;
+    expect(run.leaves).toEqual([{ seat: 2, how: 'noShow', step: 0, at: due, acted: false }]);
+    expect(run.steps[0]!.at).toBe(due);
+    expect(run.steps[0]!.batch.map((move) => [move.seat, move.by])).toEqual([[0, 'default'], [1, 'player'], [2, 'bot']]);
+    expect(run.steps[0]!.batch[0]!.action).toEqual({ bid: 1 });
+    // The match goes on to its end: the stand-in plays seat 2, and every decision costs the failing bot an incident.
+    expect(run.end.how).toBe('finished');
+    expect(run.end.how === 'finished' && run.end.result.seats.map((seat) => seat.incidents)).toEqual([13, 0, 0]);
+    expect(run.replies.filter((reply) => reply.seat === 2).slice(1).every((reply) => !reply.reply.ok && reply.reply.code === 'SEAT_NOT_CONTROLLED')).toBe(true);
   });
 
   it('stops a match that is still running after maxSteps', () => {

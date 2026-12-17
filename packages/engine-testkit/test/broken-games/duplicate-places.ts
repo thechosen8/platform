@@ -1,10 +1,11 @@
 import { refbid } from '@chosen8/refbid-rules';
 import { broken } from './base.ts';
 
-/** Everyone is placed first, whatever the scores. */
-export const duplicatePlaces = broken('duplicate-places', 'placements', 'outcome places every seat first', {
+/** Places are not skipped after seats that share one: 1, 1, 2 where the ranking is 1, 1, 3. */
+export const duplicatePlaces = broken('duplicate-places', 'placements', 'outcome does not skip the places after a shared one', {
   outcome(state) {
     const real = refbid.outcome(state);
-    return { placements: real.placements.map(({ seat }) => ({ seat, place: 1 })), reason: real.reason };
+    const taken = [...new Set(real.placements.map(({ place }) => place))].sort((a, b) => a - b);
+    return { placements: real.placements.map(({ seat, place }) => ({ seat, place: taken.indexOf(place) + 1 })), reason: real.reason };
   },
 });

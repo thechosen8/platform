@@ -37,6 +37,14 @@ declare module 'node:fs' {
   export function mkdirSync(path: string, options: { recursive: true }): void;
 }
 
+declare module 'node:crypto' {
+  interface Hash {
+    update(data: string, encoding: 'utf8'): Hash;
+    digest(encoding: 'hex'): string;
+  }
+  export function createHash(algorithm: 'sha256'): Hash;
+}
+
 declare module 'node:path' {
   export function join(...parts: string[]): string;
   export function resolve(...parts: string[]): string;

@@ -45,6 +45,7 @@ export const refbid: GameDefinition<RefbidTypes> = frozen({
 });
 
 export { CARDS } from './state.ts';
+export { refbidTable, refbidTesting } from './testing.ts';
 export type {
   RefbidAction, RefbidEvent, RefbidFacts, RefbidOptions, RefbidRefusal, RefbidState, RefbidTypes, RefbidVariant, RefbidView, RoundResult,
 } from './state.ts';

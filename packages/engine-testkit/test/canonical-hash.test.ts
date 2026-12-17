@@ -24,7 +24,7 @@ describe('canonicalJson', () => {
   });
 
   it('writes numbers as JSON does and leaves out keys whose value is undefined', () => {
-    expect(canonicalJson([0, -1, 1.5, 1e21, 2 ** 53 - 1, 0.1 + 0.2])).toBe('[0,-1,1.5,1e+21,9007199254740991,0.30000000000000004]');
+    expect(canonicalJson([0, -1, 1.5, 1e-7, 2 ** 53 - 1, 0.1 + 0.2])).toBe('[0,-1,1.5,1e-7,9007199254740991,0.30000000000000004]');
     expect(canonicalJson({ a: undefined, b: 1 })).toBe('{"b":1}');
     expect(canonicalJson(Object.assign(Object.create(null) as object, { a: 1 }))).toBe('{"a":1}');
   });
