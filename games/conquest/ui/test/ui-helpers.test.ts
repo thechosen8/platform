@@ -8,7 +8,8 @@ import { GUILDS, guild } from '../src/guilds.ts';
 import { attempt, setBrace, setKindle, summarise } from '../src/planner.ts';
 import { buildSteps, tollWindow } from '../src/playback.ts';
 
-const uiSrcDir = resolve('src');
+// Found from this file's own location, not the working directory.
+const uiSrcDir = resolve(import.meta.dirname, '..', 'src');
 
 describe('@chosen8/conquest-ui extracted helpers', () => {
   it('builds finite geometry for all 48 shards', () => {

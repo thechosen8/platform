@@ -43,7 +43,10 @@ export interface ConquestSession {
   readonly speed: Speed;
   readonly paused: boolean;
   readonly held: boolean;
+  /** Reduced motion: playback and the Bell are still frames that only `nextStep` (or `skip`) moves on. */
   readonly reduced: boolean;
+  /** True while `nextStep` has a frame to go to. */
+  readonly canStep: boolean;
   readonly steps: readonly PlaybackStep[];
   readonly stepIndex: number;
   readonly step: PlaybackStep | null;
@@ -73,6 +76,7 @@ export interface ConquestSession {
   lockIn(): void;
   setSpeed(s: Speed): void;
   togglePause(): void;
+  /** Step forward by hand: the next playback step; under reduced motion also the Bell's score, toll and settled frames. */
   nextStep(): void;
   skip(): void;
   continueAfterBell(): void;

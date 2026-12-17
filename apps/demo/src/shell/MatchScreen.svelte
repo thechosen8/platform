@@ -68,7 +68,9 @@
   data-phase={session.phase}
   data-mode={session.mode}
   data-tide={session.tideNumber}
+  data-seed={session.seed}
   data-step={session.step?.kind ?? ''}
+  data-step-index={session.phase === 'playback' ? session.stepIndex : ''}
   data-bell-phase={session.phase === 'bell' ? session.bellPhase : ''}
 >
   <header class="top">
@@ -97,6 +99,7 @@
             shards={planning ? session.planShards : session.displayShards}
             braced={session.displayBraced}
             kindles={session.kindlePreview}
+            rekindle={planning ? (session.orders.rekindle?.shard ?? null) : null}
             drifts={planning ? session.orders.drifts : []}
             selected={planning ? session.selected : null}
             focusDrift={planning ? session.focusDrift : null}

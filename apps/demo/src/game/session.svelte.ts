@@ -28,6 +28,7 @@ import {
   afterToll,
   attempt,
   bellAfter,
+  boardShortcutEffect,
   bellBreakdown,
   bellRecap,
   buildSteps,
@@ -62,9 +63,6 @@ export type { BellForecast, BellPhase, Mode, Phase, ScoreRow, Speed };
 
 const BEAT_MS = 1150;
 const HOLD_MS = 380;
-/** With reduced motion each step is a still frame; keep it on screen long enough to read its caption. */
-const READ_MS = 3400;
-const READ_MIN_MS = 2200;
 /** Bell timeline at 1x, in ms: sweep, count, reorder, then the toll. */
 const BELL = { countFrom: 900, countTo: 2500, reorder: 2700, tollFrom: 3200, tollTo: 4900, done: 5300 };
 
@@ -121,6 +119,10 @@ export class MatchSession implements ConquestSession {
   private stepMs = 0;
   private waitMs = 0;
   private noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * Reduced motion: the resolution is a row of still frames (each playback step, then the Bell's
+   * score, then its toll). No timer moves it on; a frame stays until the player steps with nextStep.
+   */
   readonly reduced = prefersReducedMotion();
 
   constructor(mode: Mode, seed: number) {
@@ -380,33 +382,36 @@ export class MatchSession implements ConquestSession {
     this.focusDrift = null;
   }
 
+  /** A letter shortcut pressed on the board's focused shard; what it does is decided by boardShortcutEffect. */
   handleBoardShortcut(action: BoardShortcut, id: number): void {
-    if (this.phase !== 'plan' || this.me === null) return;
-    if (action === 'cancel') {
-      this.deselect();
-      return;
-    }
-    if (action === 'rekindle') {
-      if (this.adrift) this.activate(id);
-      return;
-    }
-    const targetId = this.state.shards[id]?.owner === this.me ? id : this.selected;
-    if (action === 'kindle') {
-      if (targetId !== null && this.state.shards[targetId]?.owner === this.me) {
-        this.selected = targetId;
-        this.kindle(targetId, 1);
-      }
-      return;
-    }
-    if (action === 'brace') {
-      if (targetId !== null && this.state.shards[targetId]?.owner === this.me) {
-        this.selected = targetId;
-        this.toggleBrace(targetId);
-      }
-      return;
-    }
-    if (action === 'drift') {
-      this.activate(id);
+    const effect = boardShortcutEffect(
+      { state: this.state, me: this.me, planning: this.phase === 'plan', adrift: this.adrift, selected: this.selected },
+      action,
+      id,
+    );
+    switch (effect.type) {
+      case 'none':
+        return;
+      case 'deselect':
+        this.deselect();
+        return;
+      case 'kindle':
+        this.chips = [];
+        this.selected = effect.shard;
+        this.kindle(effect.shard, 1);
+        return;
+      case 'brace':
+        this.chips = [];
+        this.selected = effect.shard;
+        this.toggleBrace(effect.shard);
+        return;
+      case 'activate':
+        this.activate(effect.shard);
+        return;
+      case 'rekindle':
+        // Unlike Enter, R never takes a planned Rekindle back.
+        if (this.orders.rekindle?.shard !== effect.shard) this.activate(effect.shard);
+        return;
     }
   }
 
@@ -495,6 +500,7 @@ export class MatchSession implements ConquestSession {
     this.t = 0;
     this.stepMs = 0;
     this.chips = [];
+    if (this.reduced) this.showStill();
     this.selected = null;
     this.focusDrift = null;
     this.say(null);
@@ -515,18 +521,45 @@ export class MatchSession implements ConquestSession {
     this.paused = !this.paused;
   }
 
-  /** Manual step forward during playback (used with reduced motion). */
+  /** Reduced motion: show the current playback step as its finished still frame. */
+  private showStill(): void {
+    this.t = 1;
+    const st = this.steps[this.stepIndex];
+    if (st?.kind === 'arrive') this.chips = st.battles;
+  }
+
+  /** True while "Next step" has a frame to go to: any playback step, and the Bell's frames under reduced motion. */
+  get canStep(): boolean {
+    if (this.phase === 'playback') return true;
+    return this.reduced && this.phase === 'bell' && (!this.bellDone || this.mode === 'watch');
+  }
+
+  /**
+   * Step forward by hand. During playback: the next step (after the last one, the Tide's result).
+   * Under reduced motion also through the Bell: its score, then its toll, then the settled board;
+   * when watching, one more step leaves the Bell.
+   */
   nextStep(): void {
-    if (this.phase !== 'playback') return;
-    if (this.stepIndex + 1 < this.steps.length) {
-      this.stepIndex++;
-      this.stepMs = 0;
-      this.t = this.reduced ? 1 : 0;
-      const st = this.steps[this.stepIndex];
-      if (st?.kind === 'arrive') this.chips = st.battles;
-    } else {
-      this.finishPlayback();
+    if (this.phase === 'playback') {
+      if (this.stepIndex + 1 < this.steps.length) {
+        this.stepIndex++;
+        this.stepMs = 0;
+        this.t = 0;
+        if (this.reduced) this.showStill();
+      } else {
+        this.finishPlayback();
+      }
+      return;
     }
+    if (this.phase !== 'bell' || !this.reduced) return;
+    if (this.bellDone) {
+      if (this.mode === 'watch') this.continueAfterBell();
+      return;
+    }
+    const k = this.bellScale();
+    // From the score frame to the toll frame (every toll paid), when this Bell takes a toll; then settled.
+    const tolled = this.bell !== null && this.bell.toll.length > 0;
+    this.bellMs = this.bellPhase === 'count' && tolled ? BELL.tollTo * k : BELL.done * k;
   }
 
   /** Skip: finish the current playback (or the Bell count). */
@@ -561,7 +594,8 @@ export class MatchSession implements ConquestSession {
       this.chips = [];
       this.bell = bell;
       this.bellKey++;
-      this.bellMs = 0;
+      // Reduced motion: open on the still frame of the finished count (scores added, table reordered).
+      this.bellMs = this.reduced ? BELL.reorder * this.bellScale() : 0;
       this.phase = 'bell';
       this.ensureLoop();
       return;
@@ -606,21 +640,18 @@ export class MatchSession implements ConquestSession {
   };
 
   private tick(dt: number): void {
+    // Reduced motion: playback and the Bell are still frames; only nextStep (or Skip) moves them on.
+    if (this.reduced && (this.phase === 'playback' || this.phase === 'bell')) return;
     if (this.phase === 'playback') {
       const st = this.steps[this.stepIndex];
       if (!st) {
         this.finishPlayback();
         return;
       }
-      let move = (st.beats * BEAT_MS) / this.speed;
-      let hold = HOLD_MS / this.speed;
-      if (this.reduced) {
-        // A still frame per step, held long enough to read the caption.
-        move = 0;
-        hold = Math.max(READ_MIN_MS, READ_MS / this.speed);
-      }
+      const move = (st.beats * BEAT_MS) / this.speed;
+      const hold = HOLD_MS / this.speed;
       this.stepMs += dt;
-      this.t = this.reduced ? 1 : Math.min(1, this.stepMs / move);
+      this.t = Math.min(1, this.stepMs / move);
       if (st.kind === 'arrive' && this.t >= 0.55 && this.chips !== st.battles) this.chips = st.battles;
       if (this.stepMs >= move + hold) {
         if (this.stepIndex + 1 < this.steps.length) {

@@ -52,13 +52,23 @@ export function guildName(seat: number | null, me: number | null): string {
 }
 
 export interface ShardPendingOrders {
+  /** Sparks of a planned Kindle on this shard. */
   kindle?: number;
+  /**
+   * True when the sparks passed to the label already contain the planned Kindle, as the board's
+   * preview numeral does during planning. The label then says the sparks on the shard now.
+   */
+  kindleIncluded?: boolean;
   braced?: boolean;
   driftsOut?: number;
+  /** A Rekindle is planned on this shard. */
   rekindle?: boolean;
 }
 
-/** Accessible label: owner, sparks, Dim, role, Reach, link count and any pending orders. */
+/**
+ * Accessible label: owner, the sparks on the shard now, Dim, role, Reach, link count and any pending
+ * orders. A planned Kindle is said once, with the total it makes: "5 sparks, ..., kindling +2 to make 7".
+ */
 export function shardLabel(
   map: MapDef,
   id: number,
@@ -72,16 +82,18 @@ export function shardLabel(
   let where = '';
   if (def?.kind === 'heart') where = def.sector === me ? ', beside your Reach' : `, beside the ${guild(def.sector).name} Reach`;
   else if (def && def.reach !== me) where = ` of the ${guild(def.reach ?? 0).name} Reach`;
-  const dim = s.owner !== null && s.sparks === 0 ? ', Dim' : '';
+  const kindle = Math.max(0, pending?.kindle ?? 0);
+  const now = pending?.kindleIncluded ? Math.max(0, s.sparks - kindle) : s.sparks;
+  const dim = s.owner !== null && now === 0 ? ', Dim' : '';
   const linkCount = def?.links.length ?? 0;
   const links = linkCount > 0 ? `, ${linkCount} link${linkCount === 1 ? '' : 's'}` : '';
   const orders: string[] = [];
-  if (pending?.kindle) orders.push(`kindling +${pending.kindle}`);
+  if (kindle) orders.push(`kindling +${kindle} to make ${now + kindle}`);
   if (pending?.braced) orders.push('braced');
   if (pending?.driftsOut) orders.push(`${pending.driftsOut} drift${pending.driftsOut === 1 ? '' : 's'} planned`);
   if (pending?.rekindle) orders.push('rekindling here');
   const pendingText = orders.length ? `, ${orders.join(', ')}` : '';
-  return `${who}, ${sparksWord(s.sparks)}${dim}, ${role}${where}${links}${pendingText}`;
+  return `${who}, ${sparksWord(now)}${dim}, ${role}${where}${links}${pendingText}`;
 }
 
 export type RecapTone = 'gain' | 'loss' | 'hold' | 'tie' | 'info';
@@ -158,7 +170,7 @@ function forceName(seat: number | null, me: number | null): string {
 
 function strengthWords(f: BattleEvent['forces'][number]): string {
   if (f.role === 'attacker') return `${f.strength}`;
-  const parts = [`${sparksWord(f.sparks)}`, '+1 Footing'];
+  const parts = [`${sparksWord(f.sparks)}`, `+${f.footing} Footing`];
   if (f.braceBonus) parts.push(`+${f.braceBonus} Brace`);
   return `${f.strength} (${parts.join(' ')})`;
 }
@@ -209,7 +221,7 @@ export function bellRecap(map: MapDef, ev: BellEvent, me: number, p: RuleParams)
   const sc = ev.scores[me];
   const out: RecapLine[] = [];
   if (!sc) return out;
-  const mult = sc.multiplier > 1 ? `, doubled to ${sc.glow}` : '';
+  const mult = sc.multiplier !== 1 ? `, counted ×${sc.multiplier}: ${sc.glow}` : '';
   out.push({ tone: 'gain', text: `Bell ${ev.bell}: you scored ${sc.subtotal} Glow from ${sc.scoringShards} lit shard${sc.scoringShards === 1 ? '' : 's'}${mult}.` });
   if (sc.dimShards) out.push({ tone: 'loss', text: `${sc.dimShards} of your shards ${sc.dimShards === 1 ? 'was' : 'were'} Dim and scored nothing.` });
   for (const r of sc.unlitReaches) out.push({ tone: 'loss', text: `You hold all of ${reachName(r, me)}, but a Dim shard cost its +${p.reachGlowBonus} bonus.` });

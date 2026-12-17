@@ -1,12 +1,12 @@
 // Order editing for the planning tray. Every edit builds a candidate and asks the rules'
 // validateOrders; an invalid candidate is refused with a short human message.
 import {
-  BRACE_COST,
   MAX_DRIFT_AND_BRACE,
   SPARK_CAP,
   SHARD_COUNT,
   emptyOrders,
   incomeOf,
+  paramsOf,
   validateOrders,
 } from '@chosen8/conquest-rules';
 import type { MatchState, OrderErrorCode, Orders } from '@chosen8/conquest-rules';
@@ -91,7 +91,7 @@ export interface PlanSummary {
 
 export function summarise(state: MatchState, seat: number, o: Orders): PlanSummary {
   const income = incomeOf(state, seat);
-  let spent = o.braces.length * BRACE_COST;
+  let spent = o.braces.length * paramsOf(state).braceCost;
   const afterKindle = state.shards.map((s) => s.sparks);
   for (const k of o.kindles) {
     spent += k.count;
