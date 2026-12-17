@@ -6,8 +6,10 @@
   "description": "Platform domain logic: accounts, handles, mail, privacy and rate limits. Imports no game and no app.",
   "exports": {
     ".": "./src/index.ts",
+    "./auth": "./src/auth/index.ts",
     "./handles": "./src/handles/index.ts",
     "./mail": "./src/mail/index.ts",
+    "./ratelimit": "./src/ratelimit.ts",
     "./testing": "./src/testing/index.ts"
   },
   "scripts": {
