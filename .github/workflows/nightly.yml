@@ -1,0 +1,70 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose-smoke:
+    name: Compose smoke test (bun & node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build both server runtime images and app images
+        run: |
+          docker build --build-arg RUNTIME=bun -t chosen8-server:0.1.0-bun -f apps/server/Dockerfile .
+          docker build --build-arg RUNTIME=node -t chosen8-server:0.1.0-node -f apps/server/Dockerfile .
+          docker build -t chosen8-web:0.1.0 -f apps/web/Dockerfile .
+          docker build -t chosen8-worker:0.1.0 -f apps/worker/Dockerfile .
+
+      - name: Bring up stack on Bun and verify internal health
+        working-directory: deploy
+        env:
+          DOMAIN: ":80"
+          ACME_EMAIL: "ci@chosen8.example.com"
+          SERVER_RUNTIME: "bun"
+          POSTGRES_PASSWORD: "ci_smoke_password_fixture"
+          DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
+          REDIS_URL: "redis://redis:6379"
+        run: |
+          docker compose up -d --no-build --wait
+          docker compose ps
+          BODY=$(curl -fsS http://127.0.0.1/api/health)
+          echo "Bun health: $BODY"
+          echo "$BODY" | grep -q '"status":"ok"'
+          echo "$BODY" | grep -q '"runtime":"bun"'
+          curl -fsS http://127.0.0.1/ | grep -q 'CHOSEN8'
+
+      - name: Switch server runtime to Node and verify internal health
+        working-directory: deploy
+        env:
+          DOMAIN: ":80"
+          ACME_EMAIL: "ci@chosen8.example.com"
+          SERVER_RUNTIME: "node"
+          POSTGRES_PASSWORD: "ci_smoke_password_fixture"
+          DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
+          REDIS_URL: "redis://redis:6379"
+        run: |
+          docker compose up -d --no-build --wait server
+          BODY=$(curl -fsS http://127.0.0.1/api/health)
+          echo "Node health: $BODY"
+          echo "$BODY" | grep -q '"status":"ok"'
+          echo "$BODY" | grep -q '"runtime":"node"'
+
+      - name: Tear down stack and remove volumes
+        if: always()
+        working-directory: deploy
+        env:
+          DOMAIN: ":80"
+          ACME_EMAIL: "ci@chosen8.example.com"
+          SERVER_RUNTIME: "bun"
+          POSTGRES_PASSWORD: "ci_smoke_password_fixture"
+          DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
+          REDIS_URL: "redis://redis:6379"
+        run: docker compose down -v --remove-orphans

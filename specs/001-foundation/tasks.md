@@ -106,18 +106,18 @@ description: "Task list for 001-foundation"
 
 ### Tests for User Story 3
 
-- [ ] T028 [P] [US3] Integration test: health reports `503` naming `database` when PostgreSQL is unreachable and `cache` when Redis is unreachable, within 30 s, in `apps/server/test/health-deps.int.test.ts` (FR-016)
-- [ ] T029 [US3] Nightly Compose smoke test (build both server images, `docker compose up`, poll health on the internal network, tear down and remove volumes) in `.github/workflows/nightly.yml`
+- [x] T028 [P] [US3] Integration test: health reports `503` naming `database` when PostgreSQL is unreachable and `cache` when Redis is unreachable, within 30 s, in `apps/server/test/health-deps.int.test.ts` (FR-016)
+- [x] T029 [US3] Nightly Compose smoke test (build both server images, `docker compose up`, poll health on the internal network, tear down and remove volumes) in `.github/workflows/nightly.yml`
 
 ### Implementation for User Story 3
 
-- [ ] T030 [US3] Implement database and cache checks with 2 s timeouts and a 5 s cache in `apps/server/src/health.ts`, and use them in `apps/server/src/app.ts` (contracts/operations.md section 1)
-- [ ] T031 [P] [US3] Server Dockerfile with build argument `RUNTIME=bun|node` and a container health check in `apps/server/Dockerfile` (research R6)
-- [ ] T032 [P] [US3] Worker skeleton that connects to the database and cache and writes a heartbeat used by its health check in `apps/worker/src/main.ts` and `apps/worker/Dockerfile`
-- [ ] T033 [P] [US3] SvelteKit skeleton with a placeholder home page and a health check in `apps/web/` (`src/routes/+page.svelte`, `Dockerfile`)
-- [ ] T034 [US3] Compose file with `caddy`, `web`, `server`, `worker`, `postgres`, `redis`; internal network; only Caddy publishes 80/443; named volumes; restart policies; health checks; server image tag from `SERVER_RUNTIME` in `deploy/compose.yaml` (FR-012, FR-015, FR-017, FR-019)
-- [ ] T035 [P] [US3] Caddyfile routing `/` to web and `/api/*`, `/ws/*` to server, automatic HTTPS for `{$DOMAIN}`, HTTP to HTTPS redirect in `deploy/Caddyfile` (FR-013, FR-014)
-- [ ] T036 [P] [US3] Document every variable in `deploy/.env.example` (contracts/operations.md section 2)
+- [x] T030 [US3] Implement database and cache checks with 2 s timeouts and a 5 s cache in `apps/server/src/health.ts`, and use them in `apps/server/src/app.ts` (contracts/operations.md section 1)
+- [x] T031 [P] [US3] Server Dockerfile with build argument `RUNTIME=bun|node` and a container health check in `apps/server/Dockerfile` (research R6)
+- [x] T032 [P] [US3] Worker skeleton that connects to the database and cache and writes a heartbeat used by its health check in `apps/worker/src/main.ts` and `apps/worker/Dockerfile`
+- [x] T033 [P] [US3] SvelteKit skeleton with a placeholder home page and a health check in `apps/web/` (`src/routes/+page.svelte`, `Dockerfile`)
+- [x] T034 [US3] Compose file with `caddy`, `web`, `server`, `worker`, `postgres`, `redis`; internal network; only Caddy publishes 80/443; named volumes; restart policies; health checks; server image tag from `SERVER_RUNTIME` in `deploy/compose.yaml` (FR-012, FR-015, FR-017, FR-019)
+- [x] T035 [P] [US3] Caddyfile routing `/` to web and `/api/*`, `/ws/*` to server, automatic HTTPS for `{$DOMAIN}`, HTTP to HTTPS redirect in `deploy/Caddyfile` (FR-013, FR-014)
+- [x] T036 [P] [US3] Document every variable in `deploy/.env.example` (contracts/operations.md section 2)
 - [ ] T037 [US3] Run quickstart section C on the VPS, including the runtime switch timing (SC-003, SC-007)
 
 **Checkpoint**: The stack is live over HTTPS on both runtimes.
