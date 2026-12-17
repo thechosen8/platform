@@ -15,6 +15,7 @@
       "dependencies": {
         "@chosen8/conquest-bots": "0.1.0",
         "@chosen8/conquest-rules": "0.1.0",
+        "@chosen8/conquest-ui": "0.1.0",
         "@fontsource/alegreya-sans": "5.3.1",
         "@fontsource/im-fell-english": "5.3.1",
         "@fontsource/im-fell-english-sc": "5.3.1",
@@ -55,6 +56,21 @@
       "name": "@chosen8/conquest-rules",
       "version": "0.1.0",
     },
+    "games/conquest/ui": {
+      "name": "@chosen8/conquest-ui",
+      "version": "0.1.0",
+      "dependencies": {
+        "@chosen8/conquest-rules": "0.1.0",
+      },
+      "devDependencies": {
+        "svelte": "5.61.1",
+        "svelte-check": "4.8.1",
+        "typescript": "6.0.3",
+      },
+      "peerDependencies": {
+        "svelte": "^5.0.0",
+      },
+    },
     "packages/config": {
       "name": "@chosen8/config",
       "version": "0.1.0",
@@ -74,6 +90,8 @@
     "@chosen8/conquest-bots": ["@chosen8/conquest-bots@workspace:games/conquest/bots"],
 
     "@chosen8/conquest-rules": ["@chosen8/conquest-rules@workspace:games/conquest/rules"],
+
+    "@chosen8/conquest-ui": ["@chosen8/conquest-ui@workspace:games/conquest/ui"],
 
     "@chosen8/demo": ["@chosen8/demo@workspace:apps/demo"],
 
@@ -330,6 +348,10 @@
     "zimmerframe": ["zimmerframe@1.1.5", "", {}, "sha512-msJxIvYDYcoNL+PJsu+7qmpDWsYmAxTY+2TNYXXF0hzBzBk0BMecOqDOG/EckUoKCuKwObfbugIl8QpqHDXeFA=="],
 
     "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
+
+    "@chosen8/conquest-ui/svelte-check": ["svelte-check@4.8.1", "", { "dependencies": { "@jridgewell/trace-mapping": "^0.3.25", "@sveltejs/load-config": "^0.2.4", "chokidar": "^4.0.1", "fdir": "^6.2.0", "picocolors": "^1.0.0", "sade": "^1.7.4" }, "peerDependencies": { "svelte": "^4.0.0 || ^5.0.0", "typescript": "^5.0.0 || ^6.0.0 || ^7.1.0" }, "bin": { "svelte-check": "bin/svelte-check" } }, "sha512-+EYF9/vsTxIbJypB+1mFz1BU7hCPWphsk+Nl9Ox/x98I6lHvwIdeK6D0mNCUXl2U42BKIpycqvgLWVaMS7zOOg=="],
+
+    "@chosen8/conquest-ui/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
     "@chosen8/demo/svelte-check": ["svelte-check@4.8.1", "", { "dependencies": { "@jridgewell/trace-mapping": "^0.3.25", "@sveltejs/load-config": "^0.2.4", "chokidar": "^4.0.1", "fdir": "^6.2.0", "picocolors": "^1.0.0", "sade": "^1.7.4" }, "peerDependencies": { "svelte": "^4.0.0 || ^5.0.0", "typescript": "^5.0.0 || ^6.0.0 || ^7.1.0" }, "bin": { "svelte-check": "bin/svelte-check" } }, "sha512-+EYF9/vsTxIbJypB+1mFz1BU7hCPWphsk+Nl9Ox/x98I6lHvwIdeK6D0mNCUXl2U42BKIpycqvgLWVaMS7zOOg=="],
 
