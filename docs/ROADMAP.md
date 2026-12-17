@@ -11,7 +11,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 | Lanternreach rules (draft 3), bots, simulator | Built and tested: `games/conquest`, `tools/sim` |
 | Single-player demo against seven bots | Built: `apps/demo` |
 | Specifications, plans, data models, contracts | Written for all eight features |
-| Task lists | Written for 001, 002, 003 and 008 |
+| Task lists | Written for 001, 002, 003, 004 and 008 |
 | Engine contract and match state machine, version 1 | Published: `specs/002-engine-core/contracts` |
 | Bun workspaces, shared configuration, server skeleton on Bun and Node | Built: 001 wave 1 |
 | CI on Bun and Node (checks, tests on both runtimes) | Built: 001 wave 2 |
@@ -39,7 +39,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 | M0 | [001 Foundation](../specs/001-foundation/spec.md): workspaces, CI, import rules, Compose with Caddy, migrations, Bun and Node adapters, backups | `docker compose up` serves healthy HTTPS; CI green on both runtimes; a backup restores | **In progress**: waves 1 to 5 of 6 merged, wave 6 (backups, polish) ready: [#1](https://github.com/thechosen8/platform/issues/1), [tasks](../specs/001-foundation/tasks.md) (58) |
 | M1 | [002 Engine core](../specs/002-engine-core/spec.md): game contract, match state machine, reference game, bots, simulator | 10,000 simulated matches pass the determinism, round-trip, no-leak and termination tests on Bun and Node | **Reached 2026-12-17**: all six waves merged (#21, #27, #26, #32, #34, #36, #39) and the acceptance check passed on GitHub on both runtimes. Contract version 1 is published; later changes are additive. Six owner questions stay open on [#7](https://github.com/thechosen8/platform/issues/7); [tasks](../specs/002-engine-core/tasks.md) (50, all done) |
 | M2 | [003 Accounts and profiles](../specs/003-accounts-profiles/spec.md) | A guest upgrades keeping the same user id; a profile renders with JavaScript off | Tasked; waves 1 to 3 of 8 merged (schema, auth core and sessions, guest play); waves 4, 6 and 7 ready: [#8](https://github.com/thechosen8/platform/issues/8), [tasks](../specs/003-accounts-profiles/tasks.md) (73) |
-| M3 | [004 Live play](../specs/004-live-play/spec.md): rooms, clocks, reconnect, spectators | 8 browsers finish a match; a reopened tab resumes within 2 s; a server restart mid-match resumes it | Needs tasks; after M1 and M2 |
+| M3 | [004 Live play](../specs/004-live-play/spec.md): rooms, clocks, reconnect, spectators | 8 browsers finish a match; a reopened tab resumes within 2 s; a server restart mid-match resumes it | Tasked 2026-12-17: protocol version 1, 71 tasks in 10 waves; waves 1 to 3 ready: [#40](https://github.com/thechosen8/platform/issues/40), [tasks](../specs/004-live-play/tasks.md) (71) |
 | M4 | [005 Competitive play](../specs/005-competitive-play/spec.md): queue, settlement, ratings, history, replays, leaderboards | Crashing and retrying settlement gives exactly one rating event per player; every finished match replays | Needs tasks; after M3 |
 | M5 | [006 Social](../specs/006-social/spec.md): friends, blocks, chat, presence, notifications, badges | A block applies everywhere; badge backfill equals live awards | Needs tasks; after M4 |
 | M6 | [007 Safety and moderation](../specs/007-safety-moderation/spec.md): rate limits, reports, moderation, botting and collusion signals, account deletion, load | 2,000 sockets and 250 concurrent matches on a 4 vCPU / 8 GB VPS, p99 under 150 ms; 2-hour soak with memory growth under 10% | Needs tasks; after M5 |
@@ -47,6 +47,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 
 ## What can start now
 
+- **004 Live play** ([#40](https://github.com/thechosen8/platform/issues/40)): waves 1 (the protocol package), 2 (the match tables) and 3 (ids, room codes, the lobby reducer) are free. Waves 1 and 2 change shared files, so each is its own PR.
 - **001 Foundation** ([#1](https://github.com/thechosen8/platform/issues/1)): wave 6 (backups proven to restore, and polish) is free now that waves 1 to 5 are merged.
 - **008 Lanternreach, three tracks** ([#2](https://github.com/thechosen8/platform/issues/2)):
   - the game's interface: the package `games/conquest/ui` (wave A1) and the phone and keyboard board (wave A2) are merged; the Tide summary (wave A3) is free;
@@ -70,7 +71,8 @@ Two things set the pace more than the number of agents: the engine contract, whi
 
 - **002 Engine core** is complete (milestone M1, 2026-12-17). The engine contract and the pure match state machine are the lead's; version 1 of both is published in `specs/002-engine-core/contracts/`, and later changes are additive. Built on it: the engine package, the match host, the reference game, the property kit, the simulator with golden replays, and Lanternreach's rules as a prototype on the contract. Both registered games are for tools, so no game is offered to players yet; 008 registers the finished game.
 - **003 Accounts and profiles** ([#8](https://github.com/thechosen8/platform/issues/8)) is tasked. Waves 1 to 3 are merged (packages and mail, the schema with the auth core and sessions, guest play). Waves 4 (sign-up, sign-in and their limits), 6 and 7 are ready; wave 5 (saving a guest's progress) needs wave 4. The installed auth library changed how several tasks are built; `specs/003-accounts-profiles/research.md` ("Decisions from the install-time answers") says how.
-- **004 to 007** get their task lists and issues when their turn comes.
+- **004 Live play** ([#40](https://github.com/thechosen8/platform/issues/40)) is tasked. Its first three waves need nothing else and are free: the protocol in code, the match tables, and the pure parts (ids, room codes, the lobby). The match payloads are the host's own messages, and every client connects with a single-use ticket.
+- **005 to 007** get their task lists and issues when their turn comes.
 - **008's platform parts.** The rules already run on the engine contract as a prototype (002 wave 6). With M1 reached, the game packages' move to the platform tooling, the property kit at 10,000 matches and the bot tasks can start (waves C1 and D on [#2](https://github.com/thechosen8/platform/issues/2)); the board as a platform game waits for M3, and the finished entry for players waits for publication.
 
 ## Decisions waiting for the owner
@@ -84,7 +86,9 @@ Two things set the pace more than the number of agents: the engine contract, whi
 | 003, [#8](https://github.com/thechosen8/platform/issues/8) | A guest saving progress with an address that already has an account is told so, though sign-up must not reveal it (FR-010) | Told, with attempts limited like sign-in. Recommended: keep it so |
 | 003, [#8](https://github.com/thechosen8/platform/issues/8) | Five wrong passwords a minute lock sign-in to an account for everyone (FR-011), so one person can keep another from signing in | As specified. Recommended: 5 a minute for each account from each address, 20 a minute for the account in all |
 | 003, [#8](https://github.com/thechosen8/platform/issues/8) | While Redis is down, guest creation, sign-in, saving progress and resending mail are refused, because their limits cannot be counted | Refused. Recommended: keep it so |
-| 004 Story 7 | Free-text chat in private rooms before moderation exists | Quick phrases only |
+| 004 Story 7, [#40](https://github.com/thechosen8/platform/issues/40) | Free-text chat in private rooms before moderation exists | Quick phrases only. Recommended: keep it so |
+| 004, [#40](https://github.com/thechosen8/platform/issues/40) | Does the live site offer the reference game (a test fixture) between M3 and Lanternreach's publication | No: a server setting admits it only in development and tests. Recommended: keep it so |
+| 002, [#39](https://github.com/thechosen8/platform/pull/39) | Both registered games (the reference game and the Lanternreach prototype) are marked for tools, so no game is offered to players until 008 registers the finished one | Built so (the lead's call) |
 | 005 FR-031 | Leaderboard order: shown rating, or a cautious estimate | Cautious estimate |
 | 007 FR-028 | Which privacy laws the operator must follow | None: blocks the privacy policy |
 | 008 | The names Lanternreach and CHOSEN8 need a trademark check before public launch | Working titles |
