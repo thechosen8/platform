@@ -45,6 +45,7 @@ Listed in `deploy/.env.example`. Missing required values stop the service at sta
 | `POSTGRES_PASSWORD` | postgres, backup | yes | Database superuser password. |
 | `REDIS_URL` | server, worker | yes | Redis connection string (internal network). |
 | `PORT` | server, web | no | Internal listen port; defaults 3000 (server) and 3001 (web). |
+| `HOST` | server | no | Address the server binds to. Unset in the stack, where it listens on every interface of its container; tests set `127.0.0.1`. |
 | `LOG_LEVEL` | server, worker | no | `info` by default. |
 | `BACKUP_TIME_UTC` | backup | no | `02:00` by default. |
 | `BACKUP_OFFSITE_CMD` | backup | no | Command that copies a file off the server; empty means no off-server copy and `backup.state` reports `failing` once a backup exists (FR-027). |
