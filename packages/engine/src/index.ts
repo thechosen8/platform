@@ -6,3 +6,5 @@ export type { StandardSchemaV1 } from './standard-schema.ts';
 export type { HostSettings } from './match-core.ts';
 
 export { createRng, deriveSeed, publicSeedOf } from './rng.ts';
+export { checkOutcome, finalPlacements } from './placements.ts';
+export type { OutcomeFault } from './placements.ts';
