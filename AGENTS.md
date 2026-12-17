@@ -42,6 +42,7 @@ Spec Kit keeps its active feature pointer local to each checkout. To join an exi
 - **The lead keeps the whole queue moving.** At every session start and after every pause it lists every open PR, drafts included, and acts on each: reviews what is unreviewed, resumes paused fix work, merges approved PRs whose checks pass, and nudges authors of stale PRs. Related PRs touching the same files are checked on one combined tree and merged together.
 - **The lead orchestrates; subagents implement.**
   - Small fixes are the lead's own when it already holds the context: a few lines in one or two files, such as a review nit, a failing assertion, a wrong value or a merge conflict. A small fix needs no Spec Kit run and no issue. It still lands through a short branch and a PR, as the constitution requires of every change, after the local checks pass.
+  - **Documentation and spec changes by the lead go straight to `main`** (Mihailo, 2026-12-17): specs, plans, task lists, the roadmap, the README and this file. Code, configuration and lockfiles still go through a PR.
   - Every larger change goes to a subagent with its model and effort set explicitly. Reviews stay with the lead or an independent review agent.
   - The lead keeps the specs, plans, task lists, the roadmap, `RULES.md`, the constitution, this file, reviews and merges.
 - **One PR per wave you hold.**

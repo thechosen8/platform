@@ -1,5 +1,7 @@
 <!--
 Sync Impact Report
+- Version change: 1.0.1 → 1.0.2 (PATCH, approved by the owner 2026-12-17): Development Workflow
+  lets the lead commit documentation and spec changes directly to main.
 - Version change: 1.0.0 → 1.0.1 (PATCH, approved by the owner 2026-12-17): Development Workflow
   clarifies that the engine contract and match state machine are owned by the lead and written on
   its side, rather than by the lead session itself. No principle changed.
@@ -133,7 +135,8 @@ usable and safe.
   before it is used.
 - Every plan MUST pass the Constitution Check before implementation starts and again before the
   feature is called done.
-- After the initial commit, changes land through a branch and a pull request. Only code that
+- After the initial commit, changes land through a branch and a pull request, except that the
+  lead may commit documentation and spec changes directly to `main`. Only code that
   passes tests and typecheck is committed. Secrets are never committed.
 
 ## Governance
@@ -144,4 +147,4 @@ semantic: MAJOR for removing or redefining a principle, MINOR for adding a princ
 PATCH for clarifications. Every plan's Constitution Check and every review MUST verify compliance,
 and any deviation MUST be recorded and justified in the plan.
 
-**Version**: 1.0.1 | **Ratified**: 2026-12-17 | **Last Amended**: 2026-12-17
+**Version**: 1.0.2 | **Ratified**: 2026-12-17 | **Last Amended**: 2026-12-17
