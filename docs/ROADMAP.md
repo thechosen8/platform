@@ -25,7 +25,8 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 | The reference game (`games/refbid`): rules in two variants with teams, two bots, the registry with its first entry, whole matches under the host | Built: 002 wave 2 |
 | Property kit, simulator on the engine | The kit (002 wave 4) is built and in review: #32, changes requested in round 1. The simulator (wave 5) follows its merge |
 | The accounts tables (the auth library's four, `profiles`, `handle_holds`) and their migration | Built: 003 wave 2, first part |
-| Everything else (the site's pages, sign-in and sessions, live play) | Auth core being built (003 wave 2); the rest not started |
+| The auth core: the library configured as decided, guest upgrade in place proven, sessions by cookie and by signed token, the origin rule, Redis rate-limit buckets, the SMTP mailer, the typed client | Built: 003 wave 2 (#33). The limits are not yet connected to a route, and no page exists |
+| Everything else (the site's pages, guest play, sign-up and sign-in flows, live play) | Not started: 003 waves 3, 4, 6 and 7 are ready |
 
 ## Milestones
 

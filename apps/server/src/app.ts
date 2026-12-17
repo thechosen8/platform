@@ -1,45 +1,81 @@
+import type { Database } from '@chosen8/db/client';
+import { AUTH_BASE_PATH, type Auth } from '@chosen8/platform/auth';
 import { Hono } from 'hono';
+import { errorResponse } from './errors.ts';
 import type { HealthChecker } from './health.ts';
+import { crossOriginAccess, originGuard, sessionMiddleware, type AppEnv } from './middleware/session.ts';
+import { authRoutes } from './routes/auth.ts';
+import { meRoutes } from './routes/me.ts';
 import type { RuntimeName } from './runtime/adapter.ts';
+
+export interface AccountsOptions {
+  readonly auth: Auth;
+  /** The same handle the library was given, so the platform's writes and its own share transactions. */
+  readonly db: Database;
+  /** `ALLOWED_ORIGINS`: the web origin first, other clients' after it. */
+  readonly allowedOrigins: readonly string[];
+}
 
 export interface AppOptions {
   readonly runtime: RuntimeName;
   readonly version?: string;
   readonly healthChecker?: HealthChecker;
+  readonly accounts: AccountsOptions;
+  readonly log?: (line: string) => void;
 }
 
 /**
  * Builds the Hono HTTP application. `/api/health` checks database and cache
  * reachability via `healthChecker` (T030); backup status is added in Story 5 (T052).
+ *
+ * Every other `/api` route sits behind the origin check and the session middleware
+ * (feature 003, T012). The routes are chained so that `AppType` carries them to the typed client.
  */
-export function createApp(options: AppOptions): Hono {
-  const app = new Hono();
+export function createApp(options: AppOptions) {
   const version = options.version ?? process.env.APP_VERSION ?? '0.1.0';
+  const log = options.log ?? ((line: string) => console.error(line));
+  const { auth, db, allowedOrigins } = options.accounts;
 
-  app.get('/api/health', async (c) => {
-    if (!options.healthChecker) {
-      return c.json(
-        {
-          status: 'ok',
-          runtime: options.runtime,
-          version,
-        },
-        200,
-      );
-    }
+  const app = new Hono<AppEnv>();
 
-    const snapshot = await options.healthChecker.check();
-    const status = snapshot.ok ? 'ok' : 'unhealthy';
-    return c.json(
-      {
-        status,
-        runtime: options.runtime,
-        version,
-        checks: snapshot.checks,
-      },
-      snapshot.ok ? 200 : 503,
-    );
+  app.notFound((c) => errorResponse(c, 'NOT_FOUND'));
+  app.onError((err, c) => {
+    // Only the kind of error: its message can hold what a player sent.
+    log(JSON.stringify({ level: 'error', msg: 'request_failed', error: err instanceof Error ? err.name : 'unknown' }));
+    return errorResponse(c, 'INTERNAL');
   });
 
-  return app;
+  return app
+    .get('/api/health', async (c) => {
+      if (!options.healthChecker) {
+        return c.json(
+          {
+            status: 'ok',
+            runtime: options.runtime,
+            version,
+          },
+          200,
+        );
+      }
+
+      const snapshot = await options.healthChecker.check();
+      const status = snapshot.ok ? 'ok' : 'unhealthy';
+      return c.json(
+        {
+          status,
+          runtime: options.runtime,
+          version,
+          checks: snapshot.checks,
+        },
+        snapshot.ok ? 200 : 503,
+      );
+    })
+    .use('/api/*', crossOriginAccess(allowedOrigins))
+    .use('/api/*', originGuard(allowedOrigins))
+    .use('/api/*', sessionMiddleware({ auth, db, libraryPathPrefix: `${AUTH_BASE_PATH}/` }))
+    .route(AUTH_BASE_PATH, authRoutes(auth))
+    .route('/api/me', meRoutes());
 }
+
+/** The server's routes as a type, for `packages/api-client`. */
+export type AppType = ReturnType<typeof createApp>;

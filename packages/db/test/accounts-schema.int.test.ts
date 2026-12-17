@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { defaultMigrationsFolder, readMigrationPlan, runMigrations } from '../src/migrate.ts';
-import { createScratchDatabase, type ScratchDatabase } from './helpers/scratch-db.ts';
+import { createScratchDatabase, type ScratchDatabase } from '../src/testing/scratch-db.ts';
 
 // The accounts tables of feature 003 (tasks T009, T010) on a real PostgreSQL: the migration from
 // an empty database and on top of 0000_init, and what the database itself must refuse.

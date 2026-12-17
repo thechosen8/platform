@@ -101,6 +101,11 @@ export const envSchema = z
     HOST: z.string().min(1).optional(),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+    /**
+     * Only `development` and `test`, written exactly so, allow the development mailer; anything
+     * else, unset included, is treated as production (feature 003, T017).
+     */
+    NODE_ENV: optionalText,
 
     // Accounts (feature 003).
     /** Signs session cookies and tokens. At least 32 characters; a random value. */
@@ -114,12 +119,24 @@ export const envSchema = z
     DISCORD_CLIENT_SECRET: optionalText,
     SMTP_HOST: z.string().refine(isHost),
     SMTP_PORT: digits(1, 65535, 587),
-    /** `true`: TLS from the first byte (port 465). `false`: plain, upgraded when the server offers it. */
+    /** `true`: TLS from the first byte (port 465). `false`: starts in clear and is upgraded with STARTTLS (see SMTP_REQUIRE_TLS). */
     SMTP_SECURE: z.preprocess(
       emptyAsUnset,
       z
         .enum(['true', 'false'])
         .default('false')
+        .transform((value) => value === 'true'),
+    ),
+    /**
+     * `true` (default): a connection that starts in clear must be upgraded with STARTTLS before
+     * anything is sent. `false`: for a mail server without TLS on the same machine or network
+     * (the development Mailpit); refused together with a login.
+     */
+    SMTP_REQUIRE_TLS: z.preprocess(
+      emptyAsUnset,
+      z
+        .enum(['true', 'false'])
+        .default('true')
         .transform((value) => value === 'true'),
     ),
     SMTP_USER: optionalText,
@@ -131,6 +148,9 @@ export const envSchema = z
     PRIVACY_VERSION: documentVersion,
   })
   .superRefine((env, ctx) => {
+    if (!env.SMTP_REQUIRE_TLS && (env.SMTP_USER !== undefined || env.SMTP_PASSWORD !== undefined)) {
+      ctx.addIssue({ code: 'custom', path: ['SMTP_REQUIRE_TLS'], message: 'a login is never sent without TLS' });
+    }
     for (const [first, second] of PAIRS) {
       const hasFirst = env[first] !== undefined;
       const hasSecond = env[second] !== undefined;

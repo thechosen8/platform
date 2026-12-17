@@ -5,7 +5,7 @@ import postgres from 'postgres';
 import { describe, expect, it } from 'vitest';
 import { runMigrations } from '../src/migrate.ts';
 import { runMigrateCli, selectedCliRuntimes } from './helpers/run-cli.ts';
-import { createScratchDatabase } from './helpers/scratch-db.ts';
+import { createScratchDatabase } from '../src/testing/scratch-db.ts';
 
 const baseDatabaseUrl = process.env.DATABASE_URL;
 const isCi = process.env.REQUIRE_DB_TESTS === '1';
