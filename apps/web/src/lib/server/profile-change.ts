@@ -9,7 +9,7 @@ export const PROFILE_REFUSALS: Readonly<Record<string, readonly ['handle' | 'dis
   HANDLE_INVALID: ['handle', 'A handle has 3 to 20 letters, digits, underscores or hyphens and starts with a letter. Some names are not available.'],
   HANDLE_TAKEN: ['handle', 'That handle is taken. Choose another one.'],
   HANDLE_CHANGE_TOO_SOON: ['handle', 'You changed your handle less than 30 days ago.'],
-  DISPLAY_NAME_INVALID: ['displayName', 'A display name has 1 to 32 characters, without control characters.'],
+  DISPLAY_NAME_INVALID: ['displayName', 'A display name has 1 to 32 characters, with at least one that can be seen, and no control or blank-looking characters.'],
 };
 
 type Asker = Pick<RequestEvent, 'request' | 'url' | 'getClientAddress' | 'locals'>;
