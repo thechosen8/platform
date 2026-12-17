@@ -23,6 +23,13 @@ export interface MeRoutesOptions {
   readonly log: (line: string) => void;
   /** The clock for the 5 minutes of a deletion's re-authentication; `Date.now` unless given. */
   readonly now?: (() => number) | undefined;
+  /**
+   * Told after an upgrade has ended the guest's session: live play closes the match sockets
+   * opened on it with 1008, and the client connects again with its new session (004, review of
+   * PR #48, round 2, finding 1). Told after a deletion as well: every session of the identity has
+   * ended, so its match sockets close with 1008 (tasks T063).
+   */
+  readonly sessionsEnded?: ((userId: string) => void) | undefined;
 }
 
 /** The body of `GET /api/me`, which the upgrade and a profile change answer with too. */
@@ -92,6 +99,11 @@ export function meRoutes(options: MeRoutesOptions) {
       }
       // Deleted by another request at the same moment: this session is gone with it.
       if (!outcome.ok) return errorResponse(c, 'UNAUTHENTICATED');
+      try {
+        options.sessionsEnded?.(session.userId);
+      } catch {
+        // The deletion is done; a socket on an ended session still closes at its next command.
+      }
       for (const line of await auth.expiredSessionCookies()) c.header('set-cookie', line, { append: true });
       return c.body(null, 204);
     })
@@ -169,6 +181,11 @@ export function meRoutes(options: MeRoutesOptions) {
       );
       if (!outcome.ok) return errorResponse(c, outcome.code);
       await attempt.giveBack();
+      try {
+        options.sessionsEnded?.(session.userId);
+      } catch {
+        // The answer is made; a socket on the old session still closes at its next command.
+      }
       if (/^bearer /i.test(c.req.header('authorization') ?? '')) {
         const token = outcome.session.headers.get('set-auth-token');
         if (token !== null) c.header('set-auth-token', token);

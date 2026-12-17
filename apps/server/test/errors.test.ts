@@ -1,9 +1,10 @@
 import type { Database } from '@chosen8/db/client';
 import type { Auth } from '@chosen8/platform/auth';
 import type { RateLimiter } from '@chosen8/platform/ratelimit';
+import { ROOM_HTTP_ERROR_CODES } from '@chosen8/protocol';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
-import { withErrorBody } from '../src/errors.ts';
+import { ERRORS, withErrorBody } from '../src/errors.ts';
 
 describe('withErrorBody: the library\'s error answers get the shared body (review of PR #33, finding 14)', () => {
   it('leaves an answer that is not an error alone', async () => {
@@ -258,5 +259,15 @@ describe('last seen cannot fail a request (T025)', () => {
     expect(response.status).toBe(204);
     await new Promise((next) => setImmediate(next));
     expect(lines).toEqual([JSON.stringify({ level: 'warn', msg: 'last_seen_failed', error: 'RangeError' })]);
+  });
+});
+
+describe('the room routes\' codes (004, contracts/realtime-protocol.md section 1)', () => {
+  it('each has its status and text here', () => {
+    const statuses = { ROOM_INVALID: 422, RATE_LIMITED: 429, ROOM_NOT_FOUND: 404, MATCH_NOT_FOUND: 404, SPECTATORS_OFF: 403, MATCH_OVER: 409, MATCH_RUNNING: 403 };
+    for (const code of ROOM_HTTP_ERROR_CODES) {
+      expect(ERRORS[code].status, code).toBe(statuses[code]);
+      expect(ERRORS[code].message.length, code).toBeGreaterThan(0);
+    }
   });
 });

@@ -30,7 +30,10 @@ export type LimitName =
   | 'upgradeRefusedHourly'
   | 'handleAvailability'
   | 'profileChange'
-  | 'dataExport';
+  | 'dataExport'
+  | 'roomCreation'
+  | 'codeLookup'
+  | 'matchConnect';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -85,6 +88,18 @@ export const DEFAULT_LIMITS: Readonly<Record<LimitName, RateLimit>> = {
    * section of every feature in one transaction; a player needs a few an hour at most.
    */
   dataExport: { name: 'data-export', limit: 10, windowMs: HOUR_MS },
+  /** Private rooms made, per identity (004, contracts/realtime-protocol.md section 1). */
+  roomCreation: { name: 'room-creation', limit: 10, windowMs: HOUR_MS },
+  /**
+   * Room code lookups (004 FR-003). One limit counted twice: per identity (subject `user:<id>`) and
+   * per client address (subject `ip:<address>`); a lookup takes from both buckets or from neither.
+   */
+  codeLookup: { name: 'code-lookup', limit: 10, windowMs: MINUTE_MS },
+  /**
+   * Match `connect` calls, each of which issues a ticket (004, review of PR #48, finding 3). Counted
+   * per identity (`user:<id>`) and per client address (`ip:<address>`), as `codeLookup` is.
+   */
+  matchConnect: { name: 'match-connect', limit: 30, windowMs: MINUTE_MS },
 };
 
 export interface TakeResult {

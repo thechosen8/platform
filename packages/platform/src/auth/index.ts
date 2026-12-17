@@ -297,6 +297,9 @@ export function wrapLibraryHandler(libraryHandler: (request: Request) => Promise
   return withAnswerFloor(withSignUp, AUTH_BASE_PATH, [RESET_REQUEST_PATH], config.answerFloorMs ?? RESET_REQUEST_FLOOR_MS);
 }
 
+/** The library's identifier of a reset link, before it is hashed (`better-auth` `api/routes/password`). */
+const RESET_IDENTIFIER_PREFIX = 'reset-password:';
+
 export function createAuth(config: AuthConfig) {
   const mail = createAccountMail(config);
   const auth = betterAuth(buildAuthOptions(config, mail));
@@ -326,6 +329,19 @@ export function createAuth(config: AuthConfig) {
         return false;
       }
       return context.password.verify({ hash: credential.password, password });
+    },
+    /**
+     * The account a password reset link belongs to, or null for a token that is not a live link.
+     * Read through the library's own lookup (the stored identifier is a hash of the token), and
+     * only read: the link stays for the reset itself. Live play uses it to close the account's
+     * match sockets once the reset has ended its sessions (004, review of PR #48, round 2).
+     */
+    async resetLinkAccount(token: unknown): Promise<string | null> {
+      if (typeof token !== 'string' || token.length === 0 || token.length > 256) return null;
+      const context = await auth.$context;
+      const found = await context.internalAdapter.findVerificationValue(`${RESET_IDENTIFIER_PREFIX}${token}`);
+      if (found === null || found === undefined || new Date(found.expiresAt).getTime() < Date.now()) return null;
+      return typeof found.value === 'string' && found.value.length > 0 ? found.value : null;
     },
     /**
      * Makes the credential account of the identity whose session `headers` carry (a cookie or a

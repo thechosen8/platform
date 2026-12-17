@@ -104,7 +104,7 @@ describe('the guest expiry schedule (T064)', () => {
     const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: () => void, ms?: number) => {
       const timer = original(handler, ms);
       return Object.assign(timer, { unref });
-    }) as typeof setTimeout);
+    }) as unknown as typeof setTimeout);
     const schedule = scheduleGuestExpiry(deps([]), { run: async () => ({ deleted: 0, failed: 0 }) });
     expect(unref).toHaveBeenCalled();
     spy.mockRestore();
