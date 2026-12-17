@@ -4,31 +4,49 @@ import {
   handleSkeleton,
   isReservedHandle,
   RESERVED_ANYWHERE,
+  RESERVED_GENERIC,
   RESERVED_HANDLES,
+  RESERVED_IMPERSONATION,
 } from '../../src/handles/reserved.ts';
 import { generateGuestHandle, isGuestHandle } from '../../src/handles/guest.ts';
 import { checkHandle } from '../../src/handles/validate.ts';
 
-// The whole list, so that removing or adding an entry is a visible change to this file too.
-const EXPECTED_LIST = [
+// Both groups whole, so that removing, adding or moving an entry is a visible change to this file too.
+
+// Names someone could pose as: refused as they are and with digits after them.
+const EXPECTED_IMPERSONATION = [
   // The platform and its first game.
   'chosen8', 'thechosen8', 'lanternreach', 'conquest', 'platform', 'official', 'system', 'server', 'service',
   // Staff and roles.
-  'admin', 'admins', 'administrator', 'mod', 'mods', 'moderator', 'moderators', 'staff', 'team', 'owner',
-  'operator', 'root', 'sysadmin', 'superuser', 'support', 'help', 'helpdesk', 'security', 'abuse', 'legal',
-  'billing', 'contact', 'info', 'dev', 'developer', 'postmaster', 'webmaster', 'hostmaster', 'noreply',
+  'admin', 'admins', 'administrator', 'mod', 'mods', 'moderator', 'moderators', 'staff', 'owner', 'operator',
+  'root', 'sysadmin', 'superuser', 'support', 'help', 'helpdesk', 'security', 'abuse', 'legal', 'billing',
+  'contact', 'info', 'dev', 'developer', 'postmaster', 'webmaster', 'hostmaster', 'noreply',
+  // Identities the system itself shows.
+  'bot', 'bots', 'deleted', 'deletedplayer',
+];
+
+// Routes and generic words: refused only as they are.
+const EXPECTED_GENERIC = [
   // Routes and addresses.
   'api', 'ws', 'u', 'www', 'app', 'auth', 'callback', 'settings', 'signup', 'signin', 'signout', 'login',
   'logout', 'register', 'reset', 'verify', 'welcome', 'privacy', 'terms', 'health', 'healthz', 'about',
   'static', 'assets', 'play', 'lobby', 'room', 'rooms', 'match', 'matches', 'game', 'games', 'replay',
   'replays', 'leaderboard', 'leaderboards', 'profile', 'profiles', 'account', 'accounts', 'user', 'users',
   'me', 'export', 'delete',
-  // Names the interface uses for someone who is not an account.
-  'guest', 'guests', 'anonymous', 'anon', 'deleted', 'deletedplayer', 'unknown', 'nobody', 'everyone', 'all',
-  'none', 'null', 'undefined', 'bot', 'bots', 'player', 'players', 'spectator', 'spectators', 'you', 'self',
+  // Generic words the interface uses.
+  'team', 'guest', 'guests', 'anonymous', 'anon', 'unknown', 'nobody', 'everyone', 'all', 'none', 'null',
+  'undefined', 'player', 'players', 'spectator', 'spectators', 'you', 'self',
 ];
 
+const EXPECTED_LIST = [...EXPECTED_IMPERSONATION, ...EXPECTED_GENERIC];
+
 describe('the reserved list', () => {
+  it('is exactly these two groups, with no name in both', () => {
+    expect([...RESERVED_IMPERSONATION].sort()).toEqual([...EXPECTED_IMPERSONATION].sort());
+    expect([...RESERVED_GENERIC].sort()).toEqual([...EXPECTED_GENERIC].sort());
+    expect(RESERVED_IMPERSONATION.filter((entry) => RESERVED_GENERIC.includes(entry))).toEqual([]);
+  });
+
   it('is exactly this list', () => {
     expect([...RESERVED_HANDLES].sort()).toEqual([...EXPECTED_LIST].sort());
     expect(RESERVED_HANDLES).toHaveLength(EXPECTED_LIST.length);
@@ -86,10 +104,35 @@ describe('reserved handles (spec FR-020, story 4 scenario 5)', () => {
     expect(checkHandle(handle)).toEqual({ ok: false, reason: 'reserved' });
   });
 
-  it.each(['admin1', 'admin_1', 'Admin-007', 'mod2', 'support24', 'api1', 'player1', 'staff_99', 'conquest', 'Conquest_1'])(
-    'refuses %s: trailing digits do not get around the list',
-    (handle) => {
-      expect(checkHandle(handle)).toEqual({ ok: false, reason: 'reserved' });
+  it.each([
+    'admin1', 'admin_1', 'Admin-007', 'mod2', 'mod_2', 'support24', 'support99', 'bot7', 'Bots_12', 'staff_99',
+    'system1', 'official2', 'security01', 'deleted1', 'deleted_player_2', 'conquest', 'Conquest_1', 'dev01',
+  ])('refuses %s: trailing digits do not get around a name someone could pose as', (handle) => {
+    expect(checkHandle(handle)).toEqual({ ok: false, reason: 'reserved' });
+  });
+
+  it.each(EXPECTED_IMPERSONATION.filter((entry) => entry.length >= 3 && entry.length <= 18))(
+    'refuses the name %s with digits after it',
+    (entry) => {
+      expect(checkHandle(`${entry}1`)).toEqual({ ok: false, reason: 'reserved' });
+      expect(checkHandle(`${entry}_42`)).toEqual({ ok: false, reason: 'reserved' });
+    },
+  );
+
+  it.each([
+    'player1', 'user42', 'game5', 'lobby2', 'api1', 'team7', 'room_101', 'match3', 'all4', 'none0', 'you2',
+    'settings9', 'anon42', 'players_2027', 'Profile-1',
+  ])('leaves %s alone: a route or a generic word followed by digits impersonates nobody', (handle) => {
+    expect(isReservedHandle(handle)).toBe(false);
+    expect(checkHandle(handle).ok).toBe(true);
+  });
+
+  it.each(EXPECTED_GENERIC.filter((entry) => entry.length >= 3 && entry.length <= 18 && !entry.startsWith('guest')))(
+    'refuses the word %s only as it is, not with digits after it',
+    (entry) => {
+      expect(checkHandle(entry)).toEqual({ ok: false, reason: 'reserved' });
+      expect(checkHandle(`${entry}_`)).toEqual({ ok: false, reason: 'reserved' });
+      expect(checkHandle(`${entry}1`).ok).toBe(true);
     },
   );
 
