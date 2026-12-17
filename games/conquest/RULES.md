@@ -157,7 +157,7 @@ Levers tested and rejected: three Tides per Bell (the leader almost never change
 | Owned shards at 8 when a Bell scores, highest Bell (at most 30%) | 24.3% | 15.7% |
 | Matches with any shared place / a shared 1st place | 7.1% / 0.01% | 0.4% / 0% |
 
-The Bell 2 correlation of 0.35 came from the uneven bots: a weak personality is behind at Bell 2 and at the end. Eight identical balanced bots give 0.14 with either set. Among equally strong bots the standing after four Tides says little about the result.
+The Bell 2 correlation of 0.35 came from the uneven bots: a weak personality is behind at Bell 2 and at the end. Eight identical balanced bots give 0.14 with either set. Among equally strong bots the standing after four Tides says little about the result. In a field of mixed strength (2 strong, 4 standard and 2 weak bots, seats rotated, 10,000 matches, seed 2027) it says a lot: Bell 2 correlation 0.80, Bell 4 correlation 0.89, leader changes in Tide 16 in 11.3% of matches, 12.4% of the bottom half at Bell 4 finish in the top half; average places strong 2.28, standard 4.13, weak 7.45.
 
 Measures for the open questions, with the evened bots:
 
@@ -172,11 +172,11 @@ Measures for the open questions, with the evened bots:
 
 - Draft 3 is tuned for ranked play. Should a casual mode turn the Tailwind and the double Bell 8 back on?
 - Falling behind early now costs more: a guild last at Bell 4 reaches the top four in about 5% of matches. Is that too harsh for human players?
-- The bot personalities are far apart under draft 3 (the expander wins 17%, the cautious one 6%), so bot-only numbers may overstate how much aggression pays.
+- The bot personalities were far apart under draft 3 (the expander won 17%, the cautious one 6%) and are now evened to 11-13% each (tuning record). With even bots the standing at Bell 2 predicts the result much less (0.11). Is that target right for a field of equal strength, or should it be measured in a field of mixed strength (0.80 there)?
 - Right after a Bell's toll many owned shards sit at 0 until the next Kindle: after Bell 1 nearly every guild holds two or three Dim shards. The simulator counts shards at 0 only at the moment a Bell scores, so this is not measured. A Dim shard defends with Footing alone, which rewards a raid in the Tide after a Bell. Measure it, and decide whether that opening is wanted or whether the toll should start later (`bellTollFrom`).
 - How often does rule 8 let a weak shard survive two large attackers (about 1.5 times a match), and does it feel wrong?
 - Is 4 Drift/Brace orders enough late in the match?
-- Nobody goes Adrift in bot-only matches, so the Adrift rules are untested in play.
+- A guild goes Adrift in under 1% of bot-only matches. A simulator scenario with hunters around one guild exercises Rekindle and re-entry (tuning record), but the Adrift rules are untested with people.
 
 ## Not in the base game
 
