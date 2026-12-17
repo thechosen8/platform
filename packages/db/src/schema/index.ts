@@ -2,3 +2,4 @@
 // (`bun run db:generate`); a table reaches the database only through a migration.
 export * from './auth.ts';
 export * from './profiles.ts';
+export * from './matches.ts';
