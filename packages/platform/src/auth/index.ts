@@ -4,10 +4,10 @@ import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { anonymous } from 'better-auth/plugins/anonymous';
 import { bearer } from 'better-auth/plugins/bearer';
-import { createUserInfoGate, refuseAccountCreationByGuest } from './guards.ts';
+import { createUserInfoGate, refuseBeforeRoute } from './guards.ts';
 import { createLibraryLogger, type LogLine } from './log.ts';
 
-export { GUEST_USE_UPGRADE, UPGRADE_CONFLICT } from './guards.ts';
+export { ALREADY_SIGNED_IN, GUEST_USE_UPGRADE, ID_TOKEN_NOT_SUPPORTED, INVALID_EMAIL, UPGRADE_CONFLICT } from './guards.ts';
 export { isPlaceholderEmail, PLACEHOLDER_EMAIL_DOMAIN, placeholderEmail, realEmailOrNull } from './placeholder.ts';
 export type { PlaceholderKind } from './placeholder.ts';
 export { ACCOUNT_SESSION_IDLE_MS, endSession, resolveSession } from './session.ts';
@@ -30,6 +30,21 @@ export const SESSION_REFRESH_SECONDS = DAY_SECONDS;
 export const CLIENT_ADDRESS_HEADER = 'x-forwarded-for';
 /** Cookie names start with this; the session cookie is `chosen8.session_token` (`__Secure-` in front over https). */
 export const COOKIE_PREFIX = 'chosen8';
+
+/**
+ * Routes of the library that are closed (they answer 404): the three that hand a provider's
+ * tokens or profile to the client, `/verify-password`, and `/update-user`, which would let a
+ * client write `user.name` and `user.image`. The contract offers none of them.
+ */
+export const CLOSED_LIBRARY_PATHS = ['/get-access-token', '/refresh-token', '/account-info', '/verify-password', '/update-user'] as const;
+
+const NO_PROVIDER_TOKENS = {
+  accessToken: null,
+  refreshToken: null,
+  idToken: null,
+  accessTokenExpiresAt: null,
+  refreshTokenExpiresAt: null,
+} as const;
 
 export interface ProviderCredentials {
   readonly clientId: string;
@@ -60,7 +75,9 @@ export function buildAuthOptions(config: AuthConfig) {
   const secure = config.baseUrl.startsWith('https://');
   // A new account by Google or Discord is created only when the request asks for it
   // (`requestSignUp: true`), never by a plain sign-in (research.md D1).
-  const provider = (credentials: ProviderCredentials) => ({ ...credentials, disableImplicitSignUp: true });
+  // `disableIdTokenSignIn`: the library then refuses an id token sent by a client, on sign-in and on
+  // link (`@better-auth/core` `dist/oauth2/verify-id-token.mjs`); the before-hook refuses it as well.
+  const provider = (credentials: ProviderCredentials) => ({ ...credentials, disableImplicitSignUp: true, disableIdTokenSignIn: true });
 
   return {
     appName: 'CHOSEN8',
@@ -99,13 +116,31 @@ export function buildAuthOptions(config: AuthConfig) {
       // `deleteUser` is left unset: the library's delete route stays off (D3).
       validateUserInfo: createUserInfoGate(config.db),
     },
-    hooks: { before: refuseAccountCreationByGuest },
+    hooks: { before: refuseBeforeRoute },
+    disabledPaths: [...CLOSED_LIBRARY_PATHS],
+    // An error the library does not handle itself is thrown to the caller. Otherwise the router
+    // under it prints the whole error (`better-call` `dist/router.mjs`, `console.error`), and a
+    // database error carries the SQL text, its parameters and the database's address.
+    onAPIError: { throw: true },
     databaseHooks: {
       user: {
-        create: {
-          // The plugin names a guest "Anonymous"; a guest has no name (data-model.md `user.name`).
-          before: async (candidate: { isAnonymous?: unknown } & Record<string, unknown>) =>
-            candidate.isAnonymous === true ? { data: { ...candidate, name: '' } } : undefined,
+        // Nobody is asked for a name or a picture: the display name is `profiles.display_name` and
+        // the avatar is drawn from a seed. Whatever a sign-up body, a provider's profile or the
+        // anonymous plugin ("Anonymous") puts there is dropped, on every path.
+        create: { before: async (candidate: Record<string, unknown>) => ({ data: { ...candidate, name: '', image: null } }) },
+        update: {
+          before: async (changes: Record<string, unknown>) => ({
+            data: { ...changes, ...('name' in changes ? { name: '' } : {}), ...('image' in changes ? { image: null } : {}) },
+          }),
+        },
+      },
+      account: {
+        // A provider is used to sign in and for nothing else, so its tokens are never stored.
+        create: { before: async (candidate: Record<string, unknown>) => ({ data: { ...candidate, ...NO_PROVIDER_TOKENS } }) },
+        update: {
+          before: async (changes: Record<string, unknown>) => ({
+            data: Object.fromEntries(Object.entries(changes).map(([key, value]) => [key, key in NO_PROVIDER_TOKENS ? null : value])),
+          }),
         },
       },
     },

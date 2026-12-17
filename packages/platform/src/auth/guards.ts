@@ -2,7 +2,9 @@ import type { Database } from '@chosen8/db/client';
 import { user } from '@chosen8/db/schema';
 import type { BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
+import { setRequestCookie } from 'better-auth/cookies';
 import { eq } from 'drizzle-orm';
+import { isPlaceholderEmail } from './placeholder.ts';
 
 // Nothing in a guest session can create a second user, and a guest cannot take over another
 // identity's address by linking a provider account (research.md D1, spec FR-019). Proven against
@@ -15,15 +17,85 @@ export const UPGRADE_CONFLICT = 'UPGRADE_CONFLICT';
 
 type ValidateUserInfo = NonNullable<NonNullable<BetterAuthOptions['user']>['validateUserInfo']>;
 
+const readSession = createAuthMiddleware(async (ctx) => getSessionFromCtx(ctx, { disableRefresh: true }));
+
+type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
+type FoundSession = Awaited<ReturnType<typeof getSessionFromCtx>>;
+
 /**
- * Runs before every route of the library. `/sign-up/email`, and a provider sign-in that asks for a
- * new account (`requestSignUp: true`), are refused when the request carries a guest session.
+ * The session of a request inside a before-hook or the gate, from its cookie or from a signed
+ * bearer token.
+ *
+ * The token needs this: the bearer plugin turns it into the session cookie in a before-hook of
+ * its own, but every before-hook is given the request as it arrived, and the plugin's change
+ * reaches only the route (`dist/api/dispatch.mjs`, `runBeforeHooks`). Without this a guest who
+ * presents the session as a token would look like a visitor to the refusals below. The token is
+ * put where the cookie would be, in a copy of the headers, and read by the library's own session
+ * reader, which checks its signature; a bare token is ignored, as the plugin ignores it.
  */
-export const refuseAccountCreationByGuest = createAuthMiddleware(async (ctx) => {
-  const body = ctx.body as { requestSignUp?: unknown } | undefined;
-  const createsAccount = ctx.path === '/sign-up/email' || (ctx.path === '/sign-in/social' && body?.requestSignUp === true);
+async function sessionOfRequest(ctx: HookContext): Promise<FoundSession> {
+  const byCookie = await getSessionFromCtx(ctx, { disableRefresh: true });
+  if (byCookie !== null) return byCookie;
+  const header = ctx.headers?.get('authorization') ?? ctx.request?.headers.get('authorization') ?? '';
+  if (header.slice(0, 7).toLowerCase() !== 'bearer ') return null;
+  let token = header.slice(7).trim();
+  if (!token.includes('.')) return null;
+  if (token.includes('%')) {
+    try {
+      token = decodeURIComponent(token);
+    } catch {
+      return null;
+    }
+  }
+  const headers = new Headers(ctx.headers ?? ctx.request?.headers);
+  setRequestCookie(headers, ctx.context.authCookies.sessionToken.name, token);
+  const found = (await readSession({ ...ctx, headers, returnHeaders: false, asResponse: false })) as unknown;
+  if (found !== null && typeof found === 'object' && 'response' in found) return (found as { response: FoundSession }).response;
+  return found as FoundSession;
+}
+
+/** Refusal code for a guest session asked for by a request that already has a session. */
+export const ALREADY_SIGNED_IN = 'ALREADY_SIGNED_IN';
+/** Refusal code for a sign-in or a link by an id token sent by the client; the library's own code for it. */
+export const ID_TOKEN_NOT_SUPPORTED = 'ID_TOKEN_NOT_SUPPORTED';
+/** Refusal code for an address nobody may sign up with; the library's own code for a malformed one. */
+export const INVALID_EMAIL = 'INVALID_EMAIL';
+
+/**
+ * Runs before every route of the library and refuses, before anything is written:
+ *
+ * - `/sign-in/social` and `/link-social` with an `idToken` in the body. On that form the library
+ *   writes the link without asking `validateUserInfo` (`dist/api/routes/account.mjs`), so a guest
+ *   could link a provider account whose address belongs to another user. Id-token sign-in is off
+ *   until a native client needs it (the providers also carry `disableIdTokenSignIn`).
+ * - `/sign-up/email` with a placeholder address: such an address means "no email" everywhere,
+ *   and `deleted-<id>@placeholder.invalid` is what a deleted identity holds (research.md D5).
+ * - `/sign-in/anonymous` from a request that already has a session, a guest's or an account's:
+ *   otherwise an account's browser would silently become a new guest.
+ * - `/sign-up/email`, and a provider sign-in that asks for a new account
+ *   (`requestSignUp: true`), when the request carries a guest session: the guest upgrades instead.
+ */
+export const refuseBeforeRoute = createAuthMiddleware(async (ctx) => {
+  const body = (typeof ctx.body === 'object' && ctx.body !== null ? ctx.body : {}) as Record<string, unknown>;
+
+  if ((ctx.path === '/sign-in/social' || ctx.path === '/link-social') && body['idToken'] !== undefined && body['idToken'] !== null) {
+    throw new APIError('BAD_REQUEST', { code: ID_TOKEN_NOT_SUPPORTED, message: 'Sign in through the provider\'s page.' });
+  }
+
+  if (ctx.path === '/sign-up/email' && typeof body['email'] === 'string' && isPlaceholderEmail(body['email'].trim())) {
+    throw new APIError('BAD_REQUEST', { code: INVALID_EMAIL, message: 'Use another email address.' });
+  }
+
+  if (ctx.path === '/sign-in/anonymous') {
+    if ((await sessionOfRequest(ctx)) !== null) {
+      throw new APIError('CONFLICT', { code: ALREADY_SIGNED_IN, message: 'This browser already has a session.' });
+    }
+    return;
+  }
+
+  const createsAccount = ctx.path === '/sign-up/email' || (ctx.path === '/sign-in/social' && body['requestSignUp'] === true);
   if (!createsAccount) return;
-  const session = await getSessionFromCtx(ctx);
+  const session = await sessionOfRequest(ctx);
   if (session?.user['isAnonymous'] === true) {
     throw new APIError('FORBIDDEN', {
       code: GUEST_USE_UPGRADE,
@@ -47,7 +119,7 @@ export function createUserInfoGate(db: Database): ValidateUserInfo {
     const { action, method } = data.source;
     if (action === 'create-user') {
       if (method === 'anonymous') return;
-      const session = await getSessionFromCtx(ctx);
+      const session = await sessionOfRequest(ctx as HookContext);
       if (session?.user['isAnonymous'] === true) return { error: GUEST_USE_UPGRADE };
       return;
     }
