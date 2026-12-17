@@ -1,5 +1,6 @@
 import { createApp } from './app.ts';
 import { loadEnv } from './env.ts';
+import { createHealthChecker } from './health.ts';
 import { loadAdapter, resolveRuntime } from './runtime/load.ts';
 
 const SHUTDOWN_TIMEOUT_MS = 5000;
@@ -8,7 +9,11 @@ async function start(): Promise<void> {
   const env = loadEnv();
   const runtime = resolveRuntime(env.SERVER_RUNTIME);
   const adapter = await loadAdapter(runtime);
-  const app = createApp({ runtime: adapter.name });
+  const healthChecker = createHealthChecker({
+    databaseUrl: env.DATABASE_URL,
+    redisUrl: env.REDIS_URL,
+  });
+  const app = createApp({ runtime: adapter.name, healthChecker });
 
   const handle = await adapter.serve(app, env.PORT, env.HOST);
   console.log(
@@ -38,8 +43,7 @@ async function start(): Promise<void> {
     }, SHUTDOWN_TIMEOUT_MS);
     timer.unref();
 
-    void handle
-      .close()
+    void Promise.all([handle.close(), healthChecker.close()])
       .then(() => {
         clearTimeout(timer);
         process.exit(0);

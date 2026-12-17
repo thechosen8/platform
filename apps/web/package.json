@@ -1,0 +1,22 @@
+{
+  "name": "@chosen8/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CHOSEN8 web application skeleton (SvelteKit).",
+  "scripts": {
+    "dev": "vite dev --host 127.0.0.1 --port 3001",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 3001",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-node": "6.0.7",
+    "@sveltejs/kit": "3.5.3",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "svelte": "5.61.1",
+    "svelte-check": "4.8.1",
+    "typescript": "6.0.3",
+    "vite": "8.4.4"
+  }
+}
