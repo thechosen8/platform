@@ -38,58 +38,79 @@ function isIndexOf(name: string, length: number): boolean {
  * that holds `undefined`, a symbol key, an own property that is not enumerable, and a named
  * property on an array. A value with any of these is not the value a store gives back.
  */
-function write(value: unknown, path: string, out: string[], open: Set<object>): PlainJsonFault | null {
-  if (value === null) { out.push('null'); return null; }
+function write(value: unknown, path: (string | number)[], out: string[] | null, open: Set<object>): PlainJsonFault | null {
+  // `path` is the way to `value` as keys and indexes; it is only written out when something is
+  // found there. `out` is null when the caller only asks whether the value is plain JSON.
+  const at = (...more: (string | number)[]): string => [...path, ...more].reduce<string>((text, part) => (typeof part === 'number' ? `${text}[${part}]` : keyPath(text, part)), '$');
+  if (value === null) { out?.push('null'); return null; }
   switch (typeof value) {
-    case 'boolean': out.push(value ? 'true' : 'false'); return null;
-    case 'string': out.push(JSON.stringify(value)); return null;
+    case 'boolean': out?.push(value ? 'true' : 'false'); return null;
+    case 'string': out?.push(JSON.stringify(value)); return null;
     case 'number':
-      if (!Number.isFinite(value)) return { path, found: String(value) };
-      if (Object.is(value, -0)) return { path, found: '-0' };
-      if (Number.isInteger(value) && !Number.isSafeInteger(value)) return { path, found: `the integer ${value}, outside ±2^53` };
-      out.push(JSON.stringify(value));
+      if (!Number.isFinite(value)) return { path: at(), found: String(value) };
+      if (Object.is(value, -0)) return { path: at(), found: '-0' };
+      if (Number.isInteger(value) && !Number.isSafeInteger(value)) return { path: at(), found: `the integer ${value}, outside ±2^53` };
+      out?.push(JSON.stringify(value));
       return null;
-    case 'undefined': return { path, found: 'undefined' };
-    case 'bigint': return { path, found: 'a bigint' };
-    case 'symbol': return { path, found: 'a symbol' };
-    case 'function': return { path, found: 'a function' };
+    case 'undefined': return { path: at(), found: 'undefined' };
+    case 'bigint': return { path: at(), found: 'a bigint' };
+    case 'symbol': return { path: at(), found: 'a symbol' };
+    case 'function': return { path: at(), found: 'a function' };
     default: break;
   }
   const object = value as object;
-  if (open.has(object)) return { path, found: 'a value that contains itself' };
+  if (open.has(object)) return { path: at(), found: 'a value that contains itself' };
   open.add(object);
   const symbols = Object.getOwnPropertySymbols(object);
-  if (symbols.length > 0) return { path: `${path}[${String(symbols[0])}]`, found: 'a symbol key' };
+  if (symbols.length > 0) return { path: `${at()}[${String(symbols[0])}]`, found: 'a symbol key' };
   if (Array.isArray(object)) {
-    for (const name of Object.getOwnPropertyNames(object)) {
-      if (name === 'length' || isIndexOf(name, object.length)) continue;
-      return { path: keyPath(path, name), found: 'a named property on an array' };
+    // An array with nothing but its elements has one own name for each of them and `length`. Only
+    // when the count is another one, or a hole turns up, are the names looked at one by one.
+    const named = (): PlainJsonFault | null => {
+      for (const name of Object.getOwnPropertyNames(object)) {
+        if (name === 'length' || isIndexOf(name, object.length)) continue;
+        return { path: at(name), found: 'a named property on an array' };
+      }
+      return null;
+    };
+    if (Object.getOwnPropertyNames(object).length !== object.length + 1) {
+      const fault = named();
+      if (fault !== null) return fault;
     }
-    out.push('[');
+    out?.push('[');
     for (let index = 0; index < object.length; index++) {
-      if (index > 0) out.push(',');
-      if (!(index in object)) return { path: `${path}[${index}]`, found: 'a hole in an array' };
-      const fault = write(object[index], `${path}[${index}]`, out, open);
+      if (index > 0) out?.push(',');
+      if (!(index in object)) return named() ?? { path: at(index), found: 'a hole in an array' };
+      path.push(index);
+      const fault = write(object[index], path, out, open);
       if (fault !== null) return fault;
+      path.pop();
     }
-    out.push(']');
+    out?.push(']');
   } else {
-    if (!isPlainObject(object)) return { path, found: nameOf(object) };
-    for (const name of Object.getOwnPropertyNames(object)) {
-      if (!Object.prototype.propertyIsEnumerable.call(object, name)) return { path: keyPath(path, name), found: 'a property that is not enumerable' };
+    if (!isPlainObject(object)) return { path: at(), found: nameOf(object) };
+    const keys = Object.keys(object);
+    // Every key is an own name; where there are more names than keys, one of them is not enumerable.
+    const names = Object.getOwnPropertyNames(object);
+    if (names.length !== keys.length) {
+      for (const name of names) {
+        if (!Object.prototype.propertyIsEnumerable.call(object, name)) return { path: at(name), found: 'a property that is not enumerable' };
+      }
     }
-    out.push('{');
+    out?.push('{');
     let first = true;
-    for (const key of Object.keys(object).sort()) {
+    for (const key of keys.sort()) {
       const inner = (object as Record<string, unknown>)[key];
-      if (inner === undefined) return { path: keyPath(path, key), found: 'undefined' };
-      if (!first) out.push(',');
+      if (inner === undefined) return { path: at(key), found: 'undefined' };
+      if (!first) out?.push(',');
       first = false;
-      out.push(JSON.stringify(key), ':');
-      const fault = write(inner, keyPath(path, key), out, open);
+      out?.push(JSON.stringify(key), ':');
+      path.push(key);
+      const fault = write(inner, path, out, open);
       if (fault !== null) return fault;
+      path.pop();
     }
-    out.push('}');
+    out?.push('}');
   }
   open.delete(object);
   return null;
@@ -97,13 +118,13 @@ function write(value: unknown, path: string, out: string[], open: Set<object>): 
 
 /** The first place where `value` is not plain JSON, or null when all of it is. */
 export function plainJsonFault(value: unknown): PlainJsonFault | null {
-  return write(value, '$', [], new Set());
+  return write(value, [], null, new Set());
 }
 
 /** The canonical JSON text of a plain-JSON value. Throws a `TypeError` naming the place of anything else. */
 export function canonicalJson(value: unknown): string {
   const out: string[] = [];
-  const fault = write(value, '$', out, new Set());
+  const fault = write(value, [], out, new Set());
   if (fault !== null) throw new TypeError(`Not plain JSON: ${fault.path} is ${fault.found}.`);
   return out.join('');
 }

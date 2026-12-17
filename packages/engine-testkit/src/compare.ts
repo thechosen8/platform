@@ -55,12 +55,34 @@ function short(value: unknown): string {
   return text.length > 80 ? `${text.slice(0, 77)}...` : text;
 }
 
+const SIMPLE = new Set(['string', 'number', 'boolean']);
+
+/** Whether two values hold the same things: exactly when `difference` finds no place where they differ. */
+function same(one: unknown, other: unknown): boolean {
+  if (Object.is(one, other)) return true;
+  if (Array.isArray(one) && Array.isArray(other)) {
+    if (one.length !== other.length) return false;
+    for (let index = 0; index < one.length; index++) if (!same(one[index], other[index])) return false;
+    return true;
+  }
+  if (isPlainObject(one) && isPlainObject(other)) {
+    for (const key of Object.keys(one)) if (!same(one[key], other[key])) return false;
+    for (const key of Object.keys(other)) if (!Object.hasOwn(one, key) && !same(one[key], other[key])) return false;
+    return true;
+  }
+  // Two strings, numbers or booleans that are not the same value differ; anything else is compared by its fingerprint.
+  if (SIMPLE.has(typeof one) && SIMPLE.has(typeof other)) return false;
+  return fingerprint(one) === fingerprint(other);
+}
+
 /**
  * The first place where two values differ, as `path: one against other`, or null when they hold the
  * same things. A key whose value is `undefined` counts as missing.
  */
 export function difference(one: unknown, other: unknown, path = '$'): string | null {
-  if (Object.is(one, other)) return null;
+  // Nearly every comparison the kit makes finds no difference, so that is answered first, without
+  // building a path; the walk below then only looks for where.
+  if (same(one, other)) return null;
   if (Array.isArray(one) && Array.isArray(other)) {
     if (one.length !== other.length) return `${path}: ${one.length} entries against ${other.length}`;
     for (let index = 0; index < one.length; index++) {

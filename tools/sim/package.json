@@ -3,12 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Headless bot-only simulator and balance report for Lanternreach.",
+  "description": "Headless simulators: the generic match simulator for any registered game (match.ts), and the bot-only balance report for Lanternreach (run.ts).",
   "dependencies": {
     "@chosen8/conquest-bots": "0.1.0",
-    "@chosen8/conquest-rules": "0.1.0"
+    "@chosen8/conquest-rules": "0.1.0",
+    "@chosen8/engine": "0.1.0",
+    "@chosen8/engine-testkit": "0.1.0",
+    "@chosen8/games-registry": "0.1.0"
   },
   "scripts": {
-    "sim": "node run.ts"
+    "sim": "node run.ts",
+    "test": "vitest run --config ../../packages/config/vitest.config.ts",
+    "test:bun": "bun test"
   }
 }

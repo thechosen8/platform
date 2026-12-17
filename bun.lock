@@ -201,6 +201,9 @@
       "dependencies": {
         "@chosen8/conquest-bots": "0.1.0",
         "@chosen8/conquest-rules": "0.1.0",
+        "@chosen8/engine": "0.1.0",
+        "@chosen8/engine-testkit": "0.1.0",
+        "@chosen8/games-registry": "0.1.0",
       },
     },
   },

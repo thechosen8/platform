@@ -8,7 +8,7 @@
 // the match seed. So a failure is reproduced by its report.
 
 import { applyStep, checkOutcome, createRng, deriveSeed, initialState, publicSeedOf } from '@chosen8/engine';
-import type { ClockSpec, GameDefinition, GameEntry, GameEvent, GameTesting, GameTypes, HostSettings, Seat, SeatSetup } from '@chosen8/engine';
+import type { ClockSpec, GameDefinition, GameEntry, GameEvent, GameTesting, GameTypes, HostSettings, Move, Seat, SeatSetup } from '@chosen8/engine';
 import * as fc from 'fast-check';
 import { withAmbient } from './ambient.ts';
 import type { Ambient } from './ambient.ts';
@@ -21,7 +21,7 @@ import type { KitFailure, PropertyName, Replay } from './report.ts';
 
 export interface KitConfig<G extends GameTypes> {
   seed: string;                                    // the run seed, 64 lower-case hex characters; every match seed is derived from it
-  tables: readonly TableSpec<G['options']>[];      // the tables to play
+  tables?: readonly TableSpec<G['options']>[];     // the tables to play; default: the game's own, `GameTesting.tables`
   matches?: number;                                // matches per table; default 2
   only?: readonly PropertyName[];                  // default: every property
   fuzzRuns?: number;                               // generated actions per match for `validate`; default 100
@@ -39,6 +39,8 @@ export interface KitReport {
   checked: Record<PropertyName, number>;           // matches each property looked at
   variants: number;                                // hidden variants the game gave the non-interference check
   throughNextStep: number;                         // of those, the ones also compared through the step after
+  hiddenBatches: number;                           // other batches the game gave the non-interference check, each
+                                                   // resolved and compared with the real batch of its step
   publicParts: number;                             // public parts compared by the public-seed check
   defaultActions: number;                          // default actions checked by the validate property
   bots: Record<string, number>;                    // every bot of the entry: the seats it played in this run
@@ -63,11 +65,16 @@ const D_SECRET = 113;     // a = n: other match seeds for the public-seed check
 const D_FUZZ = 114;       // fast-check's seed
 const D_AMBIENT = 115;    // the other Math.random
 const D_RESUME = 116;     // which snapshots and restart points
+const D_BATCH = 117;      // a = step, b = viewer and draw: the hidden batch's random source
 
 const SEED_FORMAT = /^[0-9a-f]{64}$/;
 
-/** Hidden variants asked of the game for every state and viewer: one draw seldom reaches every kind of secret. */
-const VARIANT_DRAWS = 3;
+/**
+ * Hidden variants asked of the game for every state and viewer, and other batches for every step
+ * and viewer when it gives `hiddenBatch`: one draw seldom reaches every kind of secret, and the kit
+ * plays few matches. A caller that plays many (the simulator) can ask for fewer.
+ */
+const DRAWS = 3;
 
 /** What the clock and `Math.random` say while the kit plays, and in the one other run of the determinism check. */
 const PINNED: Ambient = { now: 1_750_000_000_000, random: () => 0.5 };
@@ -78,18 +85,29 @@ function otherAmbient(seed: string): Ambient {
 
 interface Problem { step: number; message: string }
 
+/** What the checks counted while they looked: nothing passes by checking nothing. */
+export interface KitCounts {
+  variants: number;          // hidden variants the game gave
+  throughNextStep: number;   // of those, the ones also compared through the step after
+  hiddenBatches: number;     // other batches the game gave, each resolved and compared
+  publicParts: number;       // public parts compared
+  defaultActions: number;    // default actions checked
+}
+
 interface Case<G extends GameTypes> {
   entry: GameEntry<G>;
   def: GameDefinition<G>;
   testing: GameTesting<G>;
-  config: KitConfig<G>;
+  tables: readonly TableSpec<G['options']>[];      // the tables of the run: a restart sets one of them up first
+  fuzzRuns: number;
+  draws: number;                                   // hidden variants, and other batches, asked for each state and viewer
   seed: string;
   input: PlayInput<G>;
   baseline: MatchRun<G>;
   seats: SeatSetup[];
   viewers: (Seat | 'spectator')[];
   cursor: { step: number };                        // where a check is, for a failure that arrives as an exception
-  stats: { variants: number; through: number; publicParts: number; defaults: number };
+  stats: KitCounts;
 }
 
 function show(value: unknown): string {
@@ -149,7 +167,7 @@ function determinism<G extends GameTypes>(c: Case<G>): Problem | null {
   const again = withAmbient(otherAmbient(c.seed), () => playMatch(c.entry, c.input));
   const found = compareRuns(c.baseline, again, 'played a second time');
   if (found !== null) return found;
-  const effects = fingerprint(c.baseline.effects) === fingerprint(again.effects);
+  const effects = difference(c.baseline.effects, again.effects) === null;
   return effects ? null : { step: 0, message: 'played a second time, the host\'s effects differ although every state and event is the same' };
 }
 
@@ -246,7 +264,7 @@ function resume<G extends GameTypes>(c: Case<G>): Problem | null {
   }
   picks.set(`${lastIndex}:${total}`, { index: lastIndex, kept: total });
 
-  const elsewhere = c.config.tables.find((table) => table.teams.length !== run.config.seats.length);
+  const elsewhere = c.tables.find((table) => table.teams.length !== run.config.seats.length);
   try {
     for (const { index, kept } of picks.values()) {
       const snapshot = run.snapshots[index]!;
@@ -281,10 +299,11 @@ function termination<G extends GameTypes>(c: Case<G>): Problem | null {
     return { step: run.limit, message: `the match is still running after maxSteps (${run.limit}) steps` };
   }
   // An invalid or failing outcome is the placements property's; a throwing validate or defaultAction, the validate property's.
+  // What made the host abort the match is the `abort` effect's to say (the driver keeps it as the end's fault).
   const mine = run.faults.find((fault) => fault.fn !== 'outcome' && fault.fn !== 'facts' && fault.fn !== 'validate' && fault.fn !== 'defaultAction');
   if (mine !== undefined) return { step: mine.step, message: `${mine.fn} failed with ${run.steps.length} steps resolved: ${mine.message}` };
-  if (end.how === 'aborted' && (end.fault === null || end.reason !== 'game-fault')) {
-    return { step: run.steps.length, message: `the match was aborted (${end.reason}): a rules function returned something the host refuses` };
+  if (end.how === 'aborted' && end.reason !== 'game-fault') {
+    return { step: run.steps.length, message: `the match was aborted (${end.reason}), not ended by the game` };
   }
   if (end.how === 'finished' && end.result.end !== 'complete') {
     return { step: run.steps.length, message: `the match ended as "${end.result.end}", not by the game's own end` };
@@ -302,7 +321,7 @@ function placements<G extends GameTypes>(c: Case<G>): Problem | null {
     if (!verdict.ok) return { step, message: `the outcome after step ${step} is not a valid ranking (${verdict.code}): ${show(outcome)}` };
   }
   const fault = run.faults.find((noted) => noted.fn === 'outcome' || noted.fn === 'facts');
-  if (fault !== undefined) return { step: fault.step, message: `${fault.fn} ${fault.message}` };
+  if (fault !== undefined) return { step: fault.step, message: `${fault.fn} failed with ${run.steps.length} steps resolved: ${fault.message}` };
   if (run.end.how === 'finished') {
     const verdict = checkOutcome(run.end.result.outcome, c.seats);
     if (!verdict.ok) return { step: run.steps.length, message: `the final placements are not a valid ranking (${verdict.code})` };
@@ -374,7 +393,7 @@ async function validate<G extends GameTypes>(c: Case<G>): Promise<Problem | null
     } catch (error) {
       return { step, message: `defaultAction threw ${asked}: ${String(error)}` };
     }
-    c.stats.defaults++;
+    c.stats.defaultActions++;
     if (action === null) return null;
     if (action === undefined) return { step, message: `defaultAction gave undefined ${asked}; it gives an action, or null to pass` };
     let parsed: unknown;
@@ -448,7 +467,7 @@ async function validate<G extends GameTypes>(c: Case<G>): Promise<Problem | null
   });
   const seed = createRng(deriveSeed(c.seed, D_FUZZ)).int(2 ** 31);
   try {
-    await fc.assert(property, { seed, numRuns: c.config.fuzzRuns ?? 100 });
+    await fc.assert(property, { seed, numRuns: c.fuzzRuns });
   } catch (error) {
     return last ?? { step: 0, message: String(error) };
   }
@@ -505,19 +524,20 @@ function frozenArguments<G extends GameTypes>(c: Case<G>): Problem | null {
 }
 
 /**
- * Non-interference (engine contract, section 6, rule 2). On every state of the match, for every
- * seat and the spectator, the game gives states that viewer must not be able to tell from the real
- * one, three for each. Its view and the decision must be the same for both. When the game says the
- * difference stays hidden through the next step, and the batch the match resolved next is legal in
- * both, the events addressed to the viewer, its view after the step and the decision after it must
- * be the same too.
+ * Non-interference (engine contract, section 6, rule 2), in two halves.
  *
- * What this does not catch: the same batch is resolved on both states, so the two differ in hidden
- * state only, never in a hidden action of the step itself. An event that gives away an action of its
- * own step to someone who must not learn it (a face-down bid sent to everyone) is the same on both
- * sides and passes. The hook that varies the batch is a later addition to the contract (tasks T051
- * and T052). Until then a game whose actions stay hidden after they resolve needs a test of its own
- * with a scripted seat, which reads what that seat and the others were sent (`messagesFor`).
+ * Hidden state. On every state of the match, for every seat and the spectator, the game gives states
+ * that viewer must not be able to tell from the real one, three for each (`draws`). Its view and the decision
+ * must be the same for both. When the game says the difference stays hidden through the next step,
+ * and the batch the match resolved next is legal in both, the events addressed to the viewer, its
+ * view after the step and the decision after it must be the same too.
+ *
+ * Hidden actions. That half resolves the same batch on both states, so it cannot see what a step's
+ * own actions give away (a bid laid face down, sent to everyone). A game whose actions stay hidden
+ * after they resolve gives `hiddenBatch`, and then, for every step of the match and every viewer,
+ * the game is asked three times for another batch that viewer must not be able to tell from the one
+ * the match resolved. Both are resolved on the same state, and the events addressed to the viewer,
+ * its view after the step and the decision after it must be the same.
  */
 function nonInterference<G extends GameTypes>(c: Case<G>): Problem | null {
   const { def, testing, baseline: run } = c;
@@ -526,37 +546,125 @@ function nonInterference<G extends GameTypes>(c: Case<G>): Problem | null {
     c.cursor.step = step;
     const state = run.states[step];
     const record = run.steps[step];
+    // The real side of every comparison at this step is the same for every viewer and draw, so it is
+    // worked out once, and only when a comparison asks for it.
+    const real: RealStep<G> = {
+      decision: once(() => def.decision(state)),
+      legal: once(() => record !== undefined && record.batch.every((move) => legal(state, move.seat, move.action))),
+      resolved: once(() => applyStep(def, run.config, state, record!)),
+      decisionAfter: once(() => def.decision(real.resolved().state)),
+    };
     for (const [index, viewer] of c.viewers.entries()) {
       const who = nameOf(viewer);
-      for (let draw = 0; draw < VARIANT_DRAWS; draw++) {
-        const variant = testing.hiddenVariant(state, viewer, createRng(deriveSeed(c.seed, D_VARIANT, step, index * VARIANT_DRAWS + draw)));
+      const mine: RealView<G> = {
+        view: once(() => def.view(state, viewer)),
+        events: once(() => eventsFor(real.resolved().events, viewer)),
+        viewAfter: once(() => def.view(real.resolved().state, viewer)),
+      };
+      for (let draw = 0; draw < c.draws; draw++) {
+        const variant = testing.hiddenVariant(state, viewer, createRng(deriveSeed(c.seed, D_VARIANT, step, index * c.draws + draw)));
         if (variant === null) continue;
         c.stats.variants++;
         if (difference(state, variant.state) === null) {
           return { step, message: `hiddenVariant gave ${who} the state itself after step ${step}; a variant differs in something that viewer must not see` };
         }
-        const view = difference(def.view(state, viewer), def.view(variant.state, viewer));
+        const view = difference(mine.view(), def.view(variant.state, viewer));
         if (view !== null) return { step, message: `${who} can tell the state after step ${step} from its hidden variant: its view differs at ${view}` };
-        const decision = difference(def.decision(state), def.decision(variant.state));
+        const decision = difference(real.decision(), def.decision(variant.state));
         if (decision !== null) return { step, message: `the decision after step ${step} tells the state from the hidden variant of ${who}: it differs at ${decision}` };
 
         if (!variant.throughNextStep || record === undefined) continue;
-        if (!record.batch.every((move) => legal(state, move.seat, move.action) && legal(variant.state, move.seat, move.action))) continue;
+        if (!real.legal() || !record.batch.every((move) => legal(variant.state, move.seat, move.action))) continue;
         c.cursor.step = step + 1;
-        c.stats.through++;
-        const real = applyStep(def, run.config, state, record);
+        c.stats.throughNextStep++;
         const other = applyStep(def, run.config, variant.state, record);
         const through = `the variant said to stay hidden from ${who} through step ${step + 1}`;
-        const events = difference(eventsFor(real.events, viewer), eventsFor(other.events, viewer));
+        const events = difference(mine.events(), eventsFor(other.events, viewer));
         if (events !== null) return { step: step + 1, message: `${through}, but the events of that step sent to ${who} differ at ${events}` };
-        const after = difference(def.view(real.state, viewer), def.view(other.state, viewer));
+        const after = difference(mine.viewAfter(), def.view(other.state, viewer));
         if (after !== null) return { step: step + 1, message: `${through}, but its view after that step differs at ${after}` };
-        const next = difference(def.decision(real.state), def.decision(other.state));
+        const next = difference(real.decisionAfter(), def.decision(other.state));
         if (next !== null) return { step: step + 1, message: `${through}, but the decision after that step differs at ${next}` };
         c.cursor.step = step;
       }
+      const found = hiddenBatches(c, step, index, viewer, real, mine);
+      if (found !== null) return found;
     }
   }
+  return null;
+}
+
+/** A value worked out when it is first asked for, and kept. */
+function once<T>(make: () => T): () => T {
+  let made: { value: T } | null = null;
+  return () => (made ??= { value: make() }).value;
+}
+
+/** The real side of the comparisons at one step: what the match itself did there. */
+interface RealStep<G extends GameTypes> {
+  decision: () => ReturnType<GameDefinition<G>['decision']>;    // the decision open before the step
+  legal: () => boolean;                                          // the recorded batch is legal on the real state
+  resolved: () => ReturnType<GameDefinition<G>['resolve']>;      // the recorded batch resolved on the real state
+  decisionAfter: () => ReturnType<GameDefinition<G>['decision']>;
+}
+
+/** The same for one viewer. */
+interface RealView<G extends GameTypes> {
+  view: () => G['view'];           // before the step
+  events: () => G['event'][];      // the events of the step addressed to the viewer
+  viewAfter: () => G['view'];
+}
+
+/**
+ * The second half of non-interference, for one step and one viewer: other batches from the game's
+ * `hiddenBatch` for the step about to resolve. A batch the hook gives must have the same seats in
+ * the same order as the real one, every action legal on the acting seat's own view (the action
+ * schema, then `validate`), and at least one action different; anything else is a failure of the
+ * hook. Then the other batch is resolved on the same state as the real one, and the two are
+ * compared as that viewer sees them.
+ */
+function hiddenBatches<G extends GameTypes>(
+  c: Case<G>, step: number, index: number, viewer: Seat | 'spectator', real: RealStep<G>, mine: RealView<G>,
+): Problem | null {
+  const { def, testing, baseline: run } = c;
+  const record = run.steps[step];
+  if (testing.hiddenBatch === undefined || record === undefined) return null;
+  const state = run.states[step];
+  const who = nameOf(viewer);
+  const batch: Move<G['action']>[] = record.batch.map(({ seat, action }) => ({ seat, action }));
+  const wrong = (what: string): Problem => ({ step, message: `hiddenBatch gave ${who} a batch for step ${step + 1} ${what}` });
+  for (let draw = 0; draw < c.draws; draw++) {
+    c.cursor.step = step;
+    const given: unknown = testing.hiddenBatch(state, viewer, batch, createRng(deriveSeed(c.seed, D_BATCH, step, index * c.draws + draw)));
+    if (given === null) continue;
+    c.stats.hiddenBatches++;
+    if (!Array.isArray(given) || given.length !== batch.length || given.some((move: unknown, at) => !isRecord(move) || move['seat'] !== batch[at]!.seat || !('action' in move))) {
+      const seats = Array.isArray(given) ? show(given.map((move: unknown) => (isRecord(move) ? move['seat'] : move))) : show(given);
+      return wrong(`with other seats (${seats}) than the real one (${show(batch.map((move) => move.seat))}); it keeps the same seats in the same order, or is null`);
+    }
+    const moves: Move<G['action']>[] = [];
+    for (const move of given as Move<unknown>[]) {
+      const parsed: unknown = def.actionSchema['~standard'].validate(move.action);
+      if (!isRecord(parsed) || (parsed['issues'] !== undefined && parsed['issues'] !== null) || !('value' in parsed)) {
+        return wrong(`in which the action of seat ${move.seat}, ${show(move.action)}, is one the action schema refuses; every action is legal`);
+      }
+      const verdict = def.validate(def.view(state, move.seat), move.seat, parsed['value']);
+      if (!verdict.ok) return wrong(`in which the action of seat ${move.seat}, ${show(move.action)}, is not legal on that seat's own view (${verdict.code}); every action is legal`);
+      moves.push({ seat: move.seat, action: parsed['value'] });
+    }
+    if (difference(batch, moves) === null) return wrong('that is the real batch itself; at least one action differs');
+
+    c.cursor.step = step + 1;
+    const other = applyStep(def, run.config, state, { step: record.step, batch: moves });
+    const told = `${who} can tell the batch of step ${step + 1} from the other batch hiddenBatch gave it`;
+    const events = difference(mine.events(), eventsFor(other.events, viewer));
+    if (events !== null) return { step: step + 1, message: `${told}: the events of that step sent to ${who} differ at ${events}` };
+    const after = difference(mine.viewAfter(), def.view(other.state, viewer));
+    if (after !== null) return { step: step + 1, message: `${told}: its view after that step differs at ${after}` };
+    const next = difference(real.decisionAfter(), def.decision(other.state));
+    if (next !== null) return { step: step + 1, message: `${told}: the decision after that step differs at ${next}` };
+  }
+  c.cursor.step = step;
   return null;
 }
 
@@ -610,6 +718,52 @@ async function run<G extends GameTypes>(property: PropertyName, c: Case<G>): Pro
   }
 }
 
+function noCounts(): KitCounts {
+  return { variants: 0, throughNextStep: 0, hiddenBatches: 0, publicParts: 0, defaultActions: 0 };
+}
+
+export interface MatchCheckInput<G extends GameTypes> {
+  play: PlayInput<G>;                              // the match: its table, match seed, bots, settings and clock
+  only?: readonly PropertyName[];                  // default: every property
+  fuzzRuns?: number;                               // generated actions for `validate`; default 100
+  draws?: number;                                  // hidden variants, and other batches, asked for each state and
+                                                   // viewer; default 3. A run of many matches can do with 1
+  tables?: readonly TableSpec<G['options']>[];     // the run's tables: the resume property sets up one with another
+                                                   // seat count before a restart, as a server with other matches does
+  counts?: KitCounts;                              // counted into, when the caller adds up a whole run
+}
+
+export interface MatchCheck<G extends GameTypes> {
+  baseline: MatchRun<G>;                           // the match as played through the host: what the properties looked at
+  problems: { property: PropertyName; step: number; message: string }[];   // at most one per property, in the kit's order
+  counts: KitCounts;
+}
+
+/**
+ * One match under the properties: plays it through the host and checks each property asked for on
+ * it. The simulator calls this for every match of a run; `checkGameProperties` for every match of
+ * the kit's own. It never throws for something wrong with the game.
+ */
+export async function checkMatchProperties<G extends GameTypes>(
+  entry: GameEntry<G>, testing: GameTesting<G>, input: MatchCheckInput<G>,
+): Promise<MatchCheck<G>> {
+  const def = entry.definition;
+  const counts = input.counts ?? noCounts();
+  const baseline = withAmbient(PINNED, () => playMatch(entry, input.play));
+  const seats = baseline.config.seats.map(({ seat, team }) => ({ seat, team }));
+  const c: Case<G> = {
+    entry, def, testing, tables: input.tables ?? [], fuzzRuns: input.fuzzRuns ?? 100, draws: input.draws ?? DRAWS, seed: input.play.seed, input: input.play, baseline, seats,
+    viewers: [...seats.map(({ seat }) => seat), 'spectator'],
+    cursor: { step: 0 }, stats: counts,
+  };
+  const problems: MatchCheck<G>['problems'] = [];
+  for (const property of PROPERTIES.filter((name) => (input.only ?? PROPERTIES).includes(name))) {
+    const problem = await run(property, c);
+    if (problem !== null) problems.push({ property, step: problem.step, message: problem.message });
+  }
+  return { baseline, problems, counts };
+}
+
 /**
  * Checks the properties of spec FR-029 for a game and returns what it found. It never throws for
  * something wrong with the game; it throws `KitError` or `DriverError` for a run it cannot play.
@@ -618,18 +772,19 @@ export async function checkGameProperties<G extends GameTypes>(
   entry: GameEntry<G>, testing: GameTesting<G>, config: KitConfig<G>,
 ): Promise<KitReport> {
   if (typeof config.seed !== 'string' || !SEED_FORMAT.test(config.seed)) throw new KitError('The kit needs a run seed of 64 lower-case hex characters: a run without a stated seed cannot be repeated.');
-  if (config.tables.length === 0) throw new KitError('The kit needs at least one table to play.');
+  const tables = config.tables ?? testing.tables ?? [];
+  if (tables.length === 0) throw new KitError('The kit needs at least one table to play: in its config, or in the game\'s `GameTesting.tables`.');
   const matches = config.matches ?? 2;
   if (!Number.isInteger(matches) || matches < 1) throw new KitError('The kit plays at least one match per table.');
   const replay = config.replay ?? null;
   const command = config.command ?? 'bun run test';
-  if (replay !== null && config.tables[replay.table] === undefined) throw new KitError(`The case to replay names table ${replay.table}, which this run does not have.`);
+  if (replay !== null && tables[replay.table] === undefined) throw new KitError(`The case to replay names table ${replay.table}, which this run does not have.`);
 
   const def = entry.definition;
   const game = { id: def.id, rulesVersion: def.rulesVersion };
   const wanted = PROPERTIES.filter((name) => (config.only ?? PROPERTIES).includes(name) && (replay === null || replay.property === name));
   const checked = Object.fromEntries(PROPERTIES.map((name) => [name, 0])) as Record<PropertyName, number>;
-  const stats = { variants: 0, through: 0, publicParts: 0, defaults: 0 };
+  const counts = noCounts();
   const failures: KitFailure[] = [];
   const botIds = Object.keys(entry.bots);
   if (botIds.length === 0) throw new KitError('The entry has no bot to seat.');
@@ -640,10 +795,10 @@ export async function checkGameProperties<G extends GameTypes>(
   // on the tables and matches before it, not on what they found.
   const dealFrom = createRng(deriveSeed(config.seed, D_BOTS)).int(botIds.length);
   const seatsBefore = (tableIndex: number, match: number): number =>
-    config.tables.slice(0, tableIndex).reduce((sum, earlier) => sum + earlier.teams.length * matches, 0) + match * config.tables[tableIndex]!.teams.length;
+    tables.slice(0, tableIndex).reduce((sum, earlier) => sum + earlier.teams.length * matches, 0) + match * tables[tableIndex]!.teams.length;
   let complete = true;
 
-  for (const [tableIndex, table] of config.tables.entries()) {
+  for (const [tableIndex, table] of tables.entries()) {
     if (replay !== null && replay.table !== tableIndex) continue;
     for (let match = 0; match < (replay === null ? matches : 1); match++) {
       const open = wanted.filter((name) => !failures.some((failure) => failure.property === name));
@@ -659,27 +814,21 @@ export async function checkGameProperties<G extends GameTypes>(
         const played = Array.from({ length: matches }, (_, index) => index).find((index) => deriveSeed(config.seed, D_MATCH, tableIndex, index) === seed);
         first = played === undefined ? createRng(deriveSeed(seed, D_BOTS)).int(botIds.length) : (dealFrom + seatsBefore(tableIndex, played)) % botIds.length;
       }
-      const input: PlayInput<G> = {
+      const play: PlayInput<G> = {
         table, seed,
         bots: botIds.map((_, index) => botIds[(first + index) % botIds.length]!),
         settings: { snapshotEvery: 5, ...config.settings },
         ...(config.clock === undefined ? {} : { clock: config.clock }),
       };
-      const baseline = withAmbient(PINNED, () => playMatch(entry, input));
+      const { baseline, problems } = await checkMatchProperties(entry, testing, {
+        play, only: open, tables, counts, ...(config.fuzzRuns === undefined ? {} : { fuzzRuns: config.fuzzRuns }),
+      });
       for (const { occupant } of baseline.config.seats) if (occupant.kind === 'bot') sat[occupant.bot] = (sat[occupant.bot] ?? 0) + 1;
-      const seats = baseline.config.seats.map(({ seat, team }) => ({ seat, team }));
-      const c: Case<G> = {
-        entry, def, testing, config, seed, input, baseline, seats,
-        viewers: [...seats.map(({ seat }) => seat), 'spectator'],
-        cursor: { step: 0 }, stats,
-      };
-      for (const property of open) {
-        checked[property]++;
-        const problem = await run(property, c);
-        if (problem === null) continue;
+      for (const property of open) checked[property]++;
+      for (const { property, step, message } of problems) {
         failures.push({
           property, game, table: table.label, tableIndex, options: baseline.config.options,
-          seats: seats.length, teams: seats.map(({ team }) => team), seed, step: problem.step, message: problem.message,
+          seats: table.teams.length, teams: [...table.teams], seed, step, message,
           reproduce: reproduceCommand({ property, table: tableIndex, seed }, command),
           reproducePowerShell: reproducePowerShell({ property, table: tableIndex, seed }, command),
         });
@@ -700,7 +849,8 @@ export async function checkGameProperties<G extends GameTypes>(
   }
   return {
     game, failures, failed: failures.map((failure) => failure.property), checked,
-    variants: stats.variants, throughNextStep: stats.through, publicParts: stats.publicParts, defaultActions: stats.defaults, bots: sat, replay,
+    variants: counts.variants, throughNextStep: counts.throughNextStep, hiddenBatches: counts.hiddenBatches,
+    publicParts: counts.publicParts, defaultActions: counts.defaultActions, bots: sat, replay,
   };
 }
 
