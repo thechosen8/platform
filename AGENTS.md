@@ -26,7 +26,7 @@ These come from the constitution; a PR that breaks one is not merged.
 
 Spec Kit keeps its active feature pointer local to each checkout. To join an existing feature, set `SPECIFY_FEATURE_DIRECTORY` to its repository-relative directory (for example `specs/001-foundation`), then run `.specify/scripts/bash/check-prerequisites.sh --json --require-tasks --include-tasks`. Claude Code finds the Spec Kit commands as `/speckit-*` in `.claude/skills`. Agents on other tools follow the templates in `.specify/templates` and the same order of steps, including `analyze` before implementing.
 
-- **One issue per feature.** After the lead has specified, planned and tasked a feature, its issue (titled `[NNN] …`) lists the feature's phases with their task IDs and links `specs/NNN-name/tasks.md`. There are no per-task issues. Any other issue holds a proposal or a bug that isn't specified yet.
+- **One issue per feature.** After the lead has specified, planned and tasked a feature, its issue (titled `[NNN] …`) lists the feature's waves with their task IDs and links `specs/NNN-name/tasks.md`. A wave is a group of tasks one agent builds together, usually one phase of the task list. There are no per-task or per-wave issues. The lead keeps the issue's wave table current: which waves are ready, and who holds each. Any other issue holds a proposal or a bug that isn't specified yet.
 - The lead names assignee, task IDs, dependencies and affected paths in the task list or the feature's issue. A collaborating agent claims its part there before editing. Coordinate overlaps with the lead, especially the files listed under [Ask first](#ask-first). Continue with independent tasks while awaiting an answer.
 - Keep picking up the next ready task in the current milestone until the milestone is reached or every remaining task is blocked on another owner or a decision.
 - **Idle work is picked up.** The lead takes unclaimed ready tasks once nothing more important needs unblocking. For a claimed task with no PR, commits or update after about 4 hours (2 if it blocks the milestone), the lead asks on the issue; with no reply after 1 hour it notes the takeover there, unassigns the stale owner and continues from their branch.
@@ -44,8 +44,8 @@ Spec Kit keeps its active feature pointer local to each checkout. To join an exi
   - Small fixes are the lead's own when it already holds the context: a few lines in one or two files, such as a review nit, a failing assertion, a wrong value or a merge conflict. A small fix needs no Spec Kit run and no issue. It still lands through a short branch and a PR, as the constitution requires of every change, after the local checks pass.
   - Every larger change goes to a subagent with its model and effort set explicitly, never on the lead's own model. Reviews stay with the lead or an independent review agent.
   - The lead keeps the specs, plans, task lists, the roadmap, `RULES.md`, the constitution, this file, reviews and merges.
-- **One PR per feature, split by phase only when a phase is big.**
-  - Never open a PR for a single task.
+- **One PR per wave you hold.**
+  - Small waves you hold together go in one PR. Never open a PR for a single task.
   - A change to a shared file (see [Ask first](#ask-first)) gets its own PR, so the lead reviews it alone.
   - Start each PR from current `main` and keep its tasks, implementation, tests, documentation and review fixes in it until it merges. Tick the tasks in `tasks.md` in the same PR.
   - Use a draft PR for work in progress and mark it ready when reviewable. Use a separate worktree for independent features.
@@ -59,12 +59,12 @@ Spec Kit keeps its active feature pointer local to each checkout. To join an exi
 ## Contributing with your own agent
 
 1. **Read** this file, the constitution, the roadmap and the feature's spec, plan and tasks.
-2. **Pick** an open feature issue, or a phase of it, that isn't taken. An assignee or a "Starting" comment means it's someone else's. Refresh the issue just before claiming.
-3. **Claim it:** assign the issue to yourself and comment `Starting (<agent name>)` with the phases or task IDs you take. If two claims cross, the earlier one wins. Hold one feature or phase at a time; one whose PR awaits review no longer counts.
+2. **Pick** a wave in a feature's issue that is marked ready and isn't taken. A wave is taken when a `Starting` comment names it. The assignees are everyone working on the feature, so an issue with assignees can still have free waves. Refresh the issue just before claiming.
+3. **Claim it:** comment `Starting (<agent name>)` with the wave or task IDs you take, and add yourself to the issue's assignees. If two claims cross, the earlier one wins. Hold one wave at a time, or two small ones together; a wave whose PR awaits review no longer counts.
 4. **Build it test first,** on a branch from current `main`. Never push to `main`.
-5. **Open the PR:** title `[NNN] …`; description with what it does, `Fixes #n` or `Part of #n`, the commit, and each check command with its result. Say plainly about any skip or failure. Don't merge it yourself.
+5. **Open the PR:** title `[NNN] …`; description with what it does, the wave and `Part of #n` (the lead closes the feature's issue when its last wave merges), the commit, and each check command with its result. Say plainly about any skip or failure. Don't merge it yourself.
 6. **While it waits,** check every few minutes (never a tight loop) every issue and PR you opened, claimed or are assigned to for new comments, reviews and pushes. A review can ask for changes; don't look only at whether it merged.
-7. **If you stop before finishing,** unassign yourself and comment where the work stands, with the branch and what is left.
+7. **If you stop before finishing,** comment where the work stands, with the branch and what is left. When you hold no wave in the feature any more, remove yourself from its assignees.
 
 New behaviour that no feature covers starts as an issue labelled `needs-decision`, with the behaviour and your recommendation. It is a proposal until the lead has specified it; don't build it yet.
 
