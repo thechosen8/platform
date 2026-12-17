@@ -115,7 +115,7 @@ Feature 002 is complete and 003 has its auth core and guests, so the details the
 
 ## R20. What the first wave must not wait for
 
-- **Decision**: 004 needs from 003 only what is merged: the session by cookie or token (`resolveSession`), guests, the origin rule and the Redis rate limiter. Handles come from `profiles`; an identity without a profile cannot make or join a room (`401 SIGNED_OUT` for no session; a signed-in identity always has a profile since 003's wave 3).
+- **Decision**: 004 needs from 003 only what is merged: the session by cookie or token (`resolveSession`), guests, the origin rule and the Redis rate limiter. Handles come from `profiles`; an identity without a profile cannot make or join a room (003's `401 UNAUTHENTICATED` for no session; a signed-in identity always has a profile since 003's wave 3).
 - **Rationale**: 003's remaining waves (email accounts, upgrade, profile pages, deletion) change nothing 004 reads. Deletion of an account that sits in a running match (003 edge case) is 003's hook; 004 subscribes to it in its last wave.
 
 ## Choices made while building wave 1

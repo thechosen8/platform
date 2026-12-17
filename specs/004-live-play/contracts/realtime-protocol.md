@@ -8,11 +8,11 @@ Schemas live in `packages/protocol/src/match.ts` and `http.ts` (Zod); error code
 
 ## 1. HTTP
 
-Every route takes the session as the cookie or as a bearer token (003), and every answer that depends on the session carries `Cache-Control: no-store`. Refusals use the error body of 003's HTTP contract: `{ error: { code, message } }`.
+Every route takes the session as the cookie or as a bearer token (003), and every answer that depends on the session carries `Cache-Control: no-store`. Refusals use the error body of 003's HTTP contract, `{ code, message }`, with a `detail` where a row below names one. A caller without a session gets 003's `401 UNAUTHENTICATED`, and the other codes of 003's layer (`ORIGIN_NOT_ALLOWED`, `RATE_LIMITED`, `INTERNAL` and so on) are answered here as there.
 
 | Method and path | Who | Request | Response |
 |---|---|---|---|
-| `POST /api/rooms` | guest or account | `{ gameId, options, seatCount, clockPreset, spectatorsAllowed? }` | `201 { matchId, code, url }`. The caller is seated in seat 0 as host. `422 ROOM_INVALID` with the failing field when the game is not offered (section 9), the options fail the game's schema, the seat count is outside the game's range or the preset is not one of the game's. `401 SIGNED_OUT`. `429 RATE_LIMITED` beyond 10 rooms an hour per identity. |
+| `POST /api/rooms` | guest or account | `{ gameId, options, seatCount, clockPreset, spectatorsAllowed? }` | `201 { matchId, code, url }`. The caller is seated in seat 0 as host. `422 ROOM_INVALID` with `detail: { field }` naming the failing field of the request (`gameId`, `options`, `seatCount` or `clockPreset`) when the game is not offered (section 9), the options fail the game's schema, the seat count is outside the game's range or the preset is not one of the game's. `429 RATE_LIMITED` beyond 10 rooms an hour per identity. |
 | `GET /api/rooms/:code` | guest or account | none | `200 { matchId, gameId, status, seatsFree, spectatorsAllowed }` for a room that is `waiting`, `countdown` or `running`. `404 ROOM_NOT_FOUND` for any other code, also one that is malformed. `429 RATE_LIMITED` with `Retry-After` beyond 10 lookups a minute per identity and per client address (FR-003). |
 | `POST /api/matches/:id/connect` | guest or account | none | `200 { url, ticket, expiresAt }`: the socket URL from the room directory and a single-use ticket for it (section 2). `404 MATCH_NOT_FOUND`. `403 SPECTATORS_OFF` for a caller without a seat when spectators are off. `409 MATCH_OVER` for a match that has ended: there is nothing to connect to, the page reads the replay. |
 | `GET /api/matches/:id/replay` | anyone who could watch | none | Only for a match that has ended: `200 { config, steps, leaves, end }` where `config` is the `MatchConfig` with the seed, `steps` and `leaves` are 002's records, and `end` is what `match.end` carried. `403 MATCH_RUNNING` before the end. With spectators off, only the match's players may read it (`403 SPECTATORS_OFF`). |
@@ -36,7 +36,8 @@ type C2S = { id: string; t: string; d: object };              // id: chosen by t
 type S2C = { t: string; re?: string; now: number; d: object };
 ```
 
-- Every C2S message gets exactly one `ack` or one `err`, with `re` set to its `id` (FR-009). A message whose envelope cannot be read has no `id` to answer and gets `err BAD_MESSAGE` without `re`.
+- Every C2S message gets exactly one answer with `re` set to its `id` (FR-009): an `ack` or an `err`, and for `ping` its `pong` or an `err` (a `ping` gets no `ack`). `re` is on `ack`, `err` and `pong` and on no other message: the picture that follows the `ack` of a `sync` or of a lobby command carries none.
+- A frame that is a JSON object with a usable `id` (text of 1 to 64 characters) is answered with `re`, whatever else is wrong with it (no `t`, an unknown `t`, no `d`, a `d` that fails its schema). Any other frame has no `id` to answer and gets `err BAD_MESSAGE` without `re`.
 - `now` is the server's time in epoch milliseconds when the message was sent. Every time in a payload is epoch milliseconds on the same clock.
 - A repeated `id` gets the answer it got the first time and changes nothing (FR-010). For `act`, `resign` and `reclaim` the host remembers the answer (host contract, section 5); for lobby commands the room remembers the last 32 ids of each identity.
 
@@ -55,7 +56,7 @@ type S2C = { t: string; re?: string; now: number; d: object };
 | `resign` | `{}` | seated player | |
 | `reclaim` | `{}` | seated player on autopilot | Counts from the next decision. |
 | `chat.send` | `{ channel, phrase }` | players to `players`, spectators to `spectators` | `phrase` is the id of a quick phrase (section 8). |
-| `ping` | `{ t0 }` | anyone | `t0` is the client's own clock; answered by `pong`. |
+| `ping` | `{ t0 }` | anyone | `t0` is a number on the client's own clock, in any unit; answered by `pong` in place of an `ack`. |
 
 ## 5. Server to client
 
@@ -71,7 +72,7 @@ type S2C = { t: string; re?: string; now: number; d: object };
 | `match.seat` | the host's `SeatInfo`: `{ seat, controller, connected, left }` | A seat's state changed. |
 | `match.end` | `{ end: 'complete' \| 'cap' \| 'all-left', step, outcome, seed }`, or `{ end: 'aborted', reason }` | The end has been stored. 005 adds `ratingDeltas` for rated matches. |
 | `chat.msg` | `{ channel, from: { seat, handle }, phrase, at }` | `seat` is `null` for a spectator. |
-| `pong` | `{ t0 }` | Reply to `ping`, echoing its `t0`; the envelope's `now` is the server's time. |
+| `pong` | `{ t0 }` | The answer to the `ping` named by `re`, echoing its `t0`; the envelope's `now` is the server's time. |
 
 ```ts
 type Role = 'player' | 'visitor' | 'spectator';     // visitor: in a waiting room without a seat
@@ -85,7 +86,7 @@ type LobbyState = {
   code: string; gameId: string; rulesVersion: number;
   seatCount: number;
   seats: { seat: number; occupant: Occupant | null; team: number | null }[];
-  options: object; clockPreset: string; spectatorsAllowed: boolean;
+  options: unknown; clockPreset: string; spectatorsAllowed: boolean;   // options: the game's (section 10)
   closesAt: number;                                  // when an idle room closes (FR-006)
 };
 
@@ -140,7 +141,7 @@ The first seven are the host's `ReplyCode`s, passed on unchanged. `message` is E
 ## 8. Chat hook
 
 - Two channels per match: `players` (seated players only) and `spectators` (spectators only). A player never receives a spectator message (FR-027).
-- Content at this milestone is a quick phrase by id from a fixed list in `packages/protocol/src/phrases.ts` (for example `gl`, `wp`, `moment`, `thanks`, `oops`); the client shows its own text for the id. Free text is not in protocol version 1: whether private rooms get it before 006 and 007 is an open owner question on the feature's issue, and it would be an additive `text` field.
+- Content at this milestone is a quick phrase by id from the fixed list in `packages/protocol/src/phrases.ts`: `gl`, `wp`, `moment`, `thanks`, `oops`. The client shows its own text for the id; an id is never reused for another meaning, and a new phrase is a new id at the end of the list. Free text is not in protocol version 1: whether private rooms get it before 006 and 007 is an open owner question on the feature's issue, and it would be an additive `text` field.
 - Limits per sender: 1 message per 1.5 s and 5 per 10 s; beyond that `err RATE_LIMITED` (FR-028). Messages are not stored.
 
 ## 9. Which games a room can be made for
@@ -150,10 +151,14 @@ A room can be made for the newest rules version of an entry that the registry of
 ## 10. Language-neutral schemas (FR-014b)
 
 - JSON Schema documents for every message in sections 4 and 5 and every HTTP payload in section 1 are generated from `packages/protocol` and served at `/api/schema/match.json` and `/api/schema/http.json`, each carrying `protocol: 1`.
-- The generated documents are committed. A check fails when they differ from what the definitions generate, and when they changed without a note in this file's change list.
+- The generated documents are committed. A check (`bun run schema:check`) fails when they differ from what the definitions generate. Section 11 records the SHA-256 of each committed document, and the same check fails when a document's hash is not the one recorded there: a change to a document cannot merge without an edit to this file, which is asked for first and reviewed by the lead.
+- Each document is a set of named definitions under `$defs` (one for each message and each shared object) without a root schema; a client validates against `#/$defs/ClientMessage`, `#/$defs/ServerMessage` or a payload's name. The documents describe what a sender writes: no object is closed, and a reader ignores keys it does not know, so a later version can add a field.
+- Limits a reader may rely on: an identifier (a command id, a user, game, bot or match id, a handle, a preset's key) is 1 to 64 characters; text for a developer (`message`, `reason`, a bot's `label`) is at most 1,024; a room code at most 16; an address at most 2,048; no list of seats, players, clocks or seat states is longer than 8. `events` in `match.step` and `steps` in the replay are as long as the game and the match make them.
 - Rules for message design: plain JSON only; an optional field is left out, never `null` or `undefined`, unless the table above says `null`; times are whole epoch milliseconds; every union has an explicit discriminator (`t`, `kind`, `end`); whole numbers stay within what JSON numbers hold exactly.
-- `view`, `events`, `action`, `options`, `outcome` and `detail` are the game's and are typed `unknown` here; schemas for views and events are left for later (002 engine contract, section 13).
+- `view`, `events`, `action`, `options`, `outcome`, `mine` and `detail` are the game's and are typed `unknown` here (the key is present unless the tables mark it optional; its value may be `null`); schemas for views and events are left for later (002 engine contract, section 13).
 
 ## 11. Changes
 
 - **Version 1 (2026-12-17).** Against the draft: the match payloads are the host's messages unchanged (`decision.clocks` for the deadlines, `mine` for the pending submission, `locked`, `startsAt`, `phase`, `end`); the envelope's `seq` is gone, because every match message names its step; `join` became `sync` and the first picture is sent without being asked for; authentication is a single-use ticket from `POST /api/matches/:id/connect` for every client; `ILLEGAL` carries the game's code in `reason`; `you` and `players` say who the connection is and who sits where; `lobby.closed`; `ROOM_TOOL_GAMES`; chat is quick phrases only.
+- **Corrections before the first implementation merged (2026-12-17, from the review of PR #42).** The HTTP error body is 003's `{ code, message }` with an optional `detail` (the draft of this version wrote a nested `error` object that 003 never had), and a caller without a session gets 003's `UNAUTHENTICATED` (not a code of its own); `ROOM_INVALID` names the failing field in `detail.field`; `pong` is the one answer to a `ping` and carries `re`, and `re` is on `ack`, `err` and `pong` only; a frame with a usable `id` is always answered with `re`; `LobbyState.options` is `unknown` like every value of the game's; the list of quick phrases, the limits and the shape of the schema documents are stated; the documents' hashes are recorded below and checked.
+- **Documents** (the SHA-256 of each committed file, which `schema:check` compares): the two lines `match.json` and `http.json` are written here by the PR that commits the documents (004 wave 1, PR #42).
