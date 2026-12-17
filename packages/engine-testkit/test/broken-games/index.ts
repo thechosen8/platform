@@ -13,7 +13,7 @@ import { keyOrder } from './key-order.ts';
 import { decisionShowsDeck, eventShowsNextPrize, leaksToSpectator, nextDecisionShowsDeck, variantIsTheState } from './leaks-in-other-ways.ts';
 import { leaksNextPrize } from './leaks-next-prize.ts';
 import { mapInState } from './map-in-state.ts';
-import { neverEnds } from './never-ends.ts';
+import { maxStepsShort, neverEnds } from './never-ends.ts';
 import { readsClock } from './reads-clock.ts';
 import { remembersTable } from './remembers-table.ts';
 import { secretFirstBidder } from './secret-first-bidder.ts';
@@ -30,5 +30,5 @@ export const brokenGames: readonly BrokenGame[] = [
   illegalBot, secretFirstBidder, changesArgument, keyOrder, remembersTable, validateThrowsOnText,
   defaultActionIllegal, defaultActionThrows, clockInEvent, clockInView, leaksToSpectator, decisionShowsDeck, nextDecisionShowsDeck,
   eventShowsNextPrize, variantIsTheState, resolveKeyOrder, factsKeyOrder, omniscientKeyOrder, mapInView, omniscientMap, optionsKeyOrder,
-  actionKeyOrder, silentBot,
+  actionKeyOrder, silentBot, maxStepsShort,
 ];

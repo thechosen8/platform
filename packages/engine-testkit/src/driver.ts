@@ -71,7 +71,7 @@ export interface PlayInput<G extends GameTypes> {
   freeze?: boolean;                                // freeze every argument of every rules call deeply
 }
 
-export type RulesFn = 'setup' | 'decision' | 'view' | 'validate' | 'defaultAction' | 'resolve' | 'outcome' | 'facts';
+export type RulesFn = 'setup' | 'decision' | 'view' | 'validate' | 'defaultAction' | 'resolve' | 'outcome' | 'facts' | 'maxSteps';
 
 /** A rules function that threw, or an outcome the engine's `checkOutcome` refuses. */
 export interface RulesFault {
@@ -82,8 +82,11 @@ export interface RulesFault {
 
 export type MatchEnd<G extends GameTypes> =
   | { how: 'finished'; result: MatchResult<G> }
-  | { how: 'aborted'; reason: string; fault: RulesFault | null }   // `fault`: what failed, for a `game-fault`
-  | { how: 'step-limit' };                                           // still running after `limit` steps
+  | { how: 'aborted'; reason: string; fault: RulesFault | null }   // `fault`: what failed, for a `game-fault`. With
+                                                                     // `fn: 'maxSteps'` the host stopped a match that
+                                                                     // outran the game's own `maxSteps`
+  | { how: 'step-limit' };                                           // still running after `limit` steps, where the
+                                                                     // input's `maxSteps` is below the game's
 
 export interface BotCall {
   step: number;
@@ -280,8 +283,10 @@ function take<G extends GameTypes>(s: Session<G>, result: HostResult<G>, faultsB
         break;
       case 'abort': {
         // What failed: the last thing noted during this input that the host does not absorb.
+        // The host itself names one cause no rules call shows: a match that outran `maxSteps`.
         const noted = run.faults.slice(faultsBefore).filter((fault) => fault.fn !== 'validate' && fault.fn !== 'defaultAction');
-        run.end = { how: 'aborted', reason: effect.reason, fault: effect.reason === 'game-fault' ? noted[noted.length - 1] ?? null : null };
+        const outran: RulesFault | null = effect.fault?.fn === 'maxSteps' ? { fn: 'maxSteps', step: stepOf(s), message: effect.fault.message } : null;
+        run.end = { how: 'aborted', reason: effect.reason, fault: effect.reason === 'game-fault' ? outran ?? noted[noted.length - 1] ?? null : null };
         s.ended = true;
         break;
       }

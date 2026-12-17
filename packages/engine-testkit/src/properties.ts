@@ -276,7 +276,8 @@ function resume<G extends GameTypes>(c: Case<G>): Problem | null {
 function termination<G extends GameTypes>(c: Case<G>): Problem | null {
   const { baseline: run } = c;
   const { end } = run;
-  if (end.how === 'step-limit') {
+  // The host stops such a match itself and says so; the driver's own limit only shows when it was set below the game's.
+  if (end.how === 'step-limit' || (end.how === 'aborted' && end.fault?.fn === 'maxSteps')) {
     return { step: run.limit, message: `the match is still running after maxSteps (${run.limit}) steps` };
   }
   // An invalid or failing outcome is the placements property's; a throwing validate or defaultAction, the validate property's.

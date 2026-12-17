@@ -14,3 +14,8 @@ export const neverEnds = broken('never-ends', 'termination', 'the match never en
     };
   },
 });
+
+/** The game is right but says it is one step shorter than it is, so its last step is one too many. */
+export const maxStepsShort = broken('max-steps-short', 'termination', 'maxSteps is one below what a match needs', { step: 12, says: /still running after maxSteps \(12\) steps/ }, {
+  maxSteps: (setup) => refbid.maxSteps(setup) - 1,
+});

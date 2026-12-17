@@ -216,10 +216,17 @@ describe('playMatch', () => {
 
   it('stops a match that is still running after maxSteps', () => {
     const run = playMatch(neverEnds.entry, { table: refbidTable('sealed', 3), seed: SEED });
-    expect(run.end).toEqual({ how: 'step-limit' });
-    expect(run.steps).toHaveLength(13);
-    expect(hostSync(run.host, neverEnds.entry.definition, 'spectator').phase).toBe('running');
-    expect(playMatch(neverEnds.entry, { table: refbidTable('sealed', 3), seed: SEED, maxSteps: 20 }).steps).toHaveLength(20);
+    // The host stops it: the step that would be the thirteenth leaves a decision open, so the match
+    // is aborted as a fault of the game and that step is not written.
+    expect(run.end).toMatchObject({ how: 'aborted', reason: 'game-fault', fault: { fn: 'maxSteps', step: 12 } });
+    expect(run.limit).toBe(13);
+    expect(run.steps).toHaveLength(12);
+    expect(run.states).toHaveLength(13);
+    // A limit below the game's own is the driver's: the match is left running there.
+    const short = playMatch(neverEnds.entry, { table: refbidTable('sealed', 3), seed: SEED, maxSteps: 5 });
+    expect(short.end).toEqual({ how: 'step-limit' });
+    expect(short.steps).toHaveLength(5);
+    expect(hostSync(short.host, neverEnds.entry.definition, 'spectator').phase).toBe('running');
   });
 
   it('reports a rules function that fails, with what it said', () => {
