@@ -180,6 +180,32 @@ async function waitForHealth(
 }
 
 /**
+ * The environment a test server is started with: `base` (the test run's own environment), made-up
+ * values for whatever the server refuses to start without and `base` does not set, the listen
+ * address of this test, and last the caller's own values, which override everything.
+ */
+export function buildServerEnv(
+  base: Record<string, string | undefined>,
+  options: { readonly runtime: RuntimeName; readonly port: number; readonly env?: Record<string, string | undefined> | undefined },
+): Record<string, string | undefined> {
+  return {
+    ...base,
+    DATABASE_URL: base.DATABASE_URL ?? 'postgres://postgres:test-fixture@127.0.0.1:5432/chosen8_test',
+    REDIS_URL: base.REDIS_URL ?? 'redis://127.0.0.1:6379',
+    AUTH_SECRET: base.AUTH_SECRET ?? 'fixture-auth-secret-0123456789-abcdef',
+    // The server under test is its own origin until a test starts a web app beside it.
+    ALLOWED_ORIGINS: base.ALLOWED_ORIGINS ?? `http://127.0.0.1:${options.port}`,
+    SMTP_HOST: base.SMTP_HOST ?? '127.0.0.1',
+    SMTP_PORT: base.SMTP_PORT ?? '1025',
+    MAIL_FROM: base.MAIL_FROM ?? 'CHOSEN8 <no-reply@chosen8.example>',
+    HOST: '127.0.0.1',
+    PORT: String(options.port),
+    SERVER_RUNTIME: options.runtime,
+    ...options.env,
+  };
+}
+
+/**
  * Starts `apps/server/src/main.ts` as a subprocess on the requested runtime
  * and waits until `/api/health` responds.
  */
@@ -187,21 +213,7 @@ export async function spawnServer(options: SpawnServerOptions): Promise<SpawnedS
   const port = options.port ?? (await getFreePort());
   const readyTimeoutMs = options.readyTimeoutMs ?? 10000;
 
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    DATABASE_URL: process.env.DATABASE_URL ?? 'postgres://postgres:test-fixture@127.0.0.1:5432/chosen8_test',
-    REDIS_URL: process.env.REDIS_URL ?? 'redis://127.0.0.1:6379',
-    // Made-up values for the accounts variables the server refuses to start without.
-    AUTH_SECRET: 'fixture-auth-secret-0123456789-abcdef',
-    ALLOWED_ORIGINS: 'http://127.0.0.1:3001',
-    SMTP_HOST: '127.0.0.1',
-    SMTP_PORT: '1025',
-    MAIL_FROM: 'CHOSEN8 <no-reply@chosen8.example>',
-    HOST: '127.0.0.1',
-    PORT: String(port),
-    SERVER_RUNTIME: options.runtime,
-    ...options.env,
-  };
+  const env: NodeJS.ProcessEnv = buildServerEnv(process.env, { runtime: options.runtime, port, env: options.env });
 
   const invocation =
     options.runtime === 'bun'

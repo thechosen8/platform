@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 
 /** Compose passes an unset optional variable as an empty string; treat that as unset. */
@@ -5,10 +6,26 @@ const emptyAsUnset = (value: unknown): unknown => (value === '' ? undefined : va
 
 const optionalText = z.preprocess(emptyAsUnset, z.string().min(1).optional());
 
+/** A whole number written in digits only: no sign, no `0x`, no exponent, no spaces. */
+const digits = (min: number, max: number, fallback: number) =>
+  z.preprocess(
+    emptyAsUnset,
+    z
+      .string()
+      .regex(/^[0-9]{1,6}$/)
+      .default(String(fallback))
+      .transform((value) => Number.parseInt(value, 10))
+      .pipe(z.number().int().min(min).max(max)),
+  );
+
+/** Hosts for which plain http is allowed in ALLOWED_ORIGINS: this machine only. */
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+
 /**
- * One entry of ALLOWED_ORIGINS: exactly what a browser sends in the `Origin` header for an http or
- * https page (scheme, host and a non-default port; lower case; no path, query, login or wildcard),
- * because the entries are compared with that header as plain strings.
+ * One entry of ALLOWED_ORIGINS: exactly what a browser sends in the `Origin` header for an https
+ * page (scheme, host and a non-default port; lower case; no path, query, login or wildcard),
+ * because the entries are compared with that header as plain strings. Plain http is accepted for
+ * this machine only (development and tests).
  */
 function isWebOrigin(value: string): boolean {
   let url: URL;
@@ -17,7 +34,8 @@ function isWebOrigin(value: string): boolean {
   } catch {
     return false;
   }
-  return (url.protocol === 'http:' || url.protocol === 'https:') && !value.includes('*') && url.origin === value;
+  if (value.includes('*') || url.origin !== value) return false;
+  return url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname));
 }
 
 const allowedOrigins = z
@@ -32,8 +50,32 @@ const allowedOrigins = z
   ])
   .pipe(z.array(z.string().refine(isWebOrigin)).min(1));
 
-/** One sender: `address@host` or `Name <address@host>`, on one line. */
-const MAIL_FROM_PATTERN = /^(?:[^<>@,\r\n]+ <[^\s<>@,]+@[^\s<>@,]+>|[^\s<>@,]+@[^\s<>@,]+)$/;
+/** Control characters, line separators and invisible format characters. */
+const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+/** One bare mailbox; the same rule as `isOneAddress` in packages/platform/src/mail/mailer.ts. */
+const BARE_ADDRESS = /^[^\s@,;:<>()[\]"\\]+@[^\s@,;:<>()[\]"\\]+$/;
+/** A display name: plain text without the characters that mean something in an address header. */
+const DISPLAY_NAME = /^[^\s@,;:<>()[\]"\\](?:[^@,;:<>()[\]"\\]*[^\s@,;:<>()[\]"\\])?$/;
+
+/** One sender: `address@host` or `Name <address@host>`, on one line, nothing else. */
+function isMailFrom(value: string): boolean {
+  if (UNPRINTABLE.test(value)) return false;
+  const named = /^(.*) <([^<>]*)>$/.exec(value);
+  if (named === null) return BARE_ADDRESS.test(value);
+  return DISPLAY_NAME.test(named[1] ?? '') && BARE_ADDRESS.test(named[2] ?? '');
+}
+
+/** A host name (letters, digits, `-`, `_`, dots) or an IP address; never an address with a scheme, login, port or path. */
+const HOST_LABEL = '[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?';
+const HOST_NAME = new RegExp(`^${HOST_LABEL}(?:\\.${HOST_LABEL})*$`);
+function isHost(value: string): boolean {
+  return isIP(value) !== 0 || (value.length <= 253 && HOST_NAME.test(value));
+}
+
+/** A secret left blank or copied from an example file is no secret. */
+function isRealSecret(value: string): boolean {
+  return value.trim().length > 0 && !/change-me/i.test(value);
+}
 
 /** A terms or privacy version label, stored with each acceptance. */
 const documentVersion = z.preprocess(
@@ -62,7 +104,7 @@ export const envSchema = z
 
     // Accounts (feature 003).
     /** Signs session cookies and tokens. At least 32 characters; a random value. */
-    AUTH_SECRET: z.string().min(32),
+    AUTH_SECRET: z.string().min(32).refine(isRealSecret),
     /** Origins allowed to send mutating requests: the web origin first, other clients' later. */
     ALLOWED_ORIGINS: allowedOrigins,
     /** A provider is offered only when both of its values are set. */
@@ -70,8 +112,8 @@ export const envSchema = z
     GOOGLE_CLIENT_SECRET: optionalText,
     DISCORD_CLIENT_ID: optionalText,
     DISCORD_CLIENT_SECRET: optionalText,
-    SMTP_HOST: z.string().regex(/^\S+$/),
-    SMTP_PORT: z.preprocess(emptyAsUnset, z.coerce.number().int().min(1).max(65535).default(587)),
+    SMTP_HOST: z.string().refine(isHost),
+    SMTP_PORT: digits(1, 65535, 587),
     /** `true`: TLS from the first byte (port 465). `false`: plain, upgraded when the server offers it. */
     SMTP_SECURE: z.preprocess(
       emptyAsUnset,
@@ -82,9 +124,9 @@ export const envSchema = z
     ),
     SMTP_USER: optionalText,
     SMTP_PASSWORD: optionalText,
-    MAIL_FROM: z.string().regex(MAIL_FROM_PATTERN),
+    MAIL_FROM: z.string().refine(isMailFrom),
     /** Years. Spec FR-030 is open; 16 until the owner decides (research R9). */
-    MIN_ACCOUNT_AGE: z.preprocess(emptyAsUnset, z.coerce.number().int().min(1).max(120).default(16)),
+    MIN_ACCOUNT_AGE: digits(1, 120, 16),
     TERMS_VERSION: documentVersion,
     PRIVACY_VERSION: documentVersion,
   })
