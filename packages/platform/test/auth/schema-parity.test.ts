@@ -2,8 +2,9 @@ import * as schema from '@chosen8/db/schema';
 import { getAuthTables } from 'better-auth/db';
 import { anonymous } from 'better-auth/plugins/anonymous';
 import { bearer } from 'better-auth/plugins/bearer';
-import { getTableConfig, type PgColumn, type PgTable } from 'drizzle-orm/pg-core';
+import { getTableConfig, PgDialect, type PgColumn, type PgTable } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
+import { HANDLE_PATTERN } from '../../src/handles/format.ts';
 
 // The library's four tables are written by hand in packages/db/src/schema/auth.ts. This test
 // asks the installed library which tables and fields it uses for our configuration and compares
@@ -126,5 +127,24 @@ describe('the auth tables match what the installed library uses', () => {
     expect(unique.map((index) => (index.config.columns as readonly { name?: string }[]).map((column) => column.name))).toEqual([
       ['provider_id', 'account_id'],
     ]);
+  });
+  it('lists every check the platform adds to the library\'s tables: only user.email in lower case', () => {
+    const checks = Object.keys(libraryTables).flatMap((model) => getTableConfig(tableOf(model)).checks.map((check) => `${model}.${check.name}`));
+    expect(checks).toEqual(['user.user_email_lower_case']);
+    const [check] = getTableConfig(tableOf('user')).checks;
+    expect(new PgDialect().sqlToQuery(check!.value).sql).toBe('"user"."email" = lower("user"."email")');
+  });
+});
+
+describe('the handle format in the database is the platform\'s HANDLE_PATTERN', () => {
+  it('profiles_handle_format matches the handle against HANDLE_PATTERN.source, and nothing else', () => {
+    const check = getTableConfig(tableOf('profiles')).checks.find((candidate) => candidate.name === 'profiles_handle_format');
+    expect(check, 'profiles has no check named profiles_handle_format').toBeDefined();
+    const query = new PgDialect().sqlToQuery(check!.value);
+    expect(query.params).toEqual([]);
+    expect(query.sql).toBe(`"profiles"."handle" ~ '${HANDLE_PATTERN.source}'`);
+    // The pattern has no quote or backslash, so it means the same to PostgreSQL as to JavaScript.
+    expect(HANDLE_PATTERN.source).not.toMatch(/['\\]/);
+    expect(HANDLE_PATTERN.flags).toBe('');
   });
 });
