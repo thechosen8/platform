@@ -52,6 +52,10 @@ describe('GET /api/health (subprocess integration)', () => {
       expect(body.runtime).toBe(runtime);
       expect(typeof body.version).toBe('string');
       expect(body.version.length).toBeGreaterThan(0);
+
+      // Verify stop() leaves nothing listening on the port.
+      await server.stop();
+      await expect(fetch(`${server.url}/api/health`)).rejects.toThrow();
     });
   }
 });

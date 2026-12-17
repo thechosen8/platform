@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { createServer } from 'node:net';
+import { createConnection, createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RuntimeName } from '../../src/runtime/adapter.ts';
@@ -80,35 +80,67 @@ export function resolveBunSpawn(args: readonly string[]): {
   return { command: comspec, args: ['/d', '/s', '/c', 'bun', ...args] };
 }
 
+function waitForPortClosed(port: number, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+
+  return new Promise<void>((resolveClosed, rejectClosed) => {
+    const attempt = (): void => {
+      const socket = createConnection({ host: '127.0.0.1', port });
+      socket.once('connect', () => {
+        socket.destroy();
+        if (Date.now() >= deadline) {
+          rejectClosed(new Error(`Port 127.0.0.1:${port} is still listening after stop()`));
+        } else {
+          setTimeout(attempt, 50);
+        }
+      });
+      socket.once('error', () => {
+        socket.destroy();
+        resolveClosed();
+      });
+    };
+    attempt();
+  });
+}
+
 function killProcessTree(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) {
     return Promise.resolve();
   }
 
   return new Promise<void>((resolveStop) => {
+    let forceTimer: ReturnType<typeof setTimeout> | undefined;
     const done = (): void => {
-      clearTimeout(forceTimer);
+      if (forceTimer !== undefined) clearTimeout(forceTimer);
       resolveStop();
     };
 
     child.once('exit', done);
 
-    const forceTimer = setTimeout(() => {
+    // On Windows, killing only the wrapper PID leaves grandchild `bun.exe` alive
+    // when invoked through npm's `bun.cmd` shim; terminate the whole tree at once.
+    if (process.platform === 'win32' && child.pid !== undefined) {
+      forceTimer = setTimeout(done, 3000);
+      forceTimer.unref();
+      try {
+        execFileSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], {
+          stdio: 'ignore',
+        });
+      } catch {
+        // Process may have already exited.
+      }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        done();
+      }
+      return;
+    }
+
+    forceTimer = setTimeout(() => {
       if (child.exitCode !== null || child.signalCode !== null) {
         done();
         return;
       }
-      if (process.platform === 'win32' && child.pid !== undefined) {
-        try {
-          execFileSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], {
-            stdio: 'ignore',
-          });
-        } catch {
-          // Process may have already exited.
-        }
-      } else {
-        child.kill('SIGKILL');
-      }
+      child.kill('SIGKILL');
       done();
     }, 3000);
     forceTimer.unref();
@@ -159,6 +191,7 @@ export async function spawnServer(options: SpawnServerOptions): Promise<SpawnedS
     ...process.env,
     DATABASE_URL: process.env.DATABASE_URL ?? 'postgres://postgres:test-fixture@127.0.0.1:5432/chosen8_test',
     REDIS_URL: process.env.REDIS_URL ?? 'redis://127.0.0.1:6379',
+    HOST: '127.0.0.1',
     PORT: String(port),
     SERVER_RUNTIME: options.runtime,
     ...options.env,
@@ -192,6 +225,11 @@ export async function spawnServer(options: SpawnServerOptions): Promise<SpawnedS
     throw err;
   }
 
+  const stop = async (): Promise<void> => {
+    await killProcessTree(child);
+    await waitForPortClosed(port);
+  };
+
   return {
     runtime: options.runtime,
     port,
@@ -199,6 +237,6 @@ export async function spawnServer(options: SpawnServerOptions): Promise<SpawnedS
     child,
     getStdout: () => stdout,
     getStderr: () => stderr,
-    stop: () => killProcessTree(child),
+    stop,
   };
 }
