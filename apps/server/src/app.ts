@@ -1,10 +1,10 @@
 import type { Database } from '@chosen8/db/client';
-import { AUTH_BASE_PATH, createLastSeenTracker, type Auth } from '@chosen8/platform/auth';
+import { AUTH_BASE_PATH, createLastSeenTracker, type Auth, type SignUpRules } from '@chosen8/platform/auth';
 import type { RateLimiter } from '@chosen8/platform/ratelimit';
 import { Hono } from 'hono';
 import { errorResponse } from './errors.ts';
 import type { HealthChecker } from './health.ts';
-import { crossOriginAccess, originGuard, sessionMiddleware, type AppEnv } from './middleware/session.ts';
+import { crossOriginAccess, noStore, originGuard, sessionMiddleware, type AppEnv } from './middleware/session.ts';
 import { authRoutes } from './routes/auth.ts';
 import { meRoutes } from './routes/me.ts';
 import type { RuntimeName } from './runtime/adapter.ts';
@@ -17,6 +17,8 @@ export interface AccountsOptions {
   readonly allowedOrigins: readonly string[];
   /** The platform's limiter over Redis; it fails closed (research.md D4, D8). */
   readonly rateLimiter: RateLimiter;
+  /** `TERMS_VERSION`, `PRIVACY_VERSION` and `MIN_ACCOUNT_AGE`, as the library's configuration was given them. */
+  readonly signUp: SignUpRules;
   /** A clock for tests of what depends on time in this process (`last_seen_at`). */
   readonly now?: (() => number) | undefined;
 }
@@ -39,7 +41,7 @@ export interface AppOptions {
 export function createApp(options: AppOptions) {
   const version = options.version ?? process.env.APP_VERSION ?? '0.1.0';
   const log = options.log ?? ((line: string) => console.error(line));
-  const { auth, db, allowedOrigins, rateLimiter } = options.accounts;
+  const { auth, db, allowedOrigins, rateLimiter, signUp } = options.accounts;
   const lastSeen = createLastSeenTracker({ db, now: options.accounts.now });
 
   const app = new Hono<AppEnv>();
@@ -77,10 +79,11 @@ export function createApp(options: AppOptions) {
         snapshot.ok ? 200 : 503,
       );
     })
+    .use(`${AUTH_BASE_PATH}/*`, noStore())
     .use('/api/*', crossOriginAccess(allowedOrigins))
     .use('/api/*', originGuard(allowedOrigins))
     .use('/api/*', sessionMiddleware({ auth, db, libraryPathPrefix: `${AUTH_BASE_PATH}/`, lastSeen, log }))
-    .route(AUTH_BASE_PATH, authRoutes({ auth, rateLimiter, log }))
+    .route(AUTH_BASE_PATH, authRoutes({ auth, db, rateLimiter, signUp, log }))
     .route('/api/me', meRoutes(db));
 }
 

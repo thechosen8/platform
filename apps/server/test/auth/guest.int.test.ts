@@ -96,8 +96,17 @@ for (const runtime of selectedRuntimes()) {
       expect(new Set(handles).size).toBe(2);
     });
 
-    it('an account that has no profile yet gets the same fields, with no handle', async () => {
+    it('an account gets the same fields, with the handle it chose', async () => {
       const account = await app.newAccount();
+      const body = (await (await me({ cookie: account.cookie })).json()) as Record<string, unknown>;
+      expect(Object.keys(body).sort()).toEqual(ME_KEYS);
+      expect(body).toMatchObject({ userId: account.userId, handle: account.handle, isGuest: false, emailVerified: false, avatarSeed: account.userId });
+    });
+
+    it('an account whose profile is missing gets the same fields, with no handle', async () => {
+      const account = await app.newAccount();
+      // Sign-up writes the profile with the account; a row without one is only ever a fault, and the route still answers.
+      await app.sql`delete from profiles where user_id = ${account.userId}`;
       const body = (await (await me({ cookie: account.cookie })).json()) as Record<string, unknown>;
       expect(Object.keys(body).sort()).toEqual(ME_KEYS);
       expect(body).toMatchObject({
@@ -192,9 +201,7 @@ for (const runtime of selectedRuntimes()) {
 
       it('a second session of the same identity inside the hour writes nothing either', async () => {
         const account = await app.newAccount();
-        // An account has no profile until the sign-up of a later task gives it one; make one here.
-        await app.sql`insert into profiles (user_id, handle, avatar_seed, is_guest, last_seen_at)
-          values (${account.userId}, ${`Seen_${runtime}`}, ${account.userId}, false, now() - interval '2 hours')`;
+        await app.sql`update profiles set last_seen_at = now() - interval '2 hours' where user_id = ${account.userId}`;
         const stale = await profileOf(account.userId);
         expect((await me({ cookie: account.cookie })).status).toBe(200);
         const written = await writtenSince(account.userId, stale?.xmin);

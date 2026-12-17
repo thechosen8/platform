@@ -1,5 +1,5 @@
 import type { Database } from '@chosen8/db/client';
-import { readOwnIdentity } from '@chosen8/platform/auth';
+import { listOwnSessions, readOwnAccount, readOwnIdentity } from '@chosen8/platform/auth';
 import { Hono } from 'hono';
 import { errorResponse } from '../errors.ts';
 import type { AppEnv } from '../middleware/session.ts';
@@ -13,7 +13,36 @@ import type { AppEnv } from '../middleware/session.ts';
  * The fields are those of `OwnIdentity` in `packages/platform`.
  */
 export function meRoutes(db: Database) {
-  return new Hono<AppEnv>().get('/', async (c) => {
+  return new Hono<AppEnv>()
+    .get('/account', (c) => {
+      // The session's own address, for its settings page. A placeholder is never returned
+      // (research.md D5): a guest, and an account without an address, get null.
+      c.header('Cache-Control', 'no-store');
+      const session = c.get('session');
+      if (session === null) return errorResponse(c, 'UNAUTHENTICATED');
+      return c.json(readOwnAccount(session), 200);
+    })
+    .get('/sessions', async (c) => {
+      // The devices signed in to the session's own identity (spec FR-015). Neither a session's
+      // token nor its id is returned; ending the others is the library's `revoke-other-sessions`.
+      c.header('Cache-Control', 'no-store');
+      const session = c.get('session');
+      if (session === null) return errorResponse(c, 'UNAUTHENTICATED');
+      const sessions = await listOwnSessions(db, session);
+      return c.json(
+        {
+          sessions: sessions.map((entry) => ({
+            current: entry.current,
+            createdAt: entry.createdAt.toISOString(),
+            lastUsedAt: entry.lastUsedAt.toISOString(),
+            ipAddress: entry.ipAddress,
+            userAgent: entry.userAgent,
+          })),
+        },
+        200,
+      );
+    })
+    .get('/', async (c) => {
     // Never kept by a cache between the server and the player: the answer belongs to one session.
     c.header('Cache-Control', 'no-store');
     const session = c.get('session');

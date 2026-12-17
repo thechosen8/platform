@@ -32,6 +32,54 @@ describe('createRateLimiter', () => {
     expect(DEFAULT_LIMITS.signIn).toEqual({ name: 'sign-in', limit: 5, windowMs: 60_000 });
     expect(DEFAULT_LIMITS.verificationResend).toEqual({ name: 'verification-resend', limit: 1, windowMs: 60_000 });
     expect(DEFAULT_LIMITS.upgrade).toEqual({ name: 'upgrade', limit: 5, windowMs: 60_000 });
+    // FR-011 as written: 5 a minute per account and per address. The bucket per account and
+    // address is there so that the owner's answer (research.md D8) changes numbers only.
+    expect(DEFAULT_LIMITS.signInAccount).toEqual({ name: 'sign-in-account', limit: 5, windowMs: 60_000 });
+    expect(DEFAULT_LIMITS.signInAccountFromAddress).toEqual({ name: 'sign-in-account-address', limit: 5, windowMs: 60_000 });
+  });
+
+  it('has the limits the review of PR #38 ruled: sign-ups, reset requests and the notice to a known address, by the hour', () => {
+    expect(DEFAULT_LIMITS.signUp).toEqual({ name: 'sign-up', limit: 5, windowMs: 3_600_000 });
+    expect(DEFAULT_LIMITS.resetRequest).toEqual({ name: 'reset-request', limit: 5, windowMs: 3_600_000 });
+    expect(DEFAULT_LIMITS.resetRequestAccount).toEqual({ name: 'reset-request-account', limit: 3, windowMs: 3_600_000 });
+    expect(DEFAULT_LIMITS.signUpNotice).toEqual({ name: 'sign-up-notice', limit: 1, windowMs: 3_600_000 });
+    // No two limits share a bucket name.
+    const names = Object.values(DEFAULT_LIMITS).map((limit) => limit.name);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it('counts only failed attempts when the tokens of a successful one are given back (T037)', async () => {
+    const limiter = createRateLimiter({ keySecret: KEY, store: createMemoryBucketStore(), now: () => T0 });
+    const buckets = [['signInAccount', 'user:a'], ['signIn', '203.0.113.7']] as const;
+    // Twenty attempts that succeed leave the buckets full.
+    for (let i = 0; i < 20; i += 1) {
+      const attempt = await limiter.takeRefundable(buckets);
+      expect(attempt.allowed).toBe(true);
+      await attempt.giveBack();
+      await attempt.giveBack();
+    }
+    // Five that fail use them up, and the sixth is refused, whatever it would have been.
+    for (let i = 0; i < 5; i += 1) expect((await limiter.takeRefundable(buckets)).allowed).toBe(true);
+    const sixth = await limiter.takeRefundable(buckets);
+    expect(sixth).toMatchObject({ allowed: false, remaining: 0, retryAfterMs: 60_000 });
+    // Giving back a refused take changes nothing.
+    await sixth.giveBack();
+    expect((await limiter.takeRefundable(buckets)).allowed).toBe(false);
+  });
+
+  it('counts attempts made at the same moment while they are undecided', async () => {
+    const limiter = createRateLimiter({ keySecret: KEY, store: createMemoryBucketStore(), now: () => T0 });
+    const attempts = await Promise.all(Array.from({ length: 30 }, () => limiter.takeRefundable([['signInAccount', 'user:a']])));
+    expect(attempts.filter((attempt) => attempt.allowed)).toHaveLength(5);
+  });
+
+  it('keeps a successful attempt when the tokens cannot be given back: giveBack never rejects', async () => {
+    const store: BucketStore = { take: async () => ({ allowed: true, remaining: 4, retryAfterMs: 0 }), giveBack: () => Promise.reject(new Error('unreachable')) };
+    const attempt = await createRateLimiter({ keySecret: KEY, store }).takeRefundable([['signIn', 'a']]);
+    await expect(attempt.giveBack()).resolves.toBeUndefined();
+    const silent: BucketStore = { take: async () => ({ allowed: true, remaining: 4, retryAfterMs: 0 }), giveBack: () => new Promise(() => {}) };
+    const slow = await createRateLimiter({ keySecret: KEY, store: silent, timeoutMs: 30 }).takeRefundable([['signIn', 'a']]);
+    await expect(slow.giveBack()).resolves.toBeUndefined();
   });
 
   it('refuses the 4th guest from one address within an hour and allows another address', async () => {
@@ -140,14 +188,14 @@ describe('createRateLimiter', () => {
 
   it('passes no time to the store unless it was given a clock, so the store\'s own clock counts (finding 10)', async () => {
     const seen: Array<number | null> = [];
-    const store: BucketStore = { take: async (_buckets, now) => (seen.push(now), { allowed: true, remaining: 0, retryAfterMs: 0 }) };
+    const store: BucketStore = { take: async (_buckets, now) => (seen.push(now), { allowed: true, remaining: 0, retryAfterMs: 0 }), giveBack: async () => {} };
     await createRateLimiter({ keySecret: KEY, store }).take('signIn', 'a');
     await createRateLimiter({ keySecret: KEY, store, now: () => T0 }).take('signIn', 'a');
     expect(seen).toEqual([null, T0]);
   });
 
   it('gives up on a store that does not answer in time, and refuses (finding 9)', async () => {
-    const silent: BucketStore = { take: () => new Promise(() => {}) };
+    const silent: BucketStore = { take: () => new Promise(() => {}), giveBack: () => new Promise(() => {}) };
     const limiter = createRateLimiter({ keySecret: KEY, store: silent, timeoutMs: 50 });
     const started = Date.now();
     await expect(limiter.take('signIn', 'a')).rejects.toBeInstanceOf(RateLimitUnavailableError);
@@ -164,7 +212,7 @@ describe('createRateLimiter', () => {
   });
 
   it('fails closed: when the store cannot answer, the take is an error and not an allowance', async () => {
-    const broken: BucketStore = { take: () => Promise.reject(new Error('redis://:fixture-redis-password@cache:6379 unreachable')) };
+    const broken: BucketStore = { take: () => Promise.reject(new Error('redis://:fixture-redis-password@cache:6379 unreachable')), giveBack: () => Promise.reject(new Error('unreachable')) };
     const limiter = createRateLimiter({ keySecret: KEY, store: broken });
     const attempt = limiter.take('signIn', 'a');
     await expect(attempt).rejects.toBeInstanceOf(RateLimitUnavailableError);

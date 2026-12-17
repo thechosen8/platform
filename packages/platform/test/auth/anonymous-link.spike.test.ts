@@ -5,7 +5,8 @@ import { createScratchDatabase, type ScratchDatabase } from '@chosen8/db/testing
 import { betterAuth } from 'better-auth';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { AUTH_BASE_PATH, buildAuthOptions, guestSignInInOneTransaction } from '../../src/auth/index.ts';
+import { buildAuthOptions, createAccountMail, wrapLibraryHandler, type AuthConfig } from '../../src/auth/index.ts';
+import { accountSettings, signUpBody } from './helpers.ts';
 
 // T007, the spike for research.md D1: does the installed library (Better Auth 1.7.30) let a guest
 // be upgraded on its own `user` row? Everything here goes through the library's real request
@@ -60,14 +61,17 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('T007 spike: a guest is upgraded on i
   function createSpikeAuth(db: DatabaseHandle['db']) {
     // The platform's own configuration, so the hook and the gate under test are the real ones
     // (packages/platform/src/auth/guards.ts). Only the gate is wrapped, to record when it runs.
-    const options = buildAuthOptions({
+    const config: AuthConfig = {
       db,
       secret: FIXTURE_SECRET,
       baseUrl: BASE_URL,
       allowedOrigins: [BASE_URL],
       discord: { clientId: 'fixture-client-id', clientSecret: 'fixture-client-secret' },
       log: () => {},
-    });
+      ...accountSettings(),
+    };
+    const mail = createAccountMail(config);
+    const options = buildAuthOptions(config, mail);
     const gate = options.user.validateUserInfo;
     const spike = betterAuth({
       ...options,
@@ -79,8 +83,8 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('T007 spike: a guest is upgraded on i
         },
       },
     });
-    // As `createAuth` does: a guest sign-in is one transaction with its profile (T023).
-    spike.handler = guestSignInInOneTransaction(spike.handler, db, AUTH_BASE_PATH);
+    // As `createAuth` does: a guest sign-in and a sign-up are each one transaction with their profile.
+    spike.handler = wrapLibraryHandler(spike.handler, config, mail);
     return spike;
   }
 
@@ -120,10 +124,12 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('T007 spike: a guest is upgraded on i
   async function newAccount(): Promise<{ id: string; email: string }> {
     seq += 1;
     const email = `owner-${seq}-${Date.now()}@chosen8.example`;
-    const response = await post(new Browser(), '/sign-up/email', { name: '', email, password: PASSWORD });
+    const response = await post(new Browser(), '/sign-up/email', signUpBody(email));
     expect(response.status).toBe(200);
     validations.length = 0;
-    return { id: ((await response.json()) as { user: { id: string } }).user.id, email };
+    // The answer names no user (FR-010); the row does.
+    const [row] = await database.db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.email, email));
+    return { id: row?.id ?? '', email };
   }
 
   /** Runs the provider round trip that `start` (a link or a sign-in) began, and returns where the library sends the browser. */
@@ -371,7 +377,7 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('T007 spike: a guest is upgraded on i
       const guest = await newGuest();
       const users = await rows.userCount();
 
-      const response = await post(guest.browser, '/sign-up/email', { name: '', email: `second-${Date.now()}@chosen8.example`, password: PASSWORD });
+      const response = await post(guest.browser, '/sign-up/email', signUpBody(`second-${Date.now()}@chosen8.example`));
       expect(response.status).toBe(403);
       expect(((await response.json()) as { code: string }).code).toBe('GUEST_USE_UPGRADE');
       expect(await rows.userCount()).toBe(users);

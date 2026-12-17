@@ -110,6 +110,18 @@ export function originGuard(allowedOrigins: readonly string[]) {
   });
 }
 
+/**
+ * No answer below the authentication routes may be kept by a cache: they carry sessions, say
+ * whether a password was right, or answer for one person only (review of PR #38, finding 6). Put
+ * first, so a refusal by the origin check, an error and the library's own answers are covered.
+ */
+export function noStore() {
+  return createMiddleware<AppEnv>(async (c, next) => {
+    await next();
+    c.res.headers.set('Cache-Control', 'no-store');
+  });
+}
+
 export interface SessionMiddlewareOptions {
   readonly auth: Auth;
   readonly db: Database;

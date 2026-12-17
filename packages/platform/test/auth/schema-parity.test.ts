@@ -5,6 +5,7 @@ import { getTableConfig, PgDialect, type PgColumn, type PgTable } from 'drizzle-
 import { describe, expect, it } from 'vitest';
 import { buildAuthOptions } from '../../src/auth/index.ts';
 import { HANDLE_PATTERN } from '../../src/handles/format.ts';
+import { accountSettings } from './helpers.ts';
 
 // The library's four tables are written by hand in packages/db/src/schema/auth.ts. This test
 // asks the installed library which tables and fields it uses for our configuration and compares
@@ -21,6 +22,7 @@ const libraryTables = getAuthTables(
     google: { clientId: 'fixture-id', clientSecret: 'fixture-secret' },
     discord: { clientId: 'fixture-id', clientSecret: 'fixture-secret' },
     log: () => {},
+    ...accountSettings(),
   }),
 );
 

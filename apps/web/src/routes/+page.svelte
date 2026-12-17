@@ -8,6 +8,9 @@
   <h1>CHOSEN8</h1>
   <p>Eight-seat browser game platform.</p>
 
+  {#if data.notice !== null}
+    <p class="notice" role="status" data-testid="notice">{data.notice}</p>
+  {/if}
   {#if data.identity === null}
     {#if data.refusal !== null}
       <p role="alert" data-testid="guest-refused">{data.refusal}</p>
@@ -23,16 +26,3 @@
     <p data-testid="playing-as">You are signed in{data.identity.handle === null ? '' : ` as ${data.identity.handle}`}.</p>
   {/if}
 </main>
-
-<style>
-  main {
-    padding: 1rem;
-  }
-
-  button {
-    min-block-size: 48px;
-    padding: 0.5rem 1.25rem;
-    font: inherit;
-    font-size: max(1rem, 1em);
-  }
-</style>

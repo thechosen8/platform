@@ -32,23 +32,7 @@ async function start(): Promise<void> {
   // The site's public origin is the first entry of ALLOWED_ORIGINS (research.md, wave 2).
   const [webOrigin] = env.ALLOWED_ORIGINS;
   if (webOrigin === undefined) throw new Error('ALLOWED_ORIGINS is empty');
-  const auth = createAuth({
-    db: database.db,
-    secret: env.AUTH_SECRET,
-    baseUrl: webOrigin,
-    allowedOrigins: env.ALLOWED_ORIGINS,
-    google:
-      env.GOOGLE_CLIENT_ID !== undefined && env.GOOGLE_CLIENT_SECRET !== undefined
-        ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
-        : undefined,
-    discord:
-      env.DISCORD_CLIENT_ID !== undefined && env.DISCORD_CLIENT_SECRET !== undefined
-        ? { clientId: env.DISCORD_CLIENT_ID, clientSecret: env.DISCORD_CLIENT_SECRET }
-        : undefined,
-    log,
-  });
-  // Chosen here so a wrong mail setting stops the start; the routes that send mail take it from
-  // here as they are built (verification in T033, reset in T035).
+  // Chosen here so a wrong mail setting stops the start.
   const mail = createMailerForEnvironment({
     from: env.MAIL_FROM,
     host: env.SMTP_HOST,
@@ -69,10 +53,33 @@ async function start(): Promise<void> {
   limiterRedis.on('error', () => {});
   const rateLimiter = createServerRateLimiter(limiterRedis, env.AUTH_SECRET);
 
+  const signUp = { termsVersion: env.TERMS_VERSION, privacyVersion: env.PRIVACY_VERSION, minAccountAge: env.MIN_ACCOUNT_AGE };
+  const auth = createAuth({
+    db: database.db,
+    secret: env.AUTH_SECRET,
+    baseUrl: webOrigin,
+    allowedOrigins: env.ALLOWED_ORIGINS,
+    google:
+      env.GOOGLE_CLIENT_ID !== undefined && env.GOOGLE_CLIENT_SECRET !== undefined
+        ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
+        : undefined,
+    discord:
+      env.DISCORD_CLIENT_ID !== undefined && env.DISCORD_CLIENT_SECRET !== undefined
+        ? { clientId: env.DISCORD_CLIENT_ID, clientSecret: env.DISCORD_CLIENT_SECRET }
+        : undefined,
+    log,
+    // Verification, reset and email-change mails (spec FR-031).
+    mailer: mail.mailer,
+    signUp,
+    // One notice an hour to the owner of an address someone tried to sign up with again. When
+    // the limiter cannot count, none is sent.
+    allowSignUpNotice: async (email) => (await rateLimiter.take('signUpNotice', `email:${email}`)).allowed,
+  });
+
   const app = createApp({
     runtime: adapter.name,
     healthChecker,
-    accounts: { auth, db: database.db, allowedOrigins: env.ALLOWED_ORIGINS, rateLimiter },
+    accounts: { auth, db: database.db, allowedOrigins: env.ALLOWED_ORIGINS, rateLimiter, signUp },
   });
 
   // The adapters take a plain `Hono`; they only call `fetch`, so the route and variable types
