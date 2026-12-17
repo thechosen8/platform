@@ -1,5 +1,5 @@
 {
-  "id": "8ef42ead-26c5-49df-8e3b-86bb9f142404",
+  "id": "ef13f3f1-e58d-4ffa-9f17-18bdca89699b",
   "prevId": "7f72a1bf-8488-4943-a64a-dff07d2f1b90",
   "version": "7",
   "dialect": "postgresql",
@@ -323,7 +323,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "user_email_lower_case": {
+          "name": "user_email_lower_case",
+          "value": "\"user\".\"email\" = lower(\"user\".\"email\")"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.verification": {

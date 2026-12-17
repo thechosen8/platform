@@ -1,4 +1,5 @@
-import { boolean, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { boolean, check, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 
 // The four tables of the authentication library (Better Auth 1.7.30) for our configuration: its
 // core tables plus the anonymous plugin's `user.is_anonymous`. They follow what the library's own
@@ -6,10 +7,13 @@ import { boolean, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-o
 // `dist/generate-drizzle-schema-*.mjs`): the property names are the library's field names, which
 // is how its adapter addresses a column, and the database names are their snake_case forms.
 //
-// Three things differ from the generator, all on purpose:
+// Four things differ from the generator, all on purpose:
 //   - every timestamp is `timestamptz` (data-model.md), where the generator writes `timestamp`;
 //   - `user.deleted_at` is the platform's own column: the tombstone mark (research.md R7, D3);
-//   - `account` has a unique index on provider and provider account id (data-model.md).
+//   - `account` has a unique index on provider and provider account id (data-model.md);
+//   - `user.email` is checked to be in lower case. The library lower-cases every address it
+//     writes and looks a user up by that form; the check holds the platform's own writes (the
+//     upgrade, the deletion placeholder) to the same rule, so one address cannot exist twice.
 //
 // `packages/platform/test/auth/schema-parity.test.ts` compares these tables with what the
 // installed library reports, so a library upgrade that changes a field fails a test.
@@ -19,12 +23,14 @@ import { boolean, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-o
 
 const at = (name: string) => timestamp(name, { withTimezone: true });
 
-export const user = pgTable('user', {
+export const user = pgTable(
+  'user',
+  {
   /** The stable identity every other table refers to. It never changes, also not on a guest's upgrade (SC-001). */
   id: text('id').primaryKey(),
   /** Not shown publicly. An empty string for a guest and after deletion (research.md D5). */
   name: text('name').notNull(),
-  /** A real address, or a unique placeholder at `placeholder.invalid` that counts as "no email" (research.md D5). */
+  /** A real address, or a unique placeholder at `placeholder.invalid` that counts as "no email" (research.md D5). Always in lower case. */
   email: text('email').notNull().unique(),
   emailVerified: boolean('email_verified').default(false).notNull(),
   /** The library's field; the platform stores nothing in it (avatars are generated, FR-024). */
@@ -38,7 +44,9 @@ export const user = pgTable('user', {
   isAnonymous: boolean('is_anonymous').default(false),
   /** The platform's column. Set on deletion; the row stays as a tombstone so records that refer to it stay intact. */
   deletedAt: at('deleted_at'),
-});
+  },
+  (table) => [check('user_email_lower_case', sql`${table.email} = lower(${table.email})`)],
+);
 
 export const session = pgTable(
   'session',
