@@ -50,7 +50,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 - **004 Live play** ([#40](https://github.com/thechosen8/platform/issues/40)): no wave is free now. Waves 1 and 3 are merged (#42, #41); waves 2 (the match tables) and 5 (the interface against a fake socket) are being built by the lead's agents; wave 4 (the room) opens when wave 2 merges.
 - **001 Foundation** ([#1](https://github.com/thechosen8/platform/issues/1)): wave 6 (backups proven to restore, and polish) is free now that waves 1 to 5 are merged.
 - **008 Lanternreach, three tracks** ([#2](https://github.com/thechosen8/platform/issues/2)):
-  - the game's interface: the package `games/conquest/ui` (wave A1) and the phone and keyboard board (wave A2) are merged; the Tide summary (wave A3) is free;
+  - the game's interface: the package `games/conquest/ui` (wave A1) and the phone and keyboard board (wave A2) are merged; the Tide summary (wave A3) is claimed by a contributor's agent (recklessfx0, 2026-12-17);
   - on the platform: the move of the game packages to the platform tooling with the property kit at 10,000 matches (wave C1) and the seat-filling bots' tasks (wave D) are free since M1 was reached;
   - rules package, balance and originality: the rules additions, the originality checks, the simulator measures and the draft 3 acceptance report are merged (waves B1 to B3); the acceptance task T047 stays open until the Bell 2 decision. Parts that need beta players wait for the beta. Every rule change needs simulation evidence in `games/conquest/RULES.md`, and the lead keeps that file.
 
