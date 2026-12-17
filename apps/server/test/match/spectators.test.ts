@@ -180,4 +180,22 @@ describe('held spectator messages (T050)', () => {
     live0.rewind(1, rebuilt);
     expect(live0.picture()).toEqual(rebuilt);
   });
+
+  it('on a rewind with a delay keeps the held seat messages of stored leaves, and drops those of leaves not stored', () => {
+    const feed = new SpectatorFeed(2, initial);
+    feed.offer(stepMsg(1), 1);
+    feed.offer(stepMsg(2), 2);
+    const stored = seatMsg(1, { controller: 'bot', left: 'resigned' });
+    const storedDown = seatMsg(1, { controller: 'bot', connected: false, left: 'resigned' });
+    const unstored = seatMsg(0, { controller: 'bot', left: 'resigned' });
+    const lock = lockedMsg(2, [0]);
+    for (const msg of [stored, lock, storedDown, unstored]) expect(feed.offer(msg, 2)).toEqual([]);
+    // The write of step 3 failed: seat 1's leave is stored, seat 0's was not.
+    feed.rewind(2, { ...initial, phase: 'running', step: 2, view: { shows: 2 }, startsAt: null }, new Set([1]));
+    expect(feed.advance(3)).toEqual([stepMsg(1)]);
+    expect(feed.advance(4)).toEqual([stepMsg(2), stored, storedDown]);
+    expect(feed.picture().seats[1]).toEqual(seatInfo(1, { controller: 'bot', connected: false, left: 'resigned' }));
+    expect(feed.picture().seats[0]).toEqual(seatInfo(0));
+    expect(feed.heldCount).toBe(0);
+  });
 });

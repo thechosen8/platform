@@ -87,12 +87,15 @@ export class SpectatorFeed {
   /**
    * The room rebuilt its match from storage after a failed write (host contract, section 12, item
    * 3): what the decision after step `resolved` had shown (its locks and seat changes) was undone.
-   * Held messages of that decision are dropped, except the step message that opened it. Where the
-   * picture is not behind the live match (no delay, or nothing resolved yet), it is replaced by the
-   * live one, `live`, which the rebuilt host gives.
+   * Held messages of that decision are dropped, except the step message that opened it and the seat
+   * messages of leaves that are stored (`storedLeaves`): the rebuilt host has those leaves and sends
+   * nothing about them again. Where the picture is not behind the live match (no delay, or nothing
+   * resolved yet), it is replaced by the live one, `live`, which the rebuilt host gives.
    */
-  rewind(resolved: number, live: SpectatorPicture): void {
-    this.#held = this.#held.filter((held) => held.at < resolved || held.msg.t === 'step');
+  rewind(resolved: number, live: SpectatorPicture, storedLeaves: ReadonlySet<Seat> = new Set()): void {
+    this.#held = this.#held.filter(
+      (held) => held.at < resolved || held.msg.t === 'step' || (held.msg.t === 'seat' && held.msg.seat.left !== null && storedLeaves.has(held.msg.seat.seat)),
+    );
     if (this.delay === 0 || resolved === 0) this.#picture = copyPicture(live);
   }
 

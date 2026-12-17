@@ -16,7 +16,7 @@
 
 import type { Database, DatabaseHandle } from '@chosen8/db/client';
 import { matchLeaves, matchSeats, matchSnapshots, matchSteps, matches } from '@chosen8/db/schema';
-import type { GameTypes, HostState, LeaveRecord, MatchResult, Snapshot, StepRecord } from '@chosen8/engine';
+import type { GameFault, GameTypes, HostState, LeaveRecord, MatchResult, Snapshot, StepRecord } from '@chosen8/engine';
 import type { Lobby } from '@chosen8/platform/lobby';
 import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 
@@ -71,8 +71,14 @@ export interface StoredMatch {
   rulesVersion: number;
   status: MatchStatus;
   spectatorDelaySteps: number;
+  /** The lobby's clock preset key; null only for a room made before migration 0003. */
+  clockPreset: string | null;
   /** The last stored step. */
   step: number;
+  /** For an ended match: the host's end kind (`finished`) or the abort reason (`aborted`); else null. */
+  endReason: string | null;
+  /** For an ended match, when it ended; else null. */
+  endedAt: number | null;
   /** The newest snapshot, the steps after it in order, and every leave; null before the start. */
   run: ServerOnly<StoredRun> | null;
 }
@@ -110,8 +116,11 @@ export interface MatchPersistence {
   snapshot(matchId: string, snapshot: Snapshot<GameTypes>): Promise<void>;
   /** The result. Written once: a later call changes nothing (`written: false`). */
   finish(matchId: string, result: MatchResult<GameTypes>): Promise<{ written: boolean }>;
-  /** A match ended without a result. Written once, like `finish`. */
-  abort(matchId: string, end: { reason: string; at: number }): Promise<{ written: boolean }>;
+  /**
+   * A match ended without a result. Written once, like `finish`. A `game-fault` abort also stores
+   * the host's fault in `end_fault`, which nothing reads back (it can quote hidden state).
+   */
+  abort(matchId: string, end: { reason: string; at: number; fault?: GameFault }): Promise<{ written: boolean }>;
   /** What recovery needs, or null for an unknown match. */
   load(matchId: string): Promise<StoredMatch | null>;
 }
@@ -123,6 +132,7 @@ function lobbyColumns(lobby: Lobby) {
     hostUserId: lobby.hostUserId,
     options: lobby.options,
     clock: lobby.clock,
+    clockPreset: lobby.clockPreset,
     spectatorsAllowed: lobby.spectatorsAllowed,
     spectatorDelaySteps: lobby.spectatorDelaySteps,
     removedUserIds: [...lobby.removedUserIds],
@@ -344,7 +354,14 @@ export function createMatchPersistence(database: DatabaseHandle): MatchPersisten
     async abort(matchId, end) {
       const ended = await db
         .update(matches)
-        .set({ status: 'aborted', endReason: end.reason, endedAt: date(end.at), nextDeadlineAt: null })
+        .set({
+          status: 'aborted',
+          endReason: end.reason,
+          endedAt: date(end.at),
+          nextDeadlineAt: null,
+          // Only the two named fields, so nothing else the caller holds is stored with them.
+          ...(end.fault === undefined ? {} : { endFault: { fn: end.fault.fn, message: end.fault.message } }),
+        })
         .where(and(eq(matches.id, matchId), inArray(matches.status, ['waiting', ...OPEN_MATCH])))
         .returning({ id: matches.id });
       return { written: ended.length === 1 };
@@ -359,7 +376,10 @@ export function createMatchPersistence(database: DatabaseHandle): MatchPersisten
             rulesVersion: matches.rulesVersion,
             status: matches.status,
             spectatorDelaySteps: matches.spectatorDelaySteps,
+            clockPreset: matches.clockPreset,
             step: matches.step,
+            endReason: matches.endReason,
+            endedAt: matches.endedAt,
           })
           .from(matches)
           .where(eq(matches.id, matchId));
@@ -370,7 +390,10 @@ export function createMatchPersistence(database: DatabaseHandle): MatchPersisten
           rulesVersion: row.rulesVersion,
           status: row.status as MatchStatus,
           spectatorDelaySteps: row.spectatorDelaySteps,
+          clockPreset: row.clockPreset,
           step: row.step,
+          endReason: row.endReason,
+          endedAt: row.endedAt === null ? null : row.endedAt.getTime(),
         };
         const [newest] = await tx
           .select({ step: matchSnapshots.step, hostState: matchSnapshots.hostState })

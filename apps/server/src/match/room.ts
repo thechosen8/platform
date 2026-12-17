@@ -16,6 +16,8 @@
 //   messages, spectators.ts). It adds only who the connection is and who sits where.
 // - A seat's message goes to the connections of that seat and nobody else; a reply goes to the
 //   connection that sent the command.
+// - One connection cannot stop the room: a connection whose `send` or `close` throws is logged and
+//   dropped (its seat reported down if it was the last), and the others play on. No input rejects.
 //
 // Everything with a side effect is injected: persistence, the clock, the timer, the deferral of bot
 // runs, the seed source and the log. The WebSocket gateway (T022) owns the sockets and gives the room
@@ -202,6 +204,10 @@ export class MatchRoom {
   readonly #answers = new Map<string, Map<string, Answer>>();
   readonly #background = new Set<Promise<void>>();
   #rebuilding = false;
+  /** A connection whose seat's `conn` input is being fed by `join`; it counts as connected in a rebuild. */
+  #joining: RoomConnection | null = null;
+  /** Set by `dispose()`, for good: no input is taken and no timer armed after it. */
+  #disposed = false;
 
   /** A room for a waiting lobby, as `createLobby` made it and persistence stored it. */
   constructor(deps: RoomDeps, lobby: Lobby) {
@@ -227,13 +233,20 @@ export class MatchRoom {
       const seat = this.#seatOf(conn.userId);
       if (!this.#conns.has(conn.id)) {
         if (this.#status !== 'waiting' && seat === null && !this.#lobby.spectatorsAllowed) return { ok: false, code: 'SPECTATORS_OFF' };
-        // Reported before the connection is added, so the new connection's picture already shows it.
+        // Reported before the connection is added, so the new connection's picture already shows it
+        // and nothing of this input reaches it before that picture. Should a write of this input
+        // fail, the rebuild counts the joining connection, so its seat is reported up again.
         if (this.#status === 'live' && seat !== null && this.#connectionsOf(seat) === 0) {
-          await this.#feedHost({ t: 'conn', now: this.#now(), seat, up: true }, null);
+          this.#joining = conn;
+          try {
+            await this.#feedHost({ t: 'conn', now: this.#now(), seat, up: true }, null);
+          } finally {
+            this.#joining = null;
+          }
         }
         this.#conns.set(conn.id, conn);
       }
-      conn.send(this.#picture(conn));
+      this.#deliver(conn, this.#picture(conn));
       return { ok: true, role: this.#roleOf(seat) };
     }, { ok: false, code: 'ROOM_CLOSED' });
   }
@@ -256,7 +269,7 @@ export class MatchRoom {
       switch (msg.t) {
         case 'sync':
           this.#sendAnswer(conn, msg.id, OK);
-          conn.send(this.#picture(conn));
+          if (this.#conns.has(conn.id)) this.#deliver(conn, this.#picture(conn));
           return;
         case 'act':
         case 'resign':
@@ -299,8 +312,12 @@ export class MatchRoom {
     }
   }
 
-  /** Stops the timer and drops bot answers still to come; for a manager that lets the room go. */
+  /**
+   * For a manager that lets the room go: stops the timer and drops bot answers still to come, for
+   * good. Every later input, a queued one included, is refused, and no timer is armed again.
+   */
   dispose(): void {
+    this.#disposed = true;
     this.#generation += 1;
     this.#disarm();
   }
@@ -309,16 +326,21 @@ export class MatchRoom {
   // The queue
   // ---------------------------------------------------------------------------------------------
 
+  /** Queues an input. The promise never rejects: a fault fails the room and resolves to `otherwise`. */
   #enqueue<T>(task: () => Promise<T>, otherwise: T): Promise<T> {
-    const run = this.#queue.then(async (): Promise<T> => {
-      if (this.#status === 'failed') return otherwise;
-      try {
-        return await task();
-      } catch (error) {
-        this.#fail('room_input_failed', error);
-        return otherwise;
-      }
-    });
+    if (this.#disposed) return Promise.resolve(otherwise);
+    const run = this.#queue
+      .then(async (): Promise<T> => {
+        if (this.#status === 'failed' || this.#disposed) return otherwise;
+        try {
+          return await task();
+        } catch (error) {
+          this.#fail('room_input_failed', error);
+          return otherwise;
+        }
+      })
+      // `#fail` does not throw; this is the last guard of the queue all the same.
+      .catch(() => otherwise);
     this.#queue = run;
     return run;
   }
@@ -328,7 +350,58 @@ export class MatchRoom {
   }
 
   #log(level: 'info' | 'warn' | 'error', msg: string, fields: Record<string, unknown> = {}): void {
-    this.#deps.log(JSON.stringify({ level, msg, matchId: this.matchId, ...fields }));
+    try {
+      this.#deps.log(JSON.stringify({ level, msg, matchId: this.matchId, ...fields }));
+    } catch {
+      // A log that cannot be written is not a reason to stop a match.
+    }
+  }
+
+  /** Tells the manager the room is done; a fault of the manager's is logged, never thrown into the room. */
+  #done(why: 'closed' | 'ended' | 'failed'): void {
+    try {
+      this.#deps.onDone?.(why);
+    } catch (error) {
+      this.#log('error', 'room_done_failed', { reason: why, ...errorFields(error) });
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Connections
+  // ---------------------------------------------------------------------------------------------
+
+  /** Sends to one connection. A connection whose `send` throws is dropped; the others go on. */
+  #deliver(conn: RoomConnection, message: ServerMessage): void {
+    try {
+      conn.send(message);
+    } catch (error) {
+      this.#drop(conn, error);
+    }
+  }
+
+  #closeConn(conn: RoomConnection, code: number): void {
+    try {
+      conn.close(code);
+    } catch (error) {
+      this.#log('warn', 'connection_failed', { reason: 'close', ...errorFields(error) });
+    }
+  }
+
+  /**
+   * A connection that cannot be sent to leaves the room, as if it had closed: it is closed with
+   * 1012 so its client connects again, and its seat is reported down if it was the last connection.
+   * The report is queued: it may be called while the effects of another input are carried out.
+   */
+  #drop(conn: RoomConnection, error: unknown): void {
+    if (this.#conns.get(conn.id) !== conn) return;
+    this.#conns.delete(conn.id);
+    this.#log('warn', 'connection_failed', { reason: 'send', ...errorFields(error) });
+    this.#closeConn(conn, CLOSE_RESTARTING);
+    const seat = this.#seatOf(conn.userId);
+    if (this.#status !== 'live' || seat === null) return;
+    void this.#enqueue(async () => {
+      if (this.#status === 'live' && this.#connectionsOf(seat) === 0) await this.#feedHost({ t: 'conn', now: this.#now(), seat, up: false }, null);
+    }, undefined);
   }
 
   /**
@@ -341,10 +414,12 @@ export class MatchRoom {
     this.#status = 'failed';
     this.#generation += 1;
     this.#disarm();
+    this.#answers.clear();
     this.#log('error', 'room_failed', { reason, ...errorFields(error) });
-    for (const conn of this.#conns.values()) conn.close(CLOSE_RESTARTING);
+    const conns = [...this.#conns.values()];
     this.#conns.clear();
-    this.#deps.onDone?.('failed');
+    for (const conn of conns) this.#closeConn(conn, CLOSE_RESTARTING);
+    this.#done('failed');
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -430,11 +505,19 @@ export class MatchRoom {
   // ---------------------------------------------------------------------------------------------
 
   #sendAnswer(conn: RoomConnection, re: string, answer: Answer): void {
-    conn.send(answer.ok ? { t: 'ack', re, now: this.#now(), d: {} } : { t: 'err', re, now: this.#now(), d: answer.info });
+    this.#deliver(conn, answer.ok ? { t: 'ack', re, now: this.#now(), d: {} } : { t: 'err', re, now: this.#now(), d: answer.info });
   }
 
-  /** Answers a lobby command and remembers the answer for a repeat of its id. */
+  /**
+   * Answers a lobby command and remembers the answer for a repeat of its id, per identity (not per
+   * connection). Once the match has started only the seated are remembered: a spectator's lobby
+   * command is refused the same way every time, and spectators are not counted.
+   */
   #answerLobby(conn: RoomConnection, re: string, answer: Answer): void {
+    if (this.#status !== 'waiting' && this.#seatOf(conn.userId) === null) {
+      this.#sendAnswer(conn, re, answer);
+      return;
+    }
     let remembered = this.#answers.get(conn.userId);
     if (remembered === undefined) {
       remembered = new Map();
@@ -520,18 +603,19 @@ export class MatchRoom {
     await this.#deps.persistence.saveLobby(result.lobby);
     this.#lobby = result.lobby;
     this.#answerLobby(conn, msg.id, OK);
-    for (const other of this.#conns.values()) other.send(this.#picture(other));
+    for (const other of [...this.#conns.values()]) this.#deliver(other, this.#picture(other));
   }
 
   #closeLobby(reason: LobbyClosed): void {
     this.#status = 'closed';
     this.#disarm();
-    for (const conn of this.#conns.values()) {
-      conn.send({ t: 'lobby.closed', now: this.#now(), d: { reason } });
-      conn.close(CLOSE_DONE);
+    this.#answers.clear();
+    for (const conn of [...this.#conns.values()]) {
+      this.#deliver(conn, { t: 'lobby.closed', now: this.#now(), d: { reason } });
+      if (this.#conns.delete(conn.id)) this.#closeConn(conn, CLOSE_DONE);
     }
     this.#conns.clear();
-    this.#deps.onDone?.('closed');
+    this.#done('closed');
   }
 
   /** The lobby accepted `start`: the host begins, and the start is stored before anything is sent. */
@@ -542,6 +626,8 @@ export class MatchRoom {
     const started: HostResult<G> = startHost(this.#def, { config, connected, now });
     this.#lobby = lobby;
     this.#status = 'live';
+    // Only the seated are remembered from now on (`#answerLobby`).
+    for (const userId of [...this.#answers.keys()]) if (this.#seatOf(userId) === null) this.#answers.delete(userId);
     this.#startFailed = !started.effects.some((effect) => effect.t === 'snapshot');
     this.#feed = new SpectatorFeed(
       lobby.spectatorDelaySteps,
@@ -557,7 +643,7 @@ export class MatchRoom {
         for (const other of [...this.#conns.values()]) {
           if (this.#seatOf(other.userId) !== null) continue;
           this.#conns.delete(other.id);
-          other.close(CLOSE_DONE);
+          this.#closeConn(other, CLOSE_DONE);
         }
       }
     };
@@ -680,8 +766,11 @@ export class MatchRoom {
           this.#end({ end: result.end, step: result.step, outcome: result.outcome, seed: result.seed }, { how: result.end, reason: result.outcome.reason });
           break;
         }
-        case 'abort':
-          await this.#write('abort', () => persistence.abort(this.matchId, { reason: effect.reason, at: effect.at }));
+        case 'abort': {
+          // The fault is stored (server-only, migration 0003) and never sent or logged in full.
+          const fault = effect.fault;
+          const end = { reason: effect.reason, at: effect.at, ...(fault === undefined ? {} : { fault: { fn: fault.fn, message: fault.message } }) };
+          await this.#write('abort', () => persistence.abort(this.matchId, end));
           // Of a game fault only the function is logged: its text can quote hidden state.
           this.#log(effect.reason === 'game-fault' ? 'error' : 'info', 'match_aborted', {
             reason: effect.reason,
@@ -689,6 +778,7 @@ export class MatchRoom {
           });
           this.#end({ end: 'aborted', reason: effect.reason }, { how: 'aborted', reason: effect.reason });
           break;
+        }
         case 'schedule':
           this.#arm(effect.at);
           break;
@@ -731,9 +821,9 @@ export class MatchRoom {
   #send(to: Seat | 'spectator' | 'all', msg: HostMessage<G>): void {
     if (to !== 'spectator') {
       const wire = this.#wire(msg);
-      for (const conn of this.#conns.values()) {
+      for (const conn of [...this.#conns.values()]) {
         const seat = this.#seatOf(conn.userId);
-        if (seat !== null && (to === 'all' || to === seat)) conn.send(wire);
+        if (seat !== null && (to === 'all' || to === seat)) this.#deliver(conn, wire);
       }
     }
     if (to === 'spectator' || to === 'all') this.#toSpectators(this.#feed!.offer(msg, this.#resolved));
@@ -742,7 +832,7 @@ export class MatchRoom {
   #toSpectators(released: readonly HostMessage<G>[]): void {
     for (const msg of released) {
       const wire = this.#wire(msg);
-      for (const conn of this.#conns.values()) if (this.#seatOf(conn.userId) === null) conn.send(wire);
+      for (const conn of [...this.#conns.values()]) if (this.#seatOf(conn.userId) === null) this.#deliver(conn, wire);
     }
   }
 
@@ -760,6 +850,7 @@ export class MatchRoom {
 
   #arm(at: number): void {
     this.#disarm();
+    if (this.#disposed || this.#status === 'failed') return;
     const generation = this.#generation;
     this.#cancelTimer = this.#deps.setTimer(at, () => {
       void this.#enqueue(async () => {
@@ -772,7 +863,12 @@ export class MatchRoom {
   #disarm(): void {
     const cancel = this.#cancelTimer;
     this.#cancelTimer = null;
-    cancel?.();
+    try {
+      cancel?.();
+    } catch (error) {
+      // The generation check still drops a tick of a timer that could not be cancelled.
+      this.#log('warn', 'timer_cancel_failed', errorFields(error));
+    }
   }
 
   #inBackground(write: Promise<void>, step: number): void {
@@ -787,17 +883,24 @@ export class MatchRoom {
   #end(message: MatchEnd, end: NonNullable<SpectatorPicture['end']>): void {
     this.#status = 'ended';
     this.#disarm();
+    this.#answers.clear();
     this.#toSpectators(this.#feed!.end(end));
     const now = this.#now();
-    for (const conn of this.#conns.values()) conn.send({ t: 'match.end', now, d: message });
-    this.#deps.onDone?.('ended');
+    for (const conn of [...this.#conns.values()]) this.#deliver(conn, { t: 'match.end', now, d: message });
+    this.#done('ended');
   }
 
   /**
    * A write failed (host contract, section 12, item 3): the host state of that input is dropped
    * and the match is rebuilt from storage with `resumeHost`. Nothing more of the failed step is
-   * sent. Seats with a connection are reported up again, every connection gets its picture, and a
-   * command that had not been answered is fed to the rebuilt host so it gets its one answer.
+   * sent. Seats with a connection (and a seat whose connection is joining) are reported up again,
+   * every connection gets its picture, and a command that had not been answered, or a `cancel`, is
+   * fed to the rebuilt host again.
+   *
+   * Storage decides whether the match is over. A write can be stored with its answer lost: a match
+   * stored as `aborted` (a cancel or a game fault, which `resumeHost` does not repeat) is ended
+   * here as stored, and one stored as `finished` is ended by the `finish` that `resumeHost` repeats.
+   * Either way the end is written once: the repeated write changes nothing.
    */
   async #rebuild(turn: Turn): Promise<void> {
     this.#rebuilding = true;
@@ -806,24 +909,32 @@ export class MatchRoom {
       this.#disarm();
       const stored = await this.#deps.persistence.load(this.matchId);
       const run = stored?.run?.reveal();
-      if (run === undefined) throw new Error('Nothing is stored to rebuild the match from.');
-      const resumed = resumeHost(this.#def, { snapshot: run.snapshot, steps: run.steps, leaves: run.leaves, now: this.#now() });
+      if (stored === null || run === undefined) throw new Error('Nothing is stored to rebuild the match from.');
+      let resumed = resumeHost(this.#def, { snapshot: run.snapshot, steps: run.steps, leaves: run.leaves, now: this.#now() });
       this.#resolved = run.steps.at(-1)?.step ?? run.snapshot.step;
       this.#log('info', 'room_rebuilt', { step: this.#resolved });
+      const live = resumed.h.phase === 'countdown' || resumed.h.phase === 'running';
+      if (live && stored.status === 'aborted') {
+        // Ended in storage: the rebuilt host is ended the same way, and nothing of it is carried out but the end.
+        resumed = reduceHost(resumed.h, { t: 'cancel', now: this.#now(), reason: stored.endReason ?? 'aborted' }, this.#def);
+      } else if (live && stored.status === 'finished') {
+        throw new Error('The match is stored as finished, and its steps do not finish it.');
+      }
       await this.#carryOut(resumed.effects, { origin: null, input: null, answered: false });
       this.#h = resumed.h;
       if (this.#status === 'live') {
-        this.#feed!.rewind(this.#resolved, hostSync(resumed.h, this.#def, 'spectator'));
+        this.#feed!.rewind(this.#resolved, hostSync(resumed.h, this.#def, 'spectator'), new Set(run.leaves.map((leave) => leave.seat)));
         const online = new Set<Seat>();
-        for (const conn of this.#conns.values()) {
+        for (const conn of [...this.#conns.values(), ...(this.#joining === null ? [] : [this.#joining])]) {
           const seat = this.#seatOf(conn.userId);
           if (seat !== null) online.add(seat);
         }
         for (const seat of [...online].sort((a, b) => a - b)) await this.#feedHost({ t: 'conn', now: this.#now(), seat, up: true }, null);
       }
-      for (const conn of this.#conns.values()) conn.send(this.#picture(conn));
-      if (turn.input !== null && isCommandInput(turn.input) && !turn.answered) {
-        await this.#feedHost({ ...turn.input, now: this.#now() }, turn.origin);
+      for (const conn of [...this.#conns.values()]) this.#deliver(conn, this.#picture(conn));
+      const pending = turn.input;
+      if (pending !== null && ((isCommandInput(pending) && !turn.answered) || pending.t === 'cancel')) {
+        await this.#feedHost({ ...pending, now: this.#now() }, turn.origin);
       }
     } finally {
       this.#rebuilding = false;

@@ -2,7 +2,7 @@
 // runs. Every write and every message goes into one shared log, so a test can check their order.
 
 import { DEFAULT_HOST_SETTINGS } from '@chosen8/engine';
-import type { GameTypes, HostSettings, LeaveRecord, MatchResult, Snapshot, StepRecord } from '@chosen8/engine';
+import type { GameFault, GameTypes, HostSettings, LeaveRecord, MatchResult, Snapshot, StepRecord } from '@chosen8/engine';
 import { refbidV1, type AnyGameEntry } from '@chosen8/games-registry';
 import { createLobby, type Lobby } from '@chosen8/platform/lobby';
 import type { ServerMessage } from '@chosen8/protocol';
@@ -43,10 +43,13 @@ export class FakePersistence implements MatchPersistence {
   steps: StepRecord<unknown>[] = [];
   leaves: LeaveRecord[] = [];
   results: MatchResult<GameTypes>[] = [];
-  aborts: { reason: string; at: number }[] = [];
+  aborts: { reason: string; at: number; fault?: GameFault }[] = [];
   status: 'waiting' | 'countdown' | 'running' | 'finished' | 'aborted' | 'closed' = 'waiting';
+  endReason: string | null = null;
+  endedAt: number | null = null;
   readonly #gates = new Map<WriteKind, Gate[]>();
   readonly #failures = new Map<WriteKind, number>();
+  readonly #losses = new Map<WriteKind, number>();
   readonly #events: Event[];
 
   constructor(events: Event[]) {
@@ -67,6 +70,11 @@ export class FakePersistence implements MatchPersistence {
     this.#failures.set(what, (this.#failures.get(what) ?? 0) + times);
   }
 
+  /** The next `times` writes of this kind are stored, and then their answer is lost: the call throws. */
+  loseAnswer(what: WriteKind, times = 1): void {
+    this.#losses.set(what, (this.#losses.get(what) ?? 0) + times);
+  }
+
   count(what: WriteKind): number {
     return this.calls.filter((call) => call.what === what).length;
   }
@@ -84,6 +92,11 @@ export class FakePersistence implements MatchPersistence {
 
   #done(what: WriteKind, extra: { step?: number; seat?: number } = {}): void {
     this.#events.push({ k: 'write', what, ...extra });
+    const losing = this.#losses.get(what) ?? 0;
+    if (losing > 0) {
+      this.#losses.set(what, losing - 1);
+      throw new Error(`fake ${what} answer lost`);
+    }
   }
 
   async createRoom(lobby: Lobby) {
@@ -119,7 +132,10 @@ export class FakePersistence implements MatchPersistence {
   async persistStep(matchId: string, record: StepRecord<unknown>, nextDeadlineAt: number | null) {
     await this.#enter('persistStep', [matchId, record, nextDeadlineAt]);
     const last = this.steps.at(-1)?.step ?? 0;
-    if (record.step !== last + 1) throw new Error(`fake: step ${record.step} after ${last}`);
+    // As the real one: a step must follow the last stored one, of a match that is still open.
+    if (record.step !== last + 1 || this.status === 'finished' || this.status === 'aborted') {
+      throw Object.assign(new Error(`fake: step ${record.step} after ${last}`), { code: 'STEP_OUT_OF_ORDER' });
+    }
     this.steps.push(clone(record));
     this.status = 'running';
     this.#done('persistStep', { step: record.step });
@@ -144,15 +160,19 @@ export class FakePersistence implements MatchPersistence {
     if (this.status === 'finished' || this.status === 'aborted') return { written: false };
     this.results.push(clone(result));
     this.status = 'finished';
+    this.endReason = result.end;
+    this.endedAt = result.at;
     this.#done('finish', { step: result.step });
     return { written: true };
   }
 
-  async abort(matchId: string, end: { reason: string; at: number }) {
+  async abort(matchId: string, end: { reason: string; at: number; fault?: GameFault }) {
     await this.#enter('abort', [matchId, end]);
     if (this.status === 'finished' || this.status === 'aborted') return { written: false };
     this.aborts.push(clone(end));
     this.status = 'aborted';
+    this.endReason = end.reason;
+    this.endedAt = end.at;
     this.#done('abort');
     return { written: true };
   }
@@ -168,7 +188,10 @@ export class FakePersistence implements MatchPersistence {
       rulesVersion: lobby.rulesVersion,
       status: this.status === 'closed' ? 'aborted' : this.status,
       spectatorDelaySteps: lobby.spectatorDelaySteps,
+      clockPreset: lobby.clockPreset,
       step: this.steps.at(-1)?.step ?? 0,
+      endReason: this.endReason,
+      endedAt: this.endedAt,
       run: newest === undefined ? null : new ServerOnly(clone({
         snapshot: newest,
         steps: this.steps.filter((record) => record.step > newest.step),
@@ -182,6 +205,10 @@ export class FakePersistence implements MatchPersistence {
 export class FakeConnection implements RoomConnection {
   readonly inbox: ServerMessage[] = [];
   closed: number | null = null;
+  /** When set, `send` throws, as a socket that broke may. */
+  failSend = false;
+  /** When set, `close` throws. */
+  failClose = false;
   readonly #events: Event[];
   readonly id: string;
   readonly userId: string;
@@ -196,6 +223,7 @@ export class FakeConnection implements RoomConnection {
 
   send(message: ServerMessage): void {
     if (this.closed !== null) throw new Error(`send on closed connection ${this.id}`);
+    if (this.failSend) throw new Error(`fake send failure on ${this.id}`);
     // What a socket would carry: the JSON text, read back.
     const wire = JSON.parse(JSON.stringify(message)) as ServerMessage;
     this.inbox.push(wire);
@@ -203,6 +231,7 @@ export class FakeConnection implements RoomConnection {
   }
 
   close(code: number): void {
+    if (this.failClose) throw new Error(`fake close failure on ${this.id}`);
     this.closed = code;
     this.#events.push({ k: 'close', conn: this.id, code });
   }
@@ -228,6 +257,8 @@ export interface HarnessOptions {
   spectatorsAllowed?: boolean;
   variant?: 'sealed' | 'sequential';
   newSeed?: () => string;
+  /** Leaves `hostSettings` out of the room's deps, so the engine's defaults apply (a 5 s countdown). */
+  engineDefaults?: boolean;
 }
 
 /** A room over the fakes, with u0 as its host on seat 0. */
@@ -272,7 +303,7 @@ export function harness(options: HarnessOptions = {}) {
       deferred.push(task);
     },
     newSeed: options.newSeed ?? (() => SEED),
-    hostSettings: { ...DEFAULT_HOST_SETTINGS, countdownMs: 0, ...options.settings },
+    ...(options.engineDefaults === true ? {} : { hostSettings: { ...DEFAULT_HOST_SETTINGS, countdownMs: 0, ...options.settings } }),
     log: (line) => {
       lines.push(line);
     },

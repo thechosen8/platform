@@ -151,6 +151,8 @@ describe.skipIf(skip)('match persistence (T008)', () => {
     expect(row['spectator_delay_steps']).toBe(0);
     expect(row['options']).toEqual({ variant: 'sealed', teams: false });
     expect(row['clock']).toEqual(lobby.clock);
+    expect(row['clock_preset']).toBe('standard');
+    expect(row['end_fault']).toBeNull();
     expect((row['lobby_changed_at'] as Date).getTime()).toBe(T0);
     const [types] = await sql`SELECT jsonb_typeof(options) AS options, jsonb_typeof(clock) AS clock FROM matches WHERE id = ${lobby.matchId}`;
     expect(types).toEqual({ options: 'object', clock: 'object' });
@@ -203,11 +205,15 @@ describe.skipIf(skip)('match persistence (T008)', () => {
   it('starts a match in one transaction: seats, seed, countdown and the step-0 snapshot', async () => {
     const lobby = fullLobby();
     await persistence.createRoom(lobby);
+    // The preset key is written by every lobby write: a save, then the start (migration 0003).
+    await persistence.saveLobby({ ...lobby, clockPreset: 'fixture-other' });
+    expect((await matchRow(lobby.matchId))['clock_preset']).toBe('fixture-other');
     const { lobby: begun, snapshot } = started(lobby);
     await persistence.start(begun, { seed: SEED, snapshot, at: T0 + 30, nextDeadlineAt: T0 + 5030 });
     const row = await matchRow(lobby.matchId);
     expect([row['status'], row['seed'], row['step'], (row['started_at'] as Date).getTime(), (row['next_deadline_at'] as Date).getTime()])
       .toEqual(['countdown', SEED, 0, T0 + 30, T0 + 5030]);
+    expect(row['clock_preset']).toBe('standard');
     const seats = await seatRowsOf(lobby.matchId);
     expect(seats.map((seat) => [seat['user_id'], seat['bot_id']])).toEqual([[USERS[0], null], [USERS[1], null], [null, 'heuristic']]);
     const snapshots = await sql`SELECT step, jsonb_typeof(host_state) AS kind FROM match_snapshots WHERE match_id = ${lobby.matchId}`;
@@ -271,7 +277,9 @@ describe.skipIf(skip)('match persistence (T008)', () => {
       await persistence.snapshot(matchId, { step: 2, host: { ...snapshot.host, step: 99 } });   // changes nothing
       await persistence.persistStep(matchId, record(3), null);
       const stored = must(await persistence.load(matchId));
-      expect(stored).toMatchObject({ matchId, gameId: 'refbid', rulesVersion: 1, status: 'running', spectatorDelaySteps: 0, step: 3 });
+      expect(stored).toMatchObject({
+        matchId, gameId: 'refbid', rulesVersion: 1, status: 'running', spectatorDelaySteps: 0, clockPreset: 'standard', step: 3, endReason: null, endedAt: null,
+      });
       const run = must(stored.run).reveal();
       expect(run.snapshot.step).toBe(2);
       expect((run.snapshot.host as { step: number }).step).toBe(2);
@@ -300,6 +308,8 @@ describe.skipIf(skip)('match persistence (T008)', () => {
       expect(await matchRow(matchId)).toEqual(before);
       expect(await seatRowsOf(matchId)).toEqual(seatsBefore);
       await expect(persistence.persistStep(matchId, record(4), null)).rejects.toMatchObject({ code: 'STEP_OUT_OF_ORDER' });
+      // Recovery reads how it ended, so a room rebuilt after a lost answer ends from storage.
+      expect(must(await persistence.load(matchId))).toMatchObject({ status: 'finished', endReason: 'complete', endedAt: T0 + 9000 });
     });
   });
 
@@ -311,12 +321,30 @@ describe.skipIf(skip)('match persistence (T008)', () => {
     expect(await persistence.abort(lobby.matchId, { reason: 'never-started', at: T0 + 60_000 })).toEqual({ written: true });
     expect(await persistence.abort(lobby.matchId, { reason: 'game-fault', at: T0 + 61_000 })).toEqual({ written: false });
     const row = await matchRow(lobby.matchId);
-    expect([row['status'], row['end_reason'], (row['ended_at'] as Date).getTime(), row['next_deadline_at'], row['result']])
-      .toEqual(['aborted', 'never-started', T0 + 60_000, null, null]);
+    expect([row['status'], row['end_reason'], (row['ended_at'] as Date).getTime(), row['next_deadline_at'], row['result'], row['end_fault']])
+      .toEqual(['aborted', 'never-started', T0 + 60_000, null, null, null]);
+    expect(must(await persistence.load(lobby.matchId))).toMatchObject({ status: 'aborted', endReason: 'never-started', endedAt: T0 + 60_000 });
 
     const waiting = lobbyFor();
     await persistence.createRoom(waiting);
     expect(await persistence.abort(waiting.matchId, { reason: 'game-fault', at: T0 })).toEqual({ written: true });
+  });
+
+  it('stores the fault of a game-fault abort, the two named fields only, and load never returns it', async () => {
+    const lobby = fullLobby();
+    await persistence.createRoom(lobby);
+    const { lobby: begun, snapshot } = started(lobby);
+    await persistence.start(begun, { seed: SEED, snapshot, at: T0 + 30, nextDeadlineAt: null });
+    const fault = { fn: 'resolve' as const, message: 'fixture fault text', extra: 'not stored' };
+    expect(await persistence.abort(lobby.matchId, { reason: 'game-fault', at: T0 + 70_000, fault })).toEqual({ written: true });
+    const row = await matchRow(lobby.matchId);
+    expect([row['status'], row['end_reason'], row['end_fault']]).toEqual(['aborted', 'game-fault', { fn: 'resolve', message: 'fixture fault text' }]);
+    // A second abort changes nothing, its fault included.
+    expect(await persistence.abort(lobby.matchId, { reason: 'game-fault', at: T0 + 71_000, fault: { fn: 'view', message: 'other' } })).toEqual({ written: false });
+    expect((await matchRow(lobby.matchId))['end_fault']).toEqual({ fn: 'resolve', message: 'fixture fault text' });
+    const stored = must(await persistence.load(lobby.matchId));
+    expect(JSON.stringify({ ...stored, run: null })).not.toContain('fixture fault text');
+    expect(JSON.stringify(must(stored.run).reveal())).not.toContain('fixture fault text');
   });
 
   it('returns the seed and the snapshots through no type a route could send', async () => {
@@ -340,7 +368,9 @@ describe.skipIf(skip)('match persistence (T008)', () => {
       expect(text).not.toContain(SEED);
     }
     // What `load` gives: the plain part has no seed, and the run cannot be serialised or printed.
-    expect(Object.keys(stored).sort()).toEqual(['gameId', 'matchId', 'rulesVersion', 'run', 'spectatorDelaySteps', 'status', 'step']);
+    expect(Object.keys(stored).sort()).toEqual([
+      'clockPreset', 'endReason', 'endedAt', 'gameId', 'matchId', 'rulesVersion', 'run', 'spectatorDelaySteps', 'status', 'step',
+    ]);
     expect(stored.run).toBeInstanceOf(ServerOnly);
     expect(serialisedOrThrow(stored)).toBeInstanceOf(TypeError);
     expect(serialisedOrThrow({ body: stored.run })).toBeInstanceOf(TypeError);
