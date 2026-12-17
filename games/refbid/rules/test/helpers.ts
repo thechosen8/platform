@@ -92,7 +92,9 @@ export interface PlayedMatch {
   states: RefbidState[];   // states[n] is the state after n steps
   events: Events[];        // events[n] are the events of step n + 1, whoever they were for
   outcome: Outcome;        // the game's ranking of the last state
-  rejected: { step: number; seat: Seat }[];   // answers the host refused and replaced by the default action
+  // Answers the host refused and replaced by the default action, each with why: 'SCHEMA' when the
+  // action schema refused it, otherwise the code `validate` gave.
+  rejected: { step: number; seat: Seat; code: string }[];
 }
 
 /**
@@ -100,7 +102,7 @@ export interface PlayedMatch {
  * decides with its chooser, from the seat's own view and its own random source. The table is made
  * from the seats alone (`refbidTable`), so the option `teams` cannot disagree with them; `options`
  * must say the same. That no rules function changes an argument is the kit's property, checked in
- * properties.test.ts; nothing is frozen here.
+ * the bots package's properties.test.ts; nothing is frozen here.
  */
 export function playMatch(
   seed: string,
@@ -122,7 +124,18 @@ export function playMatch(
   const rejected: PlayedMatch['rejected'] = [];
   let before = seats.map(() => 0);
   for (const record of run.steps) {
-    for (const ledger of record.seats) if (ledger.incidents > before[ledger.seat]!) rejected.push({ step: record.step, seat: ledger.seat });
+    for (const ledger of record.seats) {
+      if (ledger.incidents === before[ledger.seat]!) continue;
+      // The host counted an incident for this seat's answer to the decision this step resolved.
+      const call = run.botCalls.find((made) => made.step === record.step - 1 && made.seat === ledger.seat);
+      const parsed = refbid.actionSchema['~standard'].validate(call?.action);
+      let code = 'SCHEMA';
+      if (!(parsed instanceof Promise) && parsed.issues === undefined) {
+        const verdict = refbid.validate(refbid.view(run.states[record.step - 1]!, ledger.seat), ledger.seat, parsed.value);
+        code = verdict.ok ? 'REFUSED_BY_HOST' : verdict.code;
+      }
+      rejected.push({ step: record.step, seat: ledger.seat, code });
+    }
     before = record.seats.map((ledger) => ledger.incidents);
   }
   return { states: run.states, events: run.events, outcome: refbid.outcome(run.states[run.states.length - 1]!), rejected };

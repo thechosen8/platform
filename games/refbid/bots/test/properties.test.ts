@@ -1,33 +1,33 @@
 // Refbid under the shared property kit (spec FR-029, tasks T032): every property of the kit, for
 // both variants, every seat count and a set of team tables. The kit plays whole matches through the
 // real match host with the registry's bots. This file replaces refbid's own general checks.
+// A game entry is rules plus bots, so the run lives in the bots package, which depends on the rules.
 // It runs unchanged under Vitest on Node and under `bun test`.
 import { createRng, deriveSeed } from '@chosen8/engine';
 import type { GameEntry } from '@chosen8/engine';
 import { PROPERTIES, messagesFor, playMatch, runGameProperties } from '@chosen8/engine-testkit';
 import type { KitConfig, Script } from '@chosen8/engine-testkit';
+import { refbid, refbidTable, refbidTesting } from '@chosen8/refbid-rules';
+import type { RefbidEvent, RefbidTypes } from '@chosen8/refbid-rules';
 import { describe, expect, it } from 'vitest';
-import { heuristicBot, randomBot } from '../../bots/src/index.ts';
-import { refbid, refbidTable, refbidTesting } from '../src/index.ts';
-import type { RefbidEvent, RefbidTypes } from '../src/index.ts';
-import { SEED_A, SEED_B } from './helpers.ts';
+import { SEED_A, SEED_B } from '../../rules/test/helpers.ts';
+import { heuristicBot, randomBot } from '../src/index.ts';
 
 /** The entry as the registry builds it. The registry imports this package, so the test builds its own. */
 const entry: GameEntry<RefbidTypes> = { definition: refbid, bots: { random: randomBot, heuristic: heuristicBot }, standInBot: 'heuristic' };
+
+const TEAM_LAYOUTS = [[0, 1], [0, 1, 0, 1], [0, 0, 0, 1, 1], [0, 1, 2, 0, 1, 2], [0, 0, 0, 0, 1, 1, 1, 1], [0, 1, 2, 3, 0, 1, 2, 3]];
 
 const config: KitConfig<RefbidTypes> = {
   seed: SEED_A,
   tables: [
     ...[2, 3, 4, 5, 6, 7, 8].flatMap((seats) => [refbidTable('sealed', seats), refbidTable('sequential', seats)]),
-    refbidTable('sealed', [0, 1]),
-    refbidTable('sequential', [0, 1, 0, 1]),
-    refbidTable('sealed', [0, 0, 0, 1, 1]),
-    refbidTable('sequential', [0, 1, 2, 0, 1, 2]),
-    refbidTable('sealed', [0, 0, 0, 0, 1, 1, 1, 1]),
-    refbidTable('sequential', [0, 0, 0, 0, 0, 0, 0, 0]),
+    // Teams even and uneven, two to four of them, each layout in both variants.
+    ...TEAM_LAYOUTS.flatMap((teams) => [refbidTable('sealed', teams), refbidTable('sequential', teams)]),
+    refbidTable('sequential', [0, 0, 0, 0, 0, 0, 0, 0]),   // everyone on one side
   ],
   matches: 2,
-  command: 'bun run --filter @chosen8/refbid-rules test',
+  command: 'bun run --filter @chosen8/refbid-bots test',
 };
 
 describe('refbid under the property kit', () => {
@@ -37,8 +37,17 @@ describe('refbid under the property kit', () => {
       if (report.replay !== null) return;   // a reproduce line narrowed the run to one case
       // Nothing passes by checking nothing: every match was looked at, with hidden variants to compare.
       expect(report.checked[property]).toBe(config.tables.length * config.matches!);
-      if (property === 'nonInterference') expect(report.variants).toBeGreaterThan(1000);
+      // The hook gave hidden variants, and some of them were followed through the step after: a hook
+      // that always answers null, or never says a difference stays hidden, checks nothing.
+      if (property === 'nonInterference') {
+        expect(report.variants).toBeGreaterThan(10_000);
+        expect(report.throughNextStep).toBeGreaterThan(5000);
+      }
       if (property === 'publicSeed') expect(report.publicParts).toBeGreaterThan(0);
+      if (property === 'validate') expect(report.defaultActions).toBeGreaterThan(1000);
+      // Both bots of the entry played.
+      expect(Object.keys(report.bots).sort()).toEqual(['heuristic', 'random']);
+      for (const seats of Object.values(report.bots)) expect(seats).toBeGreaterThan(100);
     }, 60_000);
   }
 });
@@ -53,6 +62,16 @@ describe('what refbid adds to the kit\'s properties', () => {
       expect(run.end.result.outcome.reason).toBe('complete');
       expect(run.end.result.step).toBe(refbid.maxSteps({ seats: run.config.seats, options: run.config.options }));
       expect(run.end.result.facts).toHaveLength(table.teams.length);
+      // Teammates share a place (R14).
+      for (const one of run.end.result.outcome.placements) {
+        for (const other of run.end.result.outcome.placements) {
+          if (table.teams[one.seat] !== null && table.teams[one.seat] === table.teams[other.seat]) expect(one.place).toBe(other.place);
+        }
+      }
+    }
+    expect(config.tables.filter((table) => table.options.teams).map((table) => table.teams.join(''))).toContain('01230123');
+    for (const teams of TEAM_LAYOUTS) {
+      expect(config.tables.filter((table) => table.teams.join() === teams.join()).map((table) => table.options.variant)).toEqual(['sealed', 'sequential']);
     }
   });
 
