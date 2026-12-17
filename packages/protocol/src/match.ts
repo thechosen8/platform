@@ -196,7 +196,7 @@ export type ErrorInfo = z.infer<typeof ErrorInfo>;
 // Envelopes (section 3)
 // ---------------------------------------------------------------------------------------------------
 
-const anyPayload = () => z.record(z.string(), z.unknown());
+const anyPayload = () => z.looseObject({});
 
 /** The envelope alone, for a frame whose `t` or `d` is not known: its `id` is what an `err` answers. */
 export const ClientEnvelope = named('ClientEnvelope', z.object({ id: CommandId, t: id(), d: anyPayload() }));

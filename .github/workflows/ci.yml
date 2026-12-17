@@ -44,6 +44,11 @@ jobs:
       - name: Originality scan
         run: bun run originality
 
+      # The protocol's committed JSON Schema documents (spec 004, FR-014b) must be what its definitions
+      # generate, byte for byte, under Node and under Bun.
+      - name: Protocol schema documents are current
+        run: bun run schema:check
+
       - name: Unit and workspace tests
         run: bun run test
 

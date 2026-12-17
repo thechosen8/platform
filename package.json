@@ -18,6 +18,8 @@
     "db:migrate": "bun run --filter @chosen8/db db:migrate",
     "sim": "node tools/sim/run.ts",
     "originality": "node games/conquest/scripts/originality-scan.ts",
+    "schema:generate": "bun run --filter @chosen8/protocol schema:generate",
+    "schema:check": "bun run --filter @chosen8/protocol schema:check",
     "demo": "bun run --filter @chosen8/demo dev",
     "demo:build": "bun run --filter @chosen8/demo build",
     "demo:verify": "bun run --filter @chosen8/demo verify"
