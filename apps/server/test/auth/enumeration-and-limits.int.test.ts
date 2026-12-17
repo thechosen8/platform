@@ -24,7 +24,28 @@ import {
 vi.setConfig({ testTimeout: 60_000 });
 
 const WRONG = 'not the made-up password';
-const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+
+/**
+ * Whether two kinds of request take the same time, as far as a client can measure. Each is sent
+ * five times in turn and the fastest of each kind is compared, because whatever else the machine
+ * is doing only ever adds time; a busy moment gets two more rounds. Every answer must have waited
+ * out the floor (400 ms).
+ */
+async function takeAsLong(one: () => Promise<number>, other: () => Promise<number>): Promise<void> {
+  const gaps: number[] = [];
+  for (let round = 0; round < 3; round += 1) {
+    const first: number[] = [];
+    const second: number[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      first.push(await one());
+      second.push(await other());
+    }
+    for (const ms of [...first, ...second]) expect(ms).toBeGreaterThan(380);
+    gaps.push(Math.abs(Math.min(...first) - Math.min(...second)));
+    if ((gaps.at(-1) ?? Infinity) < 100) return;
+  }
+  expect(Math.min(...gaps), 'the gap between the two kinds of request, in ms').toBeLessThan(100);
+}
 
 /** What of an answer a client can see, apart from its date. */
 async function seen(response: Response): Promise<{ status: number; body: unknown; headers: Record<string, string> }> {
@@ -96,15 +117,10 @@ for (const runtime of selectedRuntimes()) {
 
     it('sign-up takes as long for a known address as for a new one', async () => {
       const account = await app.newAccount();
-      const known: number[] = [];
-      const fresh: number[] = [];
-      for (let i = 0; i < 5; i += 1) {
-        known.push(await timed(() => app.signUp(signUpBody(account.email))));
-        fresh.push(await timed(() => app.signUp(signUpBody(freshEmail('timing')))));
-      }
-      // Both wait out the same floor (400 ms), so what is left between them is noise.
-      for (const ms of [...known, ...fresh]) expect(ms).toBeGreaterThan(380);
-      expect(Math.abs(median(known) - median(fresh))).toBeLessThan(150);
+      await takeAsLong(
+        () => timed(() => app.signUp(signUpBody(account.email))),
+        () => timed(() => app.signUp(signUpBody(freshEmail('timing')))),
+      );
     });
 
     it('a reset request answers the same for an address without an account, and takes as long', async () => {
@@ -116,14 +132,10 @@ for (const runtime of selectedRuntimes()) {
       expect(forUnknown).toEqual(forKnown);
       expect(forPlaceholder).toEqual(forKnown);
 
-      const known: number[] = [];
-      const unknown: number[] = [];
-      for (let i = 0; i < 5; i += 1) {
-        known.push(await timed(() => askReset(account.email)));
-        unknown.push(await timed(() => askReset(freshEmail('nobody'))));
-      }
-      for (const ms of [...known, ...unknown]) expect(ms).toBeGreaterThan(380);
-      expect(Math.abs(median(known) - median(unknown))).toBeLessThan(150);
+      await takeAsLong(
+        () => timed(() => askReset(account.email)),
+        () => timed(() => askReset(freshEmail('nobody'))),
+      );
     });
 
     it('a failed sign-in answers the same for a wrong password and for an address without an account', async () => {

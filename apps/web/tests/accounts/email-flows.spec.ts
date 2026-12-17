@@ -464,16 +464,29 @@ test.describe('requests no page of ours would send', () => {
       ['Origin: null', { origin: 'null' }],
       ['a look-alike Origin', { origin: `${WEB}.elsewhere.example` }],
     ];
+    // A form body, which the framework's own check covers too, and the bodies it lets through:
+    // a route that reads no body (sign out) would act on those without the app's own check.
+    const fields = { email: account.email, password: PASSWORD, handle: freshHandle(), age: 'yes', accept: 'yes', newEmail: freshEmail('stolen'), currentPassword: PASSWORD, newPassword: NEW_PASSWORD };
+    const bodies: Array<[string, { form: Record<string, string> } | { data: string; headers: Record<string, string> } | Record<string, never>]> = [
+      ['a form', { form: fields }],
+      ['JSON', { data: JSON.stringify(fields), headers: { 'content-type': 'application/json' } }],
+      ['text/plain', { data: 'x', headers: { 'content-type': 'text/plain' } }],
+      ['no body', {}],
+    ];
     for (const route of routes) {
       for (const [name, origin] of origins) {
-        const refused = await client.post(`${WEB}${route}`, {
-          maxRedirects: 0,
-          headers: { ...PAGE, ...origin, cookie: account.cookie, 'x-forwarded-for': account.address },
-          form: { email: account.email, password: PASSWORD, handle: freshHandle(), age: 'yes', accept: 'yes', newEmail: freshEmail('stolen'), currentPassword: PASSWORD, newPassword: NEW_PASSWORD },
-        });
-        expect(refused.status(), `${route}, ${name}`).toBe(403);
-        expect(refused.headers()['set-cookie'], `${route}, ${name}`).toBeUndefined();
-        expect(refused.headers()['location'], `${route}, ${name}`).toBeUndefined();
+        for (const [kind, body] of bodies) {
+          const refused = await client.post(`${WEB}${route}`, {
+            maxRedirects: 0,
+            headers: { ...PAGE, ...('headers' in body ? body.headers : {}), ...origin, cookie: account.cookie, 'x-forwarded-for': account.address },
+            ...('form' in body ? { form: body.form } : {}),
+            ...('data' in body ? { data: body.data } : {}),
+          });
+          const what = `${route}, ${name}, ${kind}`;
+          expect(refused.status(), what).toBe(403);
+          expect(refused.headers()['set-cookie'], what).toBeUndefined();
+          expect(refused.headers()['location'], what).toBeUndefined();
+        }
       }
     }
     // The account is as it was: still signed in, same address, same password.
@@ -489,8 +502,11 @@ test.describe('requests no page of ours would send', () => {
     test.skip(STAND_IN === '', 'needs the stand-in server of tests/stack.ts');
     await request.get(`${STAND_IN}/__recorded`);
     for (const route of routes) {
-      const refused = await request.post(`${STAND_IN_WEB}${route}`, { maxRedirects: 0, headers: { ...PAGE, origin: FOREIGN_ORIGIN }, form: { email: 'someone@example.test', password: PASSWORD } });
-      expect(refused.status(), route).toBe(403);
+      // Once as a form and once as JSON, which the framework's own check does not look at.
+      const asForm = await request.post(`${STAND_IN_WEB}${route}`, { maxRedirects: 0, headers: { ...PAGE, origin: FOREIGN_ORIGIN }, form: { email: 'someone@example.test', password: PASSWORD } });
+      expect(asForm.status(), route).toBe(403);
+      const asJson = await request.post(`${STAND_IN_WEB}${route}`, { maxRedirects: 0, headers: { ...PAGE, origin: FOREIGN_ORIGIN, 'content-type': 'application/json', cookie: 'made-up=1' }, data: '{}' });
+      expect(asJson.status(), route).toBe(403);
     }
     expect(await (await request.get(`${STAND_IN}/__recorded`)).json()).toEqual([]);
   });
