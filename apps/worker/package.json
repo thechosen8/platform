@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node src/main.ts",
     "start:bun": "bun src/main.ts",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --config ../../packages/config/vitest.config.ts"
   },
   "dependencies": {
     "ioredis": "6.2.0",

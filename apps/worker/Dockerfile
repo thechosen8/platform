@@ -20,6 +20,7 @@ COPY package.json ./
 COPY apps/worker/package.json ./apps/worker/package.json
 COPY apps/worker/src ./apps/worker/src
 
+USER bun
 HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=3 \
   CMD bun -e "const fs=require('node:fs'); const ts=Number(fs.readFileSync(process.env.HEARTBEAT_FILE ?? '/tmp/worker-heartbeat','utf8')); process.exit(Number.isFinite(ts) && Date.now() - ts < 30000 ? 0 : 1);"
 

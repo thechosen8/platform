@@ -14,7 +14,7 @@ export interface AppOptions {
  */
 export function createApp(options: AppOptions): Hono {
   const app = new Hono();
-  const version = options.version ?? '0.1.0';
+  const version = options.version ?? process.env.APP_VERSION ?? '0.1.0';
 
   app.get('/api/health', async (c) => {
     if (!options.healthChecker) {

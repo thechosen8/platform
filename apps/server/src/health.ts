@@ -25,6 +25,7 @@ export interface HealthCheckerOptions {
   readonly timeoutMs?: number;
   readonly cacheTtlMs?: number;
   readonly now?: () => number;
+  readonly log?: (line: string) => void;
   readonly probeDatabase?: () => Promise<void>;
   readonly probeCache?: () => Promise<void>;
 }
@@ -32,11 +33,30 @@ export interface HealthCheckerOptions {
 const DEFAULT_TIMEOUT_MS = 2000;
 const DEFAULT_CACHE_TTL_MS = 5000;
 
+interface ProbeOutcome {
+  readonly result: DependencyCheckResult;
+  readonly errorSummary?: string;
+}
+
+function safeErrorSummary(err: unknown): string {
+  if (err && typeof err === 'object') {
+    const rec = err as { code?: unknown; message?: unknown };
+    if (typeof rec.code === 'string' && rec.code.length > 0) {
+      return rec.code;
+    }
+    if (typeof rec.message === 'string' && rec.message.length > 0) {
+      // Strip any URL credentials if a driver error message includes a URI.
+      return rec.message.replace(/([a-z][a-z0-9+.-]*:\/\/)([^@\s/]+)@/gi, '$1***@');
+    }
+  }
+  return 'unknown_error';
+}
+
 async function runTimedProbe(
   probe: () => Promise<void>,
   timeoutMs: number,
   now: () => number,
-): Promise<DependencyCheckResult> {
+): Promise<ProbeOutcome> {
   const start = now();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -49,9 +69,14 @@ async function runTimedProbe(
 
   try {
     await Promise.race([probe(), timeoutPromise]);
-    return { ok: true, latencyMs: Math.max(0, Math.round(now() - start)) };
-  } catch {
-    return { ok: false, latencyMs: Math.max(0, Math.round(now() - start)) };
+    return {
+      result: { ok: true, latencyMs: Math.max(0, Math.round(now() - start)) },
+    };
+  } catch (err) {
+    return {
+      result: { ok: false, latencyMs: Math.max(0, Math.round(now() - start)) },
+      errorSummary: safeErrorSummary(err),
+    };
   } finally {
     if (timer !== undefined) {
       clearTimeout(timer);
@@ -62,11 +87,13 @@ async function runTimedProbe(
 /**
  * Checks PostgreSQL and Redis reachability with 2 s per-check timeouts and a
  * 5 s response cache so `/api/health` cannot be used to load dependencies.
+ * Logs one structured line whenever a dependency transitions between ok and failing.
  */
 export function createHealthChecker(options: HealthCheckerOptions): HealthChecker {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
   const now = options.now ?? (() => Date.now());
+  const log = options.log ?? ((line: string) => console.log(line));
 
   const sql =
     options.probeDatabase === undefined
@@ -113,17 +140,47 @@ export function createHealthChecker(options: HealthCheckerOptions): HealthChecke
       }
     });
 
+  const lastOk: { database?: boolean; cache?: boolean } = {};
   let cached: { readonly snapshot: HealthSnapshot; readonly expiresAt: number } | undefined;
   let inFlight: Promise<HealthSnapshot> | undefined;
 
+  const logTransition = (
+    dependency: 'database' | 'cache',
+    outcome: ProbeOutcome,
+  ): void => {
+    const prev = lastOk[dependency];
+    const curr = outcome.result.ok;
+    if (prev === curr) return;
+    if (prev === undefined && curr) {
+      lastOk[dependency] = curr;
+      return;
+    }
+    lastOk[dependency] = curr;
+    log(
+      JSON.stringify({
+        level: curr ? 'info' : 'warn',
+        msg: 'health_dependency_changed',
+        dependency,
+        ok: curr,
+        ...(outcome.errorSummary !== undefined ? { error: outcome.errorSummary } : {}),
+      }),
+    );
+  };
+
   const refresh = async (): Promise<HealthSnapshot> => {
-    const [database, cache] = await Promise.all([
+    const [dbOutcome, cacheOutcome] = await Promise.all([
       runTimedProbe(probeDatabase, timeoutMs, now),
       runTimedProbe(probeCache, timeoutMs, now),
     ]);
+    logTransition('database', dbOutcome);
+    logTransition('cache', cacheOutcome);
+
     const snapshot: HealthSnapshot = {
-      ok: database.ok && cache.ok,
-      checks: { database, cache },
+      ok: dbOutcome.result.ok && cacheOutcome.result.ok,
+      checks: {
+        database: dbOutcome.result,
+        cache: cacheOutcome.result,
+      },
     };
     cached = { snapshot, expiresAt: now() + cacheTtlMs };
     return snapshot;
