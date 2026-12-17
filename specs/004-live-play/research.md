@@ -250,3 +250,76 @@ The room (T008, T015, T017, T018, T050, T053), recorded by its implementer where
 ### Spectator delay after a restart (for wave 7)
 
 The held messages live in memory. A room rebuilt in place keeps them; a room recovered on boot (T047) starts a new feed from the resumed host, whose picture is the live one, so a delayed spectator of a recovered match could see up to `delay` steps early. T047 should start such a feed from the picture of `delay` steps back (rebuilt from the stored steps) or hold the spectators' picture until `delay` steps have resolved.
+
+## Choices made while building wave 5
+
+Made by the implementer of wave 5 (T016, T023 to T026, T030 to T032, T036, T039, T043, T060; 2026-12-17) where the documents left a detail open (AGENTS.md, Open details). Each is the lead's to overrule. Nothing here changes the protocol: every item is the client's own behaviour inside version 1.
+
+### The connection as a store
+
+- **A plain store, not runes.** `createMatchConnection` in `packages/ui-kit/src/match/socket.ts` gives an object with `subscribe` (the Svelte store contract), `get` and one function for each command. The file is a `.ts` file as the task names it, so it holds no `$state`; a component reads it as `$connection`. It also runs without Svelte, which is how its tests drive it.
+- **Everything outside it is handed in:** `fetch`, a function that opens a socket, the device's clock, the random source and the id maker, each with the browser's own as the default. The tests hand in fakes; the timers are the globals, faked by Vitest.
+- **Every frame is checked against the protocol's schemas, in every build.** An inbound frame is parsed with `ServerMessage` and a command is built through `ClientMessage`; a frame that fails is ignored (inbound) or answered locally with `BAD_MESSAGE` and not sent (outbound). R6 asked for this in development builds only. Importing any value of `@chosen8/protocol` (`SUBPROTOCOL`, `QUICK_PHRASES`) already loads zod and every schema, because the package builds them when it is imported, so the check costs no extra code; and the package has no build flag a plain `.ts` file could read. The cost is zod in the page's bundle. If that weight matters later, the protocol package needs an entry point with the constants and the types alone.
+- **A command returns a promise that settles on its one answer:** `{ ok: true }` on `ack`, `{ ok: false, code, local: false, error }` on `err`. The client answers by itself, with `local: true` and without sending, in these cases: a connection without a seat asking `act`, `resign` or `reclaim` (`SEAT_NOT_CONTROLLED`), `act` outside a running match (`NOT_RUNNING`), a chat phrase that is not one of the list or a frame that fails its schema (`BAD_MESSAGE`), and a visitor asking to chat (`NOT_SEATED`). A command whose connection ends for good before an answer gets the client's own code `DISCONNECTED`.
+- **Command ids** are six random bytes in hex chosen once for the connection object, a hyphen and a counter (for example `a41f09c27be3-17`): unique within the page and across its reconnects, and 64 characters are never reached.
+
+### The picture
+
+- **`match.step` for a connection that holds no match picture** (it sat in the lobby when the host pressed start) cannot be applied: the step message has no `you`, no `players` and no `seats`. The client sends `sync` and takes the `match.sync`. This costs every lobby connection one round trip at the start; a room that sent `match.sync` to each connection at the start would save it, and the client would work unchanged.
+- **A step is applied** when it is the held step plus one, or the held step again (the first decision opening after the countdown). Then `locked` and `mine` are emptied for a new step and kept for the same one. Anything else sends one `sync`; while that `sync` has no answer no second one is sent, and nothing of the skipped messages is applied.
+- **`match.locked` for a later step** also sends `sync`; for an earlier step it is ignored.
+- **A second tab.** `match.locked` that names this connection's own seat, while the connection holds no submission and has sent none for this step, sends `sync`: contract section 5 says that `sync` gives the other tab `mine`.
+- **An acknowledged `act` is shown as `mine` at once,** without a `sync`: the `ack` says the server holds it. `sync` would say the same.
+- **The phase after a step.** A step message with `startsAt` is the countdown; one without is `running`. The match is `finished` or `aborted` only by `match.end` or a `match.sync` that says so.
+- **`match.end` gives the ranking; `match.sync` does not.** A connection that gets its first picture of a match already `finished` has `end` but no outcome until the stored `match.end` follows it (contract section 5, ruling on PR #45). The client takes that `match.end` like any other and shows the ranking; between the two messages the shell says that the match is over, without a ranking.
+- **What the last step added** is kept beside the picture: `events` (for the board) and `timedOut` (for the seat bar). A `match.sync` has neither, so they are empty after one, except that `timedOut` is kept when the step is the one already held.
+- **Chat:** the last 50 lines are kept in memory. The channel follows the role: a player sends to `players`, a spectator to `spectators`, a visitor to none.
+
+### Reconnecting
+
+- **Delays** (contract section 7 as amended by the ruling on PR #45): the base `b` is 0.5 s and doubles up to 10 s; each delay is drawn uniformly from [max(0.5 s, b/2), min(10 s, 1.5·b)], so none is under 0.5 s or over 10 s. After close code 1013 the client waits at least 5 s, and after a `429` from `connect` at least what `Retry-After` names (seconds or a date; no upper bound of the client's own is put on it).
+- **The delays start over** only after a connection has stayed open 10 s (the same ruling), not when a picture arrives: a server that accepts, sends a picture and closes does not get a retry every half second.
+- **`connect` answers that end the connection for good:** 401 (no session), 403 (`SPECTATORS_OFF`, or any other 403 as "refused"), 404 and 409 `MATCH_OVER`. Any other answer (429, a 5xx, a body that is not a ticket) and a failed request are tried again with the next delay.
+- **A close with 1000** ends the connection only after `lobby.closed` or `match.end`; any other close, 1000 included, reconnects.
+- **What is sent again:** every command without an answer, in the order given, with its id, also the lobby's. Not sent again: a `sync` and a `ping` (the server sends the picture after the upgrade, and a ping's round trip is meaningless on another socket); `chat.send`, which is settled with the local code `DISCONNECTED` when the socket is lost and is refused the same way while there is no open socket; and the command a 1009 close answered, settled with the local code `TOO_LARGE` (the largest command sent on that socket without an answer is taken to be the one, since the close names none). A frame over 16 KB is never sent. A command other than chat given while the socket is down is kept and sent when it is back.
+- **A dead socket.** A `ping` without a `pong` or an `err` within 20 s means the connection is dead (contract section 7): the client lets go of the socket and reconnects, without waiting for the browser to notice. A socket that dies right after an answered ping is therefore noticed up to about 40 s later. An answer to a ping that the client cannot read still counts as an answer, and gives no clock sample.
+- **The resent `act` after a restart** (contract section 7) is sent once for each `match.sync` that shows `mine: null` for its step while the match runs, never beside itself, and no more once the server refuses it or the step moves on.
+- **The acknowledged `act` is kept apart from one in flight** (review of PR #45): in a revisable decision a second `act` that is refused does not lose the first, which is what a restarted server is sent again. While a later `act` of the step is still unanswered the older one is not sent after it (it would replace it); it goes out only if the later one is refused.
+- **An answer the client cannot read** (an `err` with a code added later, a payload of another shape) settles the command its `re` names: with the code as sent when it is a string, else the local code `UNKNOWN`.
+- **The clock estimate starts over** when the next ticket's socket URL differs from the last one: another node, another clock.
+
+### The clock
+
+- **The estimate is the mean of the last five samples.** "Smoothed" in the contract could also be a median or the sample with the shortest round trip; the mean is the plainest reading and meets SC-006 with room: one sample is wrong by half the difference of the two legs, at most 200 ms for a 400 ms round trip.
+- **Before the first `pong`** the offset is a guess: the `now` of the latest server message minus the device's time when it arrived. It ignores the travel time and is dropped at the first sample. Without it the first clocks of a page would be drawn with the device's own time for up to a round trip.
+- **`ping` is sent when the socket opens** and every 20 s after that; `t0` is the device's clock in epoch milliseconds, the same clock the offset is applied to.
+- **A clock shows whole seconds, rounded up,** so it reads 0:00 only when the time is gone. The shell draws four times a second.
+- **A seat that has answered shows no clock:** the client cannot know when its clock stopped, only that it did.
+
+### The parts of the page
+
+- **The shell is given the board as a component** (`board` prop) and the bot levels and the game's lobby settings by the page; it imports no game. `GameBoardProps` in `packages/ui-kit/src/match/types.ts` is the contract between the shell and any game's board: the view untouched, the seat (null for a spectator), who sits where, the decision, `locked`, `mine`, the last events, whether this connection may act, and `onaction`. `mine` is passed as null for a connection without a seat whatever the server sent.
+- **The lobby is in the kit** (`Lobby.svelte`): the code, the seats, sitting and leaving, and for the host the bots, removing a player and the start. The copy-link button and the game's settings (variant, pace, spectators) are the page's (T027); the shell takes them as a snippet.
+- **`SeatControls.svelte`** holds what T043 asks of the shell for a player's own seat (take back control, resign with its confirmation, the notices after a forfeit, a no-show and a resignation), as its own component so that each state is rendered in a test.
+- **Seat symbols:** eight plain shapes (circle, square, triangle, diamond, cross, hexagon, ring, bars), one path each, drawn in `seats.ts`, white on the seat's colour. The colours are the first eight backgrounds of the avatar palette, which 003's tests already hold to a contrast of 4.5 against white. Icons (bot, person, autopilot, left, check, hourglass, clock, eye, dots) are drawn in `Icon.svelte`. No library.
+- **The look** is what `apps/web` has today: the system font, the page's own colours, 1 px borders, pill-shaped marks, 48 px targets. The only colours set are the seat symbols'. States are told by words, icons and border weight.
+- **The final ranking is a table** with the place in words ("2nd") and the word "shared" on every row that shares its place.
+
+### The reference game's board
+
+- **Choosing a card and placing the bid are two steps:** the hand is a group of radio buttons in a form with one submit button. The browser gives the keyboard handling (Tab into the group, arrows inside it, Enter to submit), and in the sequential variant, where a bid is final, a slip of the finger does not bid.
+- **The board previews a bid with the game's own `validate`** on its own view before sending (R10), and shows the game's refusal in its own words.
+- **Who has bid** comes from `locked` in the sealed variant and from the view's `hasBid` in the sequential one, as RULES.md says.
+- **It reads the view only.** The step's events are passed to it and not used: every finished round is in the view.
+
+### Tests without a browser
+
+- **Component tests render on the server.** The repository has no DOM library and none was added. `packages/ui-kit/vitest.config.ts` and `games/refbid/ui/vitest.config.ts` add a ten-line Vite plugin that compiles `.svelte` files with the Svelte compiler for server rendering; a test renders a component with `svelte/server` and reads the markup (names, words, roles, which elements are native controls). `@chosen8/ui-kit/testing` holds the helpers for both packages.
+- **What this cannot test:** anything that happens after a click or a key press in a mounted component (the confirmation opening, the radio group changing, the shell's ticking). The logic behind each is in the connection and in plain functions, which are tested; the wiring is for the page-flow tests of T028 onward.
+- **Target sizes and reduced motion** of the board are tested on its style sheet's text: every target's minimum size, and that every transition sits inside `prefers-reduced-motion: no-preference`.
+
+### Workspaces and checks
+
+- **`packages/ui-kit`** now has Svelte components, so it is checked with `svelte-check` (which also checks its `.ts` files) with the DOM library, like `games/conquest/ui`; the root `typecheck` runs that in place of `tsc -p packages/ui-kit/tsconfig.json`. It gained `@chosen8/protocol` as a dependency and `svelte`, `svelte-check` and `typescript` as development dependencies, at the versions the other Svelte packages use.
+- **`packages/games-registry`** keeps `tsc` for everything but `src/ui.ts` and its test, which are checked by `svelte-check` with their own `tsconfig.ui.json`: checking the interface entry point means following the import into a game's Svelte code, which the registry's server-side check must not do. It gained `@chosen8/refbid-ui` as a dependency and the same three development dependencies.
+- **`bun.lock`:** the new workspace block and link line of `games/refbid/ui`, the added dependencies in the blocks of `packages/ui-kit` and `packages/games-registry`, and for each of the three the two entries bun writes for a workspace's own `svelte-check` and `typescript` (the same versions and hashes as the existing ones of `apps/web`). No version of anything changed.

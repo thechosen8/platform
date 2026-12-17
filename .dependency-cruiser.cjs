@@ -123,6 +123,47 @@ module.exports = {
       },
     },
     {
+      name: 'registry-ui-only-web-and-demo',
+      comment: '004 T025 (research R17): the registry\'s interface entry point (@chosen8/games-registry/ui) loads a game\'s Svelte interface. Only the web app and the demo may import it, so no server, worker, tool or package loads interface code. The registry\'s own tests may.',
+      severity: 'error',
+      from: {
+        pathNot: [
+          '^apps/(web|demo)/',
+          '^packages/games-registry/src/ui\\.ts$',
+          '^packages/games-registry/test/',
+        ],
+      },
+      to: {
+        path: '^(packages/games-registry/src/ui(\\.ts)?$|@chosen8/games-registry/ui($|/))',
+      },
+    },
+    {
+      name: 'registry-source-no-interface-code',
+      comment: '004 (review of PR #45): the registry is exempt from packages-no-game-imports because it names every game, and a server imports its root entry point. So its source, other than src/ui.ts, may import no game\'s interface, no part of the interface kit and not svelte: a server would load them.',
+      severity: 'error',
+      from: {
+        path: '^packages/games-registry/src/',
+        pathNot: '^packages/games-registry/src/ui\\.ts$',
+      },
+      to: {
+        path: '^(games/[^/]+/ui/|@chosen8/[^/]+-ui($|/)|packages/ui-kit/|@chosen8/ui-kit($|/)|svelte($|/))|(^|/)node_modules/svelte/',
+      },
+    },
+    {
+      name: 'uikit-testing-only-tests',
+      comment: '004 (review of PR #45): the kit\'s markup helpers (@chosen8/ui-kit/testing) are for tests. No app and no package\'s or game\'s source may import them.',
+      severity: 'error',
+      from: {
+        pathNot: [
+          '^(packages/[^/]+|games/[^/]+/[^/]+)/test/',
+          '^packages/ui-kit/src/testing/',
+        ],
+      },
+      to: {
+        path: '^(packages/ui-kit/src/testing/|@chosen8/ui-kit/testing($|/))',
+      },
+    },
+    {
       name: 'packages-no-app-imports',
       comment: 'FR-009: no package may import from an app (except a type-only import of server route types by packages/api-client).',
       severity: 'error',
