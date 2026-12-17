@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { refbid } from '../src/index.ts';
 import type { RefbidAction, RefbidState, RefbidView } from '../src/index.ts';
 import { SEALED, SEED_A, SEQUENTIAL, bidNext, deepFreeze, lowest, playMatch, sealedRound, start, table } from './helpers.ts';
+import type { Chooser } from './helpers.ts';
 
 /** Values no well-behaved client sends. */
 const JUNK: unknown[] = [
@@ -101,6 +102,29 @@ describe('validate: refusals with codes', () => {
     const view = deepFreeze(refbid.view(afterOne, 0));
     expect(refbid.validate(view, 0, deepFreeze({ bid: 2 }))).toEqual({ ok: true });
     expect(codeOf(view, 0, deepFreeze({ bid: 13 }))).toBe('CARD_PLAYED');
+  });
+});
+
+describe('under the match host: a refused answer', () => {
+  it('is counted with the code of its refusal and replaced by the default action', () => {
+    // Seat 0 always bids its highest card of the first hand, seat 1 a card nobody has, seat 2
+    // something that is no bid at all; seat 3 plays its lowest card.
+    const choosers: Record<number, Chooser> = {
+      0: () => ({ bid: 13 }),
+      1: () => ({ bid: 99 }),
+      2: () => ({ bid: 'high' }) as unknown as { bid: number },
+      3: lowest,
+    };
+    const match = playMatch(SEED_A, table(4), SEALED, (seat) => choosers[seat]!);
+    // Seat 0's first bid is fine; from the second round on the card is gone.
+    expect(match.rejected.filter((entry) => entry.seat === 0)).toEqual(Array.from({ length: 12 }, (_, index) => ({ step: index + 2, seat: 0, code: 'CARD_PLAYED' })));
+    expect(match.rejected.filter((entry) => entry.seat === 1)).toEqual(Array.from({ length: 13 }, (_, index) => ({ step: index + 1, seat: 1, code: 'NO_SUCH_CARD' })));
+    expect(match.rejected.filter((entry) => entry.seat === 2)).toEqual(Array.from({ length: 13 }, (_, index) => ({ step: index + 1, seat: 2, code: 'SCHEMA' })));
+    expect(match.rejected.filter((entry) => entry.seat === 3)).toEqual([]);
+    // Each refused answer was replaced by the lowest card in hand (R5): seats 1 and 2 play 1, 2, 3 ...
+    expect(match.states[13]!.rounds.map((round) => round.bids.slice(1, 3))).toEqual(Array.from({ length: 13 }, (_, index) => [index + 1, index + 1]));
+    expect(match.states[13]!.rounds.map((round) => round.bids[0])).toEqual([13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(match.outcome.reason).toBe('complete');
   });
 });
 

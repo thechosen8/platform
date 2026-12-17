@@ -1,10 +1,13 @@
-// Shared by the refbid tests: a table, a setup, and a small loop that plays a match by calling the
-// definition directly, with the random sources built exactly as the host builds them (engine
-// contract, section 5). The match host itself is not used here.
-import { checkOutcome, createRng, deriveSeed, publicSeedOf } from '@chosen8/engine';
-import type { GameEvent, Move, Outcome, Rng, Seat, SeatSetup, Viewer } from '@chosen8/engine';
-import { refbid } from '../src/index.ts';
-import type { RefbidAction, RefbidEvent, RefbidOptions, RefbidState, RefbidView } from '../src/index.ts';
+// Shared by the refbid tests: a table, a setup with the random sources built exactly as the host
+// builds them (engine contract, section 5), single steps resolved by calling the definition, and
+// whole matches played through the real match host with the property kit's driver.
+import { createRng, deriveSeed, publicSeedOf } from '@chosen8/engine';
+import type { BotDefinition, GameEntry, GameEvent, Move, Outcome, Rng, Seat, SeatSetup, Viewer } from '@chosen8/engine';
+import { playMatch as drive } from '@chosen8/engine-testkit';
+import { refbid, refbidTable } from '../src/index.ts';
+import type { RefbidAction, RefbidEvent, RefbidOptions, RefbidState, RefbidTypes, RefbidView } from '../src/index.ts';
+
+export { deepFreeze } from '@chosen8/engine-testkit';
 
 /** Made-up match seeds. */
 export const SEED_A = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
@@ -75,26 +78,6 @@ export function eventsFor(events: Events, viewer: Viewer): RefbidEvent[] {
     .map((event) => event.data);
 }
 
-/** Freezes a value and everything in it, so that a write throws. */
-export function deepFreeze<T>(value: T): T {
-  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const inner of Object.values(value)) deepFreeze(inner);
-  }
-  return value;
-}
-
-/** A plain-JSON copy with every object's keys in reverse order (engine contract, section 3, rule 4). */
-export function reorderKeys<T>(value: T): T {
-  if (Array.isArray(value)) return value.map((inner: unknown) => reorderKeys(inner)) as T;
-  if (typeof value === 'object' && value !== null) {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value).reverse()) out[key] = reorderKeys((value as Record<string, unknown>)[key]);
-    return out as T;
-  }
-  return value;
-}
-
 /** Decides for a seat from its view: the shape of a bot's `decide`. */
 export type Chooser = (view: RefbidView, seat: Seat, rng: Rng, budgetMs: number) => RefbidAction | null;
 
@@ -107,66 +90,53 @@ export const anyCard: Chooser = (view, _seat, rng) =>
 
 export interface PlayedMatch {
   states: RefbidState[];   // states[n] is the state after n steps
-  events: Events[];        // events[n] are the events of step n + 1
-  outcome: Outcome;
-  rejected: { step: number; seat: Seat; code: string }[];   // answers the schema or `validate` refused
+  events: Events[];        // events[n] are the events of step n + 1, whoever they were for
+  outcome: Outcome;        // the game's ranking of the last state
+  // Answers the host refused and replaced by the default action, each with why: 'SCHEMA' when the
+  // action schema refused it, otherwise the code `validate` gave.
+  rejected: { step: number; seat: Seat; code: string }[];
 }
 
 /**
- * Plays a whole match by calling the definition the way the host does: `setup` once, then for every
- * decision each listed seat's chooser gets that seat's view and its own random source, its answer goes
- * through the action schema and `validate`, and the batch, sorted by seat, is resolved with the step's
- * random source. A refused answer is recorded and the seat falls back to the default action.
- * Every argument handed to the rules is frozen. Throws if the match runs past `maxSteps`.
+ * Plays a whole match through the real match host with the kit's driver: every seat is a bot that
+ * decides with its chooser, from the seat's own view and its own random source. The table is made
+ * from the seats alone (`refbidTable`), so the option `teams` cannot disagree with them; `options`
+ * must say the same. That no rules function changes an argument is the kit's property, checked in
+ * the bots package's properties.test.ts; nothing is frozen here.
  */
 export function playMatch(
   seed: string,
   seats: readonly SeatSetup[],
   options: RefbidOptions,
   chooserOf: (seat: Seat) => Chooser,
-  between: (state: RefbidState) => RefbidState = (state) => state,
 ): PlayedMatch {
-  deepFreeze(seats);
-  deepFreeze(options);
-  const limit = refbid.maxSteps({ seats, options });
-  let state = deepFreeze(start(seed, seats, options));
-  const played: PlayedMatch = { states: [state], events: [], outcome: refbid.outcome(state), rejected: [] };
+  const teams = seats.map((seat) => seat.team);
+  const table = teams.every((team) => team === null)
+    ? refbidTable(options.variant, seats.length)
+    : refbidTable(options.variant, teams.map((team) => team ?? -1));
+  if (table.options.teams !== options.teams) throw new Error('The option teams and the seats disagree.');
+  const bots: Record<string, BotDefinition<RefbidTypes>> = {};
+  for (const { seat } of seats) bots[`seat${seat}`] = { label: `Seat ${seat}`, strength: 0, decide: chooserOf(seat) };
+  const entry: GameEntry<RefbidTypes> = { definition: refbid, bots, standInBot: 'seat0' };
+  const run = drive(entry, { table, seed, bots: seats.map(({ seat }) => `seat${seat}`) });
+  if (run.end.how !== 'finished') throw new Error(`The match did not finish: ${JSON.stringify(run.end)}`);
 
-  for (let done = 0; ; done++) {
-    const decision = refbid.decision(state);
-    if (decision === null) break;
-    if (done >= limit) throw new Error(`The match is still running after maxSteps (${limit}).`);
-
-    const batch: Move<RefbidAction>[] = [];
-    for (const seat of decision.seats) {
-      const view = deepFreeze(refbid.view(state, seat));
-      let action = chooserOf(seat)(view, seat, createRng(deriveSeed(seed, 4, done, seat)), 2000);
-      if (action !== null) {
-        const parsed = refbid.actionSchema['~standard'].validate(action);
-        if (parsed instanceof Promise || parsed.issues !== undefined) {
-          played.rejected.push({ step: done + 1, seat, code: 'SCHEMA' });
-          action = refbid.defaultAction(view, seat);
-        } else {
-          action = parsed.value;
-          const verdict = refbid.validate(view, seat, action);
-          if (!verdict.ok) {
-            played.rejected.push({ step: done + 1, seat, code: verdict.code });
-            action = refbid.defaultAction(view, seat);
-          }
-        }
+  const rejected: PlayedMatch['rejected'] = [];
+  let before = seats.map(() => 0);
+  for (const record of run.steps) {
+    for (const ledger of record.seats) {
+      if (ledger.incidents === before[ledger.seat]!) continue;
+      // The host counted an incident for this seat's answer to the decision this step resolved.
+      const call = run.botCalls.find((made) => made.step === record.step - 1 && made.seat === ledger.seat);
+      const parsed = refbid.actionSchema['~standard'].validate(call?.action);
+      let code = 'SCHEMA';
+      if (!(parsed instanceof Promise) && parsed.issues === undefined) {
+        const verdict = refbid.validate(refbid.view(run.states[record.step - 1]!, ledger.seat), ledger.seat, parsed.value);
+        code = verdict.ok ? 'REFUSED_BY_HOST' : verdict.code;
       }
-      if (action !== null) batch.push({ seat, action });
+      rejected.push({ step: record.step, seat: ledger.seat, code });
     }
-
-    const result = refbid.resolve(state, deepFreeze(batch), createRng(deriveSeed(seed, 3, done + 1)));
-    state = deepFreeze(between(result.state));
-    played.states.push(state);
-    played.events.push(result.events);
-
-    const verdict = checkOutcome(refbid.outcome(state), seats);
-    if (!verdict.ok) throw new Error(`Invalid outcome after step ${done + 1}: ${verdict.code}`);
+    before = record.seats.map((ledger) => ledger.incidents);
   }
-
-  played.outcome = refbid.outcome(state);
-  return played;
+  return { states: run.states, events: run.events, outcome: refbid.outcome(run.states[run.states.length - 1]!), rejected };
 }

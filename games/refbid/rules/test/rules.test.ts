@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { CARDS, refbid } from '../src/index.ts';
 import type { RefbidState, RefbidView } from '../src/index.ts';
 import {
-  SEALED, SEED_A, SEED_B, SEQUENTIAL, anyCard, bidNext, eventsFor, lowest, playMatch, sealedRound, start, step, table, withPrizes,
+  SEALED, SEED_A, SEED_B, SEQUENTIAL, anyCard, bidNext, deepFreeze, eventsFor, lowest, playMatch, sealedRound, start, step, table, withPrizes,
 } from './helpers.ts';
 
 const ALL_CARDS = Array.from({ length: CARDS }, (_, i) => i + 1);
@@ -700,7 +700,7 @@ describe('Facts', () => {
   it('at the end: one plain entry per seat, the prizes adding up to the score, and nothing changed', () => {
     for (const options of [SEALED, SEQUENTIAL]) {
       const match = playMatch(SEED_B, table(5), options, () => anyCard);
-      const end = match.states[match.states.length - 1]!;   // frozen by playMatch
+      const end = deepFreeze(match.states[match.states.length - 1]!);
       const facts = refbid.facts!(end, match.outcome);
       expect(facts).toHaveLength(5);
       expect(JSON.parse(JSON.stringify(facts))).toEqual(facts);

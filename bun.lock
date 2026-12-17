@@ -103,12 +103,18 @@
         "@chosen8/engine": "0.1.0",
         "@chosen8/refbid-rules": "0.1.0",
       },
+      "devDependencies": {
+        "@chosen8/engine-testkit": "0.1.0",
+      },
     },
     "games/refbid/rules": {
       "name": "@chosen8/refbid-rules",
       "version": "0.1.0",
       "dependencies": {
         "@chosen8/engine": "0.1.0",
+      },
+      "devDependencies": {
+        "@chosen8/engine-testkit": "0.1.0",
       },
     },
     "packages/api-client": {
@@ -154,6 +160,10 @@
         "@chosen8/engine": "0.1.0",
         "fast-check": "5.0.0",
         "vitest": "5.1.2",
+      },
+      "devDependencies": {
+        "@chosen8/refbid-bots": "0.1.0",
+        "@chosen8/refbid-rules": "0.1.0",
       },
     },
     "packages/games-registry": {

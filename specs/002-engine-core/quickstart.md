@@ -18,9 +18,10 @@ Expected: all pass. The lifecycle suite lists one named test per path in spec SC
 
 ```bash
 bun run test --filter @chosen8/engine-testkit
+bun run test --filter @chosen8/refbid-bots
 ```
 
-Expected: the kit passes on refbid, and every deliberately broken copy in `packages/engine-testkit/test/broken-games/` fails exactly the property it targets. Each failure message contains a seed, a step and a reproduce command.
+Expected: the kit passes on refbid, in its own tests and in refbid's run of it (`games/refbid/bots/test/properties.test.ts`), and every deliberately broken copy in `packages/engine-testkit/test/broken-games/` fails exactly the property it targets. Each failure message contains a seed, a step and a reproduce command.
 
 ## C. Simulator on both runtimes (Story 4, acceptance check)
 
