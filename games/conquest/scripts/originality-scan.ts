@@ -21,7 +21,7 @@ export const BLOCKLIST_FILE = 'games/conquest/scripts/originality-blocklist.txt'
  * Where player-visible strings, metadata and the registry entry live, relative to the root.
  * Folders are walked; a path that does not exist yet (the registry before 004) is skipped and reported.
  */
-export const SCAN_PATHS: readonly string[] = ['games/conquest', 'apps', 'packages/games-registry', 'README.md'];
+export const SCAN_PATHS: readonly string[] = ['games/conquest', 'games/refbid', 'apps', 'packages/games-registry', 'README.md'];
 
 /** Folders never scanned: installed packages, build output, screenshots. */
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.svelte-kit', '.vite', '.shots', 'test-results']);

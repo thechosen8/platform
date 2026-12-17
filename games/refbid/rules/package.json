@@ -7,6 +7,10 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "test": "vitest run --config ../../../packages/config/vitest.config.ts",
+    "test:bun": "bun test"
+  },
   "dependencies": {
     "@chosen8/engine": "0.1.0"
   }

@@ -112,3 +112,16 @@ jobs:
       - name: Engine tests on Bun
         if: matrix.runtime == 'bun'
         run: bun run --filter @chosen8/engine test:bun
+
+      # The same for the reference game, its bots and the registry: rules run on the server under Bun.
+      - name: Refbid rules tests on Bun
+        if: matrix.runtime == 'bun'
+        run: bun run --filter @chosen8/refbid-rules test:bun
+
+      - name: Refbid bots tests on Bun
+        if: matrix.runtime == 'bun'
+        run: bun run --filter @chosen8/refbid-bots test:bun
+
+      - name: Games registry tests on Bun
+        if: matrix.runtime == 'bun'
+        run: bun run --filter @chosen8/games-registry test:bun

@@ -85,6 +85,18 @@ test('the scan covers player-visible texts, metadata and the game folder, never 
   assert.equal(files.some((f) => f.includes('node_modules')), false);
 });
 
+test('the scan covers the reference game: a blocked term in one of its files is found', () => {
+  const files = scannedFiles();
+  for (const f of ['games/refbid/RULES.md', 'games/refbid/rules/src/index.ts', 'games/refbid/bots/src/heuristic.ts', 'games/refbid/rules/package.json']) {
+    assert.ok(files.includes(f), `${f} is scanned`);
+  }
+  // A made-up blocklist whose one term is a phrase the reference game's rules do use. It is put
+  // together here so that this file, which the scan also reads, does not hold it.
+  const { hits } = scanRepository(parseBlocklist(['# made-up list', ['Prize', 'deck [any case]'].join(' ')].join('\n')));
+  assert.ok(hits.some((h) => h.file === 'games/refbid/RULES.md'), 'a term in games/refbid/RULES.md is a hit');
+  assert.ok(hits.every((h) => h.file.startsWith('games/refbid/')), 'and it is found nowhere else');
+});
+
 test('the repository passes the scan', () => {
   const { hits } = scanRepository();
   assert.deepEqual(hits, []);
