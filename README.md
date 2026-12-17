@@ -15,7 +15,7 @@ CHOSEN8 is a browser game platform where every table seats up to eight players: 
 
 ## Try the demo
 
-Requires Bun 1.4+ and Node.js 24 or newer.
+Requires Bun 1.4+ and Node.js 24.
 
 ```sh
 bun install
@@ -30,7 +30,7 @@ Then open http://127.0.0.1:5180. Press **Play** to lead a guild against seven bo
 |---|---|
 | `bun run test` | All workspace test suites, run sequentially with at most two workers |
 | `bun run typecheck` | TypeScript check of the packages, server and demo |
-| `bun run boundaries` | Import boundary and runtime-global checks (configured in 001 story 2) |
+| `bun run boundaries` | Import boundary and runtime-global checks (configured in 001 story 2). Needs Node.js 24.18.0 or newer, the lowest version declared in `package.json` (`engines`); on an older one the script stops and says so |
 | `bun run sim` | 1,000 bot-only matches and a balance report (`-- --matches N --seed S`; `-- --sweep` compares rule variants) |
 | `bun run demo` | Demo on 127.0.0.1:5180 |
 | `bun run demo:build` | Production build of the demo |
