@@ -176,9 +176,9 @@ export interface ShardDef {
   reach: number | null;
   /** Sector index 0..7 the shard sits in (the Reach, or k for Heartring k). Used for rotation. */
   sector: number;
-  /** X position in -1..1 (map radius = 1, centre = 0). */
+  /** X position in -1..1 (map radius = 1, centre = 0), rounded to 4 decimals. */
   x: number;
-  /** Y position in -1..1 (mathematical orientation: +y is angle 90 degrees). */
+  /** Y position in -1..1 (mathematical orientation: +y is angle 90 degrees), rounded to 4 decimals. */
   y: number;
   /** Ids of linked shards, ascending. Links are symmetric. */
   links: ShardId[];

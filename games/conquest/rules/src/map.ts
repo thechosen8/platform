@@ -97,6 +97,14 @@ export function areLinked(map: MapDef, a: ShardId, b: ShardId): boolean {
   return def !== undefined && def.links.includes(b);
 }
 
+/**
+ * Round a position to 4 decimals. Math.cos and Math.sin may differ in the last digit between
+ * runtimes, and a match state must be identical on all of them. Adding 0 turns -0 into 0.
+ */
+function onGrid(v: number): number {
+  return (Math.round(v * 1e4) + 0) / 1e4;
+}
+
 /** Build the 48-shard map from a seed: baseline layout, identical seeded jitter in every Reach, optional extra link. */
 export function createMap(seed: number): MapDef {
   const rng = createRng(normaliseSeed(seed) ^ 0x5eed0a11);
@@ -130,8 +138,8 @@ export function createMap(seed: number): MapDef {
       side: t.side,
       reach,
       sector,
-      x: r * Math.cos(a),
-      y: r * Math.sin(a),
+      x: onGrid(r * Math.cos(a)),
+      y: onGrid(r * Math.sin(a)),
       links: [],
     };
   };
