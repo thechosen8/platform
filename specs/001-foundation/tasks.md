@@ -71,7 +71,7 @@ description: "Task list for 001-foundation"
 - [x] T019 [US1] Confirm the existing conquest rules and bots suites, `tools/sim` and `apps/demo` build and pass under the new workspace (FR-007); fix only wiring, never behaviour
 - [x] T020 [US1] Write the CI workflow (install with frozen lockfile, typecheck, lint, boundaries, unit tests, then a `runtime: [bun, node]` matrix for integration tests with PostgreSQL and Redis service containers, demo build) in `.github/workflows/ci.yml` (FR-005, FR-006, research R9)
 - [x] T021 [US1] Pin all GitHub Actions by commit SHA in `.github/workflows/ci.yml`
-- [ ] T022 [US1] Push a scratch PR with a failing test, confirm both matrix legs report correctly, then close it and delete the branch
+- [x] T022 [US1] Push a scratch PR with a failing test, confirm both matrix legs report correctly, then close it and delete the branch
 
 **Checkpoint**: User Story 1 is complete: CI is green on `main` for both runtimes.
 
