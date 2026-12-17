@@ -74,7 +74,8 @@ export class Table {
     const started = startHost(tally, { config: this.config, connected: over.connected ?? humans, now: this.now });
     this.h = started.h;
     if (over.acted !== false) {
-      this.h = { ...this.h, seats: this.h.seats.map((s) => (humans.includes(s.seat) ? { ...s, hasActed: true } : s)) };
+      const mark = <T extends { seat: Seat; hasActed: boolean }>(s: T): T => (humans.includes(s.seat) ? { ...s, hasActed: true } : s);
+      this.h = { ...this.h, seats: this.h.seats.map(mark), written: this.h.written.map(mark) };
     }
     this.first = started.effects;
     this.keep(started.effects);

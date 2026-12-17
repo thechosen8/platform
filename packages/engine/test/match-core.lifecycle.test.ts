@@ -100,7 +100,7 @@ describe('host contract section 13, cases 1 to 28', () => {
     const table = awaitingSeat0({ acted: false });
     const effects = table.tick(50_000);
     const order = kinds(effects);
-    expect(of(effects, 'persistLeave')).toEqual([{ t: 'persistLeave', record: { seat: 0, how: 'noShow', step: 0, at: table.now } }]);
+    expect(of(effects, 'persistLeave')).toEqual([{ t: 'persistLeave', record: { seat: 0, how: 'noShow', step: 0, at: table.now, acted: false } }]);
     expect(order.indexOf('persistLeave')).toBeLessThan(order.indexOf('send:seat'));
     expect(sent(effects, 'seat')).toEqual([{ to: 'all', msg: { t: 'seat', seat: { seat: 0, controller: 'bot', connected: true, left: 'noShow' } } }]);
     expect(table.seat(0)).toMatchObject({ controller: 'bot', left: { how: 'noShow', step: 0 } });
@@ -178,7 +178,7 @@ describe('host contract section 13, cases 1 to 28', () => {
     const effects = table.finishStep(100);
     expect(table.h.step).toBe(2);
     expect(table.ledger(2, 0)).toMatchObject({ missed: 2, missedTotal: 2 });
-    expect(of(effects, 'persistLeave')).toEqual([{ t: 'persistLeave', record: { seat: 0, how: 'forfeited', step: 2, at: table.now } }]);
+    expect(of(effects, 'persistLeave')).toEqual([{ t: 'persistLeave', record: { seat: 0, how: 'forfeited', step: 2, at: table.now, acted: true } }]);
     const order = kinds(effects);
     expect(order.indexOf('persistStep')).toBeLessThan(order.indexOf('persistLeave'));
     expect(order.indexOf('persistLeave')).toBeLessThan(order.indexOf('send:step'));
@@ -198,7 +198,7 @@ describe('host contract section 13, cases 1 to 28', () => {
 
     expect(of(table.tick(184_999), 'persistLeave')).toEqual([]);
     const effects = table.tick(185_000);
-    expect(of(effects, 'persistLeave')).toEqual([{ t: 'persistLeave', record: { seat: 0, how: 'forfeited', step: 0, at: opened + 185_000 } }]);
+    expect(of(effects, 'persistLeave')).toEqual([{ t: 'persistLeave', record: { seat: 0, how: 'forfeited', step: 0, at: opened + 185_000, acted: true } }]);
     expect(of(effects, 'runBot').map((e) => [e.seat, e.bot, e.step])).toEqual([[0, 'standin', 0]]);
     expect(table.slot(0)).toMatchObject({ actor: 'bot', timedOut: false, dueAt: opened + 187_000 });
     expect(table.seat(0)).toMatchObject({ controller: 'bot', left: { how: 'forfeited', step: 0, at: opened + 185_000 } });
@@ -556,6 +556,99 @@ describe('host contract section 13, cases 1 to 28', () => {
     expect(again.seats).toEqual(live.seats);
   });
 
+  it('26 restart after the end: a cap ending gives the same result, whatever the last decision had changed', () => {
+    const table = new Table({ clock: { matchCapMs: 51_000 }, settings: { snapshotEvery: 2 } });
+    table.playTo(3);
+    // The last decision: an accepted submission, a bot incident, a timeout, a reclaim. None is written.
+    table.submit(0, 1000);
+    table.tick(2000);
+    table.tick(50_000);
+    table.reclaim(1, 50_500);
+    expect(table.h.seats.map((s) => [s.bankMs, s.incidents])).not.toEqual(table.h.written.map((s) => [s.bankMs, s.incidents]));
+    const effects = table.tick(51_000);
+    const live = of(effects, 'finish')[0]!.result;
+    expect(live.end).toBe('cap');
+    expect(live.seats).toEqual(table.steps[2]!.seats.map((ledger) => ({ ...ledger, left: null })));
+
+    for (const snapshot of table.snapshots) {
+      const resumed = resumeHost(tally, { snapshot, steps: table.steps.filter((s) => s.step > snapshot.step), leaves: table.leaves, now: table.now + 9 });
+      expect(kinds(resumed.effects)).toEqual(['finish']);
+      expect({ ...of(resumed.effects, 'finish')[0]!.result, at: 0 }).toEqual({ ...live, at: 0 });
+    }
+  });
+
+  it('26 restart after the end: all-left with a timeout, a reclaim, a bot incident and a submission in the last decision', () => {
+    const table = new Table({ settings: { snapshotEvery: 2 } });
+    table.playTo(3);
+    table.submit(0, 1000);            // accepted, never resolved
+    table.tick(2000);                 // the bot is late: an incident
+    table.tick(50_000);               // seat 1 runs out of time: bank 0, autopilot
+    table.reclaim(1, 50_500);
+    expect(table.seat(1)).toMatchObject({ bankMs: 0, controller: 'human' });
+    expect(table.seat(2).incidents).toBe(1);
+    table.resign(1, 50_600);
+    const effects = table.resign(0, 50_700);
+    const live = of(effects, 'finish')[0]!.result;
+    expect(live.end).toBe('all-left');
+    // The seats are the ledgers written with step 3 plus the leaves, not what the last decision did to them.
+    expect(live.seats).toEqual(table.steps[2]!.seats.map((ledger) => {
+      const left = table.leaves.find((l) => l.seat === ledger.seat);
+      return left === undefined ? { ...ledger, left: null } : { ...ledger, controller: 'bot', left: { how: left.how, step: 3, at: left.at, acted: true } };
+    }));
+    expect(live.seats[1]!.bankMs).toBe(table.steps[2]!.seats[1]!.bankMs);
+    expect(live.seats[2]!.incidents).toBe(0);
+
+    for (const snapshot of table.snapshots) {
+      const resumed = resumeHost(tally, { snapshot, steps: table.steps.filter((s) => s.step > snapshot.step), leaves: table.leaves, now: table.now + 9 });
+      expect(kinds(resumed.effects)).toEqual(['finish']);
+      expect({ ...of(resumed.effects, 'finish')[0]!.result, at: 0 }).toEqual({ ...live, at: 0 });
+    }
+  });
+
+  it('26 restart after the end: a player who submitted and left before the step resolved has acted', () => {
+    // Nobody has acted before, and no step ever resolves: only the leave record knows of the submission.
+    const table = new Table({ acted: false });
+    expect(replyTo(table.submit(0, 1000), 0)).toEqual({ ok: true });
+    const first = table.resign(0, 1500);
+    expect(of(first, 'persistLeave')[0]!.record).toEqual({ seat: 0, how: 'resigned', step: 0, at: table.now, acted: true });
+    const effects = table.resign(1, 1600);
+    expect(of(effects, 'persistLeave')[0]!.record).toMatchObject({ seat: 1, acted: false });
+    const live = of(effects, 'finish')[0]!.result;
+    expect(live.end).toBe('all-left');
+    expect(live.seats.map((s) => [s.controller, s.hasActed, s.left?.acted ?? null])).toEqual([['bot', true, true], ['bot', false, false], ['bot', false, null]]);
+
+    const resumed = resumeHost(tally, { snapshot: table.snapshots[0]!, steps: [], leaves: table.leaves, now: table.now + 9 });
+    expect(kinds(resumed.effects)).toEqual(['finish']);   // all-left again, not a never-started abort
+    expect({ ...of(resumed.effects, 'finish')[0]!.result, at: 0 }).toEqual({ ...live, at: 0 });
+    expect(resumed.h.seats[0]!.hasActed).toBe(true);
+
+    // Without the submission the same leaves are a match nobody played, live and after a restart.
+    const idle = new Table({ acted: false });
+    idle.resign(0, 1500);
+    const ended = idle.resign(1, 1600);
+    expect(of(ended, 'abort')).toEqual([{ t: 'abort', reason: 'never-started', at: idle.now }]);
+    const again = resumeHost(tally, { snapshot: idle.snapshots[0]!, steps: [], leaves: idle.leaves, now: idle.now + 9 });
+    expect(again.effects).toEqual([{ t: 'abort', reason: 'never-started', at: idle.now + 9 }]);
+  });
+
+  it('26 restart after the end: a forfeit found after the last step is in the result both times', () => {
+    const table = awaitingSeat0({ options: { rounds: 2 } });
+    table.conn(0, false, 5000);
+    table.tick(50_000);
+    table.bot(0, 50_000);
+    const effects = table.finishStep(100);
+    expect(kinds(effects).slice(-7)).toEqual(['persistStep', 'persistLeave', 'send:step', 'send:step', 'send:step', 'send:seat', 'finish']);
+    const live = of(effects, 'finish')[0]!.result;
+    expect(live.end).toBe('complete');
+    expect(table.steps[1]!.seats[0]).toMatchObject({ controller: 'autopilot', missed: 2 });
+    expect(live.seats[0]).toMatchObject({ controller: 'bot', missed: 2, left: { how: 'forfeited', step: 2, acted: true } });
+    expect(live.outcome.placements.find((p) => p.seat === 0)!.place).toBe(3);
+
+    const resumed = resumeHost(tally, { snapshot: table.snapshots[0]!, steps: table.steps, leaves: table.leaves, now: table.now + 9 });
+    expect(kinds(resumed.effects)).toEqual(['finish']);
+    expect({ ...of(resumed.effects, 'finish')[0]!.result, at: 0 }).toEqual({ ...live, at: 0 });
+  });
+
   it('27 clock steps back: an input from the past is handled at the latest time seen', () => {
     const table = new Table();
     const opened = table.opened;
@@ -620,7 +713,8 @@ describe('the host beyond the 28 cases', () => {
     // A late tick opens the first decision at the time it arrives.
     const opened = reduceHost(early.h, { t: 'tick', now: T0 + 5300 }, tally);
     expect(kinds(opened.effects)).toEqual(['send:step', 'send:step', 'send:step', 'runBot', 'schedule']);
-    expect(opened.h).toMatchObject({ phase: 'running', runningSince: T0 + 5300, step: 0 });
+    // The match runs from the planned end of the countdown, whenever the tick came.
+    expect(opened.h).toMatchObject({ phase: 'running', runningSince: T0 + 5000, step: 0 });
     const decision = sent(opened.effects, 'step')[0]!.msg.decision;
     expect(decision).toEqual({
       seats: [0, 1, 2], resolveWhen: 'all', revisable: false, step: 0, openedAt: T0 + 5300,
@@ -932,7 +1026,7 @@ describe('the host beyond the 28 cases', () => {
     table.playTo(5);
     const snapshot = table.snapshots[1]!;
     expect(() => resumeHost(tally, { snapshot, steps: table.steps.filter((s) => s.step > 3), leaves: [], now: table.now })).toThrow(HostError);
-    expect(() => resumeHost(tally, { snapshot, steps: [], leaves: [{ seat: 9, how: 'resigned', step: 1, at: T0 }], now: table.now })).toThrow(HostError);
+    expect(() => resumeHost(tally, { snapshot, steps: [], leaves: [{ seat: 9, how: 'resigned', step: 1, at: T0, acted: true }], now: table.now })).toThrow(HostError);
   });
 
   it('a match restarted in its countdown starts the countdown again', () => {
@@ -945,6 +1039,55 @@ describe('the host beyond the 28 cases', () => {
     expect(hostSync(resumed.h, tally, 0).startsAt).toBe(R + 5000);
     const opened = reduceHost(resumed.h, { t: 'tick', now: R + 5000 }, tally);
     expect(opened.h).toMatchObject({ phase: 'running', runningSince: R + 5000 });
+  });
+
+  it('a late countdown tick does not move the cap, live or after a restart', () => {
+    const table = new Table({ settings: { countdownMs: 5000, snapshotEvery: 5 }, clock: { matchCapMs: 600_000 } });
+    table.feed({ t: 'tick', now: T0 + 5400 });               // 400 ms late
+    expect(table.h).toMatchObject({ phase: 'running', runningSince: T0 + 5000 });
+    expect(table.opened).toBe(T0 + 5400);
+    table.playTo(2);
+    // Restarted from the step-0 snapshot, which was taken in the countdown: the same start.
+    const resumed = resumeHost(tally, { snapshot: table.snapshots[0]!, steps: table.steps, leaves: [], now: T0 + 100_000 });
+    expect(resumed.h.runningSince).toBe(T0 + 5000);
+    expect(of(reduceHost(resumed.h, { t: 'tick', now: T0 + 604_999 }, tally).effects, 'finish')).toEqual([]);
+    expect(of(reduceHost(resumed.h, { t: 'tick', now: T0 + 605_000 }, tally).effects, 'finish')[0]!.result.end).toBe('cap');
+
+    expect(of(table.feed({ t: 'tick', now: T0 + 604_999 }), 'finish')).toEqual([]);
+    const live = of(table.feed({ t: 'tick', now: T0 + 605_000 }), 'finish')[0]!.result;
+    expect(live.end).toBe('cap');
+    const late = resumeHost(tally, { snapshot: table.snapshots[0]!, steps: table.steps, leaves: table.leaves, now: T0 + 605_000 });
+    expect(of(late.effects, 'finish')[0]!.result).toEqual(live);
+  });
+
+  it('a match restarted before its first step starts over, also with no countdown', () => {
+    const table = new Table({ clock: { matchCapMs: 600_000 } });
+    table.submit(0, 1000);
+    const R = T0 + 700_000;                                  // even past the cap of the first start
+    const resumed = resumeHost(tally, { snapshot: table.snapshots[0]!, steps: [], leaves: [], now: R });
+    expect(kinds(resumed.effects)).toEqual(['runBot', 'schedule']);
+    expect(resumed.h).toMatchObject({ phase: 'running', startedAt: R, runningSince: R, step: 0 });
+    expect(resumed.h.open!.openedAt).toBe(R);
+    expect(resumed.h.open!.slots.every((s) => s.answer === null)).toBe(true);
+  });
+
+  it('remembers at most the 32 newest replies of a seat', () => {
+    const table = new Table();
+    const illegal = (seat: number, cmdId: string): unknown => replyTo(table.submit(seat, 100, 77, { cmdId }), seat);
+    expect(illegal(1, 'theirs')).toMatchObject({ code: 'ILLEGAL' });
+    for (let i = 1; i <= 33; i++) expect(illegal(0, `c${i}`)).toMatchObject({ code: 'ILLEGAL' });
+    expect(Object.keys(table.h.replies).length).toBe(33);   // 32 of seat 0 and the one of seat 1
+    expect(JSON.parse(JSON.stringify(table.h.replies))).toEqual(table.h.replies);
+
+    // A recent command is still answered as it was the first time, whatever is sent with it now.
+    expect(replyTo(table.submit(0, 200, 2, { cmdId: 'c33' }), 0)).toMatchObject({ code: 'ILLEGAL' });
+    expect(replyTo(table.submit(0, 200, 2, { cmdId: 'c2' }), 0)).toMatchObject({ code: 'ILLEGAL' });
+    expect(table.slot(0).answer).toBeNull();
+    // Another seat's memory is its own.
+    expect(replyTo(table.submit(1, 200, 2, { cmdId: 'theirs' }), 1)).toMatchObject({ code: 'ILLEGAL' });
+    // The first one is forgotten: sent again it is a new command.
+    expect(replyTo(table.submit(0, 300, 2, { cmdId: 'c1' }), 0)).toEqual({ ok: true });
+    expect(Object.keys(table.h.replies).length).toBe(33);
   });
 
   it('after a restart a player has forfeitOfflineMs to come back, and the cap keeps its start', () => {

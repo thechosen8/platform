@@ -75,6 +75,8 @@ class Watch {
   readonly inputs: HostInput[] = [];
   readonly connected: Seat[];
   finish: MatchResult<Tally> | null = null;
+  aborted: string | null = null;
+  unwrittenAtEnd = false;                      // the last decision changed a ledger that no step wrote
   private replayed: TallyState;                // the state rebuilt from the config and the step records alone
 
   constructor(config: Config, connected: Seat[], now: number) {
@@ -179,6 +181,10 @@ class Watch {
         expect(this.config.seats[effect.record.seat]!.occupant.kind).toBe('human');
         expect(effect.record.step).toBe(this.steps.length);
         this.leaves.push(effect.record);
+        // The record says whether the player had acted by then: what the host knew just before.
+        const acted = (before ?? h).seats[effect.record.seat]!.hasActed;
+        expect(effect.record.acted).toBe(acted);
+        expect(h.seats[effect.record.seat]!.left).toEqual({ how: effect.record.how, step: effect.record.step, at: effect.record.at, acted });
       }
       if (effect.t === 'send' && effect.msg.t === 'seat' && effect.msg.seat.left !== null) {
         const leaver = effect.msg.seat.seat;
@@ -197,16 +203,26 @@ class Watch {
         expect(res.step).toBe(this.steps.length);
         expect(res.facts!.length).toBe(this.config.seats.length);
         expect(res.seats.map((s) => s.left)).toEqual(h.seats.map((s) => s.left));
+        // Section 9: the seats are the ledgers written with the last step, plus the leaves.
+        const lastWritten = this.steps.length > 0 ? this.steps[this.steps.length - 1]!.seats : this.snapshots[0]!.host.written;
+        expect(h.written).toEqual(lastWritten);
+        expect(res.seats).toEqual(lastWritten.map((ledger) => {
+          const left = this.leaves.find((l) => l.seat === ledger.seat);
+          if (left === undefined) return { ...ledger, left: null };
+          return { ...ledger, controller: 'bot', hasActed: ledger.hasActed || left.acted, left: { how: left.how, step: left.step, at: left.at, acted: left.acted } };
+        }));
+        this.unwrittenAtEnd = h.seats.some((s, at) => s.left === null && (s.bankMs !== lastWritten[at]!.bankMs || s.controller !== lastWritten[at]!.controller || s.incidents !== lastWritten[at]!.incidents || s.hasActed !== lastWritten[at]!.hasActed));
         expect(h.phase).toBe('finished');
         if (res.end === 'all-left') {
           expect(humansOf(this.config).every((seat) => h.seats[seat]!.left !== null)).toBe(true);
-          expect(humansOf(this.config).some((seat) => h.seats[seat]!.hasActed)).toBe(true);
+          expect(humansOf(this.config).some((seat) => h.written[seat]!.hasActed || h.seats[seat]!.left!.acted)).toBe(true);
         }
       }
       if (effect.t === 'abort') {
         expect(h.phase).toBe('aborted');
+        this.aborted = effect.reason;
         if (effect.reason === 'never-started') {
-          expect(humansOf(this.config).every((seat) => h.seats[seat]!.left !== null && !h.seats[seat]!.hasActed)).toBe(true);
+          expect(humansOf(this.config).every((seat) => h.seats[seat]!.left !== null && !h.seats[seat]!.left!.acted && !h.written[seat]!.hasActed)).toBe(true);
         }
       }
 
@@ -393,6 +409,40 @@ function runGenerated(index: number): Watch {
   return watch;
 }
 
+/**
+ * Invariant 6, last sentence: from every snapshot of an ended match, `resumeHost` gives the same
+ * `finish` (or `never-started` abort) as the match played straight through, in everything but `at`.
+ */
+function checkResume(watch: Watch, tallies: Map<string, number>): void {
+  const bump = (key: string): void => { tallies.set(key, (tallies.get(key) ?? 0) + 1); };
+  const live = watch.h.end!;
+  for (const snapshot of watch.snapshots) {
+    const stored = { snapshot, steps: watch.steps.filter((s) => s.step > snapshot.step), leaves: watch.leaves, now: watch.h.now + 1 };
+    const resumed = resumeHost(tally, deepFreeze(stored));
+    expect(resumed.h.state).toEqual(watch.h.state);
+    expect(resumed.h.step).toBe(watch.h.step);
+    expect(sent(resumed.effects, 'step')).toEqual([]);
+    for (const effect of resumed.effects) expect(['runBot', 'schedule', 'finish', 'abort']).toContain(effect.t);
+
+    // The cap of a match that never resolved a step is the one ending a restart does not repeat:
+    // such a match starts over (section 11, step 6).
+    const startsOver = live.how === 'cap' && watch.steps.length === 0;
+    if (live.how !== 'aborted' && !startsOver) {
+      expect(kinds(resumed.effects)).toEqual(['finish']);
+      expect({ ...of(resumed.effects, 'finish')[0]!.result, at: 0 }).toEqual({ ...watch.finish!, at: 0 });
+      expect(resumed.h.end).toEqual({ ...live, at: watch.h.now + 1 });
+      bump(`resumed:${live.how}`);
+      if (watch.unwrittenAtEnd) bump(`unwritten:${live.how}`);
+    } else if (startsOver) {
+      expect(of(resumed.effects, 'finish')).toEqual([]);
+      expect(resumed.h.startedAt).toBe(watch.h.now + 1);
+    } else if (live.reason === 'never-started') {
+      expect(resumed.effects).toEqual([{ t: 'abort', reason: 'never-started', at: watch.h.now + 1 }]);
+      bump('resumed:never-started');
+    }
+  }
+}
+
 const SEQUENCES = 240;
 const PER_TEST = 40;
 
@@ -412,12 +462,22 @@ describe('host contract section 13: the 7 invariants on generated input sequence
         const key = end.how === 'aborted' ? `aborted:${end.reason}` : end.how;
         ends.set(key, (ends.get(key) ?? 0) + 1);
         expect(watch.snapshots[0]!.step).toBe(0);
+        try {
+          checkResume(watch, ends);
+        } catch (error) {
+          throw new Error(`resuming generated sequence ${index} (run seed ${RUN_SEED}): ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+        }
       }
     }, 120_000);
   }
 
   it('the sequences reach every ending', () => {
     for (const key of ['complete', 'cap', 'all-left', 'aborted:never-started', 'aborted:game-fault', 'aborted:operator']) {
+      expect([key, ends.get(key) ?? 0]).not.toEqual([key, 0]);
+    }
+    // And the restart check met every ending that gives a result, also with a last decision that
+    // had changed things no step wrote.
+    for (const key of ['resumed:complete', 'resumed:cap', 'resumed:all-left', 'resumed:never-started', 'unwritten:cap', 'unwritten:all-left']) {
       expect([key, ends.get(key) ?? 0]).not.toEqual([key, 0]);
     }
   });
@@ -436,26 +496,6 @@ describe('host contract section 13: the 7 invariants on generated input sequence
         trace.push(JSON.stringify(result.h), JSON.stringify(result.effects));
       }
       expect(trace).toEqual(first.trace.slice(2));
-    }
-  }, 120_000);
-
-  it('a match resumed from any snapshot reaches the same state as the match played through', () => {
-    for (const index of [4, 9, 16, 25, 36, 49, 64, 81, 100, 121]) {
-      const watch = runGenerated(index);
-      for (const snapshot of watch.snapshots) {
-        const stored = { snapshot, steps: watch.steps.filter((s) => s.step > snapshot.step), leaves: watch.leaves, now: watch.h.now + 1 };
-        const resumed = resumeHost(tally, deepFreeze(stored));
-        expect(resumed.h.state).toEqual(watch.h.state);
-        expect(resumed.h.step).toBe(watch.h.step);
-        const live = watch.h.end!;
-        if (live.how === 'complete') {
-          expect(kinds(resumed.effects)).toEqual(['finish']);
-          expect(of(resumed.effects, 'finish')[0]!.result.outcome).toEqual(watch.finish!.outcome);
-          expect(of(resumed.effects, 'finish')[0]!.result.facts).toEqual(watch.finish!.facts);
-        }
-        for (const effect of resumed.effects) expect(['runBot', 'schedule', 'finish', 'abort']).toContain(effect.t);
-        expect(sent(resumed.effects, 'step')).toEqual([]);
-      }
     }
   }, 120_000);
 });
