@@ -13,7 +13,7 @@ function withBoard(state: RefbidState): WithBoard {
 }
 
 /** The view names the leader by reading the first key of that object. */
-export const keyOrder = broken('key-order', 'roundTrip', 'the view depends on the order of an object\'s keys', {
+export const keyOrder = broken('key-order', 'roundTrip', 'the view depends on the order of an object\'s keys', { step: 0, says: /the view of seat 0 differs at \$\.leader: "seat0" against "seat2"/ }, {
   setup: (input) => withBoard(refbid.setup(input)),
   resolve(state, batch, rng) {
     const out = refbid.resolve(state, batch, rng);

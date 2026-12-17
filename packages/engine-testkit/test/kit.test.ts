@@ -4,8 +4,9 @@
 import { describe, expect, it } from 'vitest';
 import { PROPERTIES, checkGameProperties, formatFailure, parseReplay, runGameProperties } from '../src/index.ts';
 import { brokenGames } from './broken-games/index.ts';
-import { refbidEntry, smallConfig } from './tables.ts';
 import { refbidTesting } from '@chosen8/refbid-rules';
+import { readsClock } from './broken-games/reads-clock.ts';
+import { RUN_SEED, refbidEntry, smallConfig } from './tables.ts';
 
 const LONG = 60_000;
 
@@ -36,6 +37,9 @@ describe('the property kit', () => {
       // The report names the game, the table, the seed and the step, and can be reproduced (FR-030).
       const failure = report.failures[0]!;
       expect(failure.property).toBe(game.fails);
+      // The earliest step at which this run shows the fault, and what the kit says it saw.
+      expect(failure.message).toMatch(game.found.says);
+      expect(failure.step).toBe(game.found.step);
       expect(failure.game).toEqual({ id: 'refbid', rulesVersion: 1 });
       expect(smallConfig.tables.map((table) => table.label)).toContain(failure.table);
       expect(failure.seats).toBe(failure.teams.length);
@@ -57,6 +61,21 @@ describe('the property kit', () => {
       await expect(runGameProperties(game.entry, game.testing, smallConfig)).rejects.toThrow(failure.seed);
     }, LONG);
   }
+
+  it('replays the case it is given, whatever the run seed would have played', async () => {
+    // A match seed no match of this run has: the replay must play this one.
+    const seed = RUN_SEED.replace('7e57c0de', 'c0ffee00');
+    const report = await checkGameProperties(readsClock.entry, readsClock.testing, { ...smallConfig, replay: { property: 'determinism', table: 2, seed } });
+    expect(report.failures.map((failure) => [failure.property, failure.tableIndex, failure.table, failure.seed])).toEqual([
+      ['determinism', 2, smallConfig.tables[2]!.label, seed],
+    ]);
+    expect(report.replay).toEqual({ property: 'determinism', table: 2, seed });
+    // The same case of a game that is right passes, and nothing else is looked at.
+    const fine = await checkGameProperties(refbidEntry, refbidTesting, { ...smallConfig, replay: { property: 'determinism', table: 2, seed } });
+    expect(fine.failures).toEqual([]);
+    expect(fine.checked).toMatchObject({ determinism: 1, roundTrip: 0, nonInterference: 0 });
+    await expect(checkGameProperties(refbidEntry, refbidTesting, { ...smallConfig, replay: { property: 'determinism', table: 9, seed } })).rejects.toThrow(/table 9/);
+  }, LONG);
 
   it('checks only the properties it is asked for', async () => {
     const report = await checkGameProperties(refbidEntry, refbidTesting, { ...smallConfig, only: ['placements', 'bots'], matches: 1 });

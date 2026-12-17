@@ -205,6 +205,11 @@ describe('resumeMatch', () => {
     for (const [snapshot, kept] of [[0, 0], [0, 7], [2, 20], [2, 33], [5, 52]] as const) {
       const resumed = resumeMatch(straight, { snapshot: straight.snapshots[snapshot]!, steps: kept });
       expect(resumed.steps.map((record) => record.batch)).toEqual(straight.steps.map((record) => record.batch));
+      // The states after the snapshot are the restarted host's own, rebuilt from the records, not the first run's.
+      const from = straight.snapshots[snapshot]!.step;
+      for (let step = from + 1; step < resumed.states.length; step++) expect(resumed.states[step]).not.toBe(straight.states[step]);
+      expect(resumed.states).toHaveLength(straight.states.length);
+      expect(resumed.events.slice(from)).toEqual(straight.events.slice(from));
       expect(resumed.states.slice(straight.snapshots[snapshot]!.step)).toEqual(straight.states.slice(straight.snapshots[snapshot]!.step));
       expect(resumed.end.how).toBe('finished');
       if (resumed.end.how !== 'finished' || straight.end.how !== 'finished') continue;

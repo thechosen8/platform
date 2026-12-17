@@ -13,17 +13,20 @@ export interface BrokenGame {
   name: string;
   wrong: string;            // the one thing that is wrong, in a sentence
   fails: PropertyName;      // the one property that must catch it
+  found: { step: number; says: RegExp };   // where the kit first sees it in the tests' run, and what it reports
   entry: GameEntry<RefbidTypes>;
   testing: GameTesting<RefbidTypes>;
 }
 
 export function broken(
-  name: string, fails: PropertyName, wrong: string, over: Partial<Rules>, moreBots: Record<string, Bot> = {},
+  name: string, fails: PropertyName, wrong: string, found: BrokenGame['found'], over: Partial<Rules>,
+  moreBots: Record<string, Bot> = {},
 ): BrokenGame {
   return {
     name,
     wrong,
     fails,
+    found,
     entry: {
       definition: { ...refbid, ...over },
       bots: { random: randomBot, heuristic: heuristicBot, ...moreBots },

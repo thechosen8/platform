@@ -6,7 +6,7 @@ import { broken } from './base.ts';
 let seatCount = 0;
 
 /** The first bidder moves on by the remembered number of seats, not by what the state says. */
-export const remembersTable = broken('remembers-table', 'resume', 'resolve reads a module variable that setup wrote', {
+export const remembersTable = broken('remembers-table', 'resume', 'resolve reads a module variable that setup wrote', { step: 8, says: /the state after step 8 differs at \$\.firstBidder: 3 against 0/ }, {
   setup(input) {
     seatCount = input.seats.length;
     return refbid.setup(input);
