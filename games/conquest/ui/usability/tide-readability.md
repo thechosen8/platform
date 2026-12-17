@@ -12,7 +12,7 @@ Show recorded busy guild-against-guild Tides (including ties, Braced battles, Sc
 ## Fixtures
 
 Generate the deterministic busy-Tide set with `extractBusyTides(2027, 40, 5)` from `tools/sim/conquest/busy-tides.ts`:
-- Ranked by guild-against-guild battle count (excluding neutral-only opening turns).
+- Ranked by guild-against-guild battle count (excluding neutral-only opening Tides).
 - Guaranteed coverage of:
   - Peak guild-against-guild battle Tide (≥ 7 guild battles).
   - Busy Bell + Toll Tide with shards left Dim.

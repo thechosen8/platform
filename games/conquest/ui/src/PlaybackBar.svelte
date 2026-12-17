@@ -5,7 +5,7 @@
   import { orderBattles } from './labels.ts';
   import { buildTollSummary } from './playback.ts';
   import Sigil from './Sigil.svelte';
-  import { BELLS, isLastBell, multiplierOf, scoringRule, tollRule } from './rulesText.ts';
+  import { BELLS, isLastBell, multiplierOf, scoringRule, tollOn, tollRule } from './rulesText.ts';
 
   interface Props {
     session: ConquestSession;
@@ -28,9 +28,11 @@
       <p class="kicker caps">{isLastBell(bell.bell) ? 'The Last Bell' : `Bell ${ROMAN[bell.bell - 1]} of ${ROMAN[BELLS - 1]}`}</p>
       <p class="caption bell-cap" aria-live="polite">
         {#if session.bellPhase === 'toll'}
-          <b>The Toll.</b> {tollRule(P)}
-          {#if tollSummary}
-            {tollSummary.caption}
+          {#if tollOn(P)}
+            <b>The Toll.</b> {tollRule(P)}
+            {#if tollSummary}
+              {tollSummary.caption}
+            {/if}
           {/if}
         {:else if session.bellPhase === 'settled' && myScore}
           You scored <b>{myScore.glow} Glow</b> from {myScore.scoringShards} lit shard{myScore.scoringShards === 1 ? '' : 's'}{myScore.dimShards

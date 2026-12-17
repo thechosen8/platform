@@ -15,7 +15,7 @@
   import type { PlaybackStep } from './playback.ts';
   import type { BellForecast, BellPhase } from './types.ts';
   import { battleSentence, shardLabel } from './describe.ts';
-  import { CHIP_FONT, MARKER_R, layoutBattleLabels } from './labels.ts';
+  import { CHIP_FONT, MARKER_BADGE_R, MARKER_R, layoutBattleLabels } from './labels.ts';
   import type { BattleLabelLayout } from './labels.ts';
   import Sigil from './Sigil.svelte';
 
@@ -47,6 +47,8 @@
     selected?: number | null;
     /** Read-only shard spotlight (e.g. from Recap links); never alters orders. */
     highlightShard?: number | null;
+    /** Incremented each time a Recap link is clicked so re-clicking the same shard still scrolls/focuses. */
+    highlightSeq?: number;
     focusDrift?: { from: number; to: number } | null;
     targets?: readonly number[];
     targetKind?: 'drift' | 'rekindle';
@@ -83,6 +85,7 @@
     drifts = [],
     selected = null,
     highlightShard = null,
+    highlightSeq = 0,
     focusDrift = null,
     targets = [],
     targetKind = 'drift',
@@ -270,12 +273,19 @@
   // Small labels grow on a small board so they stay readable on a phone.
   const tagScale = $derived(Math.max(1, Math.min(1.7, 11 / (4.2 * ppu))));
 
-  // Scroll a spotlighted shard (e.g. from a Recap link) into view on narrow screens without mutating orders.
+  // Spotlight a shard (from a Recap link): focus it when interactive, scroll into view on narrow screens only,
+  // and re-trigger when highlightSeq increments (clicking the same link twice).
   $effect(() => {
     const id = highlightShard;
+    void highlightSeq;
     if (id === null || !scroller) return;
     const el = scroller.querySelector<SVGGElement>(`[data-shard-id="${id}"]`);
-    el?.scrollIntoView({ block: 'center', inline: 'center', behavior: still ? 'instant' : 'smooth' });
+    if (!el) return;
+    if (narrow) el.scrollIntoView({ block: 'center', inline: 'center', behavior: still ? 'instant' : 'smooth' });
+    if (interactive) {
+      focusId = id;
+      el.focus({ preventScroll: !narrow });
+    }
   });
 
   // ---------------------------------------------------------------- battle labels
@@ -776,7 +786,15 @@
             {/each}
           {:else}
             <circle class="marker-hit" r={MARKER_R + 1.4} />
-            <circle class="marker-bg" r={MARKER_R} />
+            {#if c.result === 'took'}
+              <!-- Diamond frame for captures so took vs held never depends on colour alone (FR-016) -->
+              <polygon
+                class="marker-bg marker-took"
+                points="0,{fmt(-(MARKER_R + 0.55))} {fmt(MARKER_R + 0.55)},0 0,{fmt(MARKER_R + 0.55)} {fmt(-(MARKER_R + 0.55))},0"
+              />
+            {:else}
+              <circle class="marker-bg" r={MARKER_R} />
+            {/if}
             {#if c.result === 'tie'}
               <text class="marker-tie" y="0.1">=</text>
             {:else if c.winner === null}
@@ -784,8 +802,8 @@
             {:else}
               <Sigil seat={c.winner} size={3.2} />
             {/if}
-            <g class="marker-badge" transform="translate({fmt(MARKER_R * 0.78)} {fmt(-MARKER_R * 0.78)})">
-              <circle class="marker-badge-bg" r="1.75" />
+            <g class="marker-badge" transform="translate({fmt(MARKER_R * 0.72)} {fmt(-MARKER_R * 0.72)})">
+              <circle class="marker-badge-bg" r={MARKER_BADGE_R} />
               <text class="marker-num" y="0.15">{c.index}</text>
             </g>
           {/if}
@@ -1420,7 +1438,7 @@
   .marker-num {
     fill: var(--gold-hi);
     font-family: var(--font-ui);
-    font-size: 2.3px;
+    font-size: 3.0px;
     font-weight: 700;
     text-anchor: middle;
     dominant-baseline: central;

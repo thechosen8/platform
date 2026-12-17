@@ -308,7 +308,7 @@ export function bellRecap(
   const mine = ev.toll.filter((t) => t.owner === me);
   const dimmed = mine.filter((t) => t.dimmed);
   if (mine.length) {
-    const linkedEntries = dimmed.length ? dimmed : mine;
+    const linkedEntries = dimmed.length ? dimmed : mine.length <= 4 ? mine : [];
     const links = linkedEntries.map((t) => linkOf(map, t.shard, me));
     out.push({
       tone: dimmed.length ? 'loss' : 'info',

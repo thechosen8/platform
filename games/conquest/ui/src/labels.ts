@@ -45,9 +45,10 @@ const PAD = 2.1;
 const SIG = 5.0;
 const GAP = 0.9;
 const CHAR = CHIP_FONT * 0.42;
-/** Marker radius (unscaled); badge also holds a small index tag on its top-right. */
+/** Marker radius (unscaled); badge sits at top-right rim and is enclosed by MARKER_COLLISION_R. */
 export const MARKER_R = 3.0;
-const MARKER_PAD = 1.2;
+export const MARKER_BADGE_R = 2.1;
+export const MARKER_COLLISION_R = MARKER_R + 2.3;
 
 const textW = (t: string): number => t.length * CHAR;
 
@@ -173,20 +174,23 @@ export function layoutBattleLabels(geom: BoardGeom, battles: readonly BattleEven
   const markerCircleOf = (b: BattleEvent): { p: { x: number; y: number }; circle: Circle } => {
     const s = geom.shards[b.shard] as ShardGeom;
     const p = markerPos(s);
-    return { p, circle: { x: p.x, y: p.y, r: (MARKER_R + MARKER_PAD) * o.scale } };
+    return { p, circle: { x: p.x, y: p.y, r: MARKER_COLLISION_R * o.scale } };
   };
 
-  const demoteToMarker = (b: BattleEvent): void => {
-    const { p, circle } = markerCircleOf(b);
-    markers.push(circle);
-    markerLayouts.push({ ...base(b), full: false, x: p.x, y: p.y, leader: null });
-    // If an already-placed full label overlaps this newly added marker, demote it too (fixed-point).
-    for (let i = placedFull.length - 1; i >= 0; i--) {
-      const item = placedFull[i]!;
-      if (rectHitsCircle(item.rect, circle)) {
-        placedFull.splice(i, 1);
-        demoteToMarker(item.layout.battle);
+  const demoteToMarker = (initial: BattleEvent): void => {
+    const queue: BattleEvent[] = [initial];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      const { p, circle } = markerCircleOf(cur);
+      markers.push(circle);
+      markerLayouts.push({ ...base(cur), full: false, x: p.x, y: p.y, leader: null });
+      const keep: typeof placedFull = [];
+      for (const item of placedFull) {
+        if (rectHitsCircle(item.rect, circle)) queue.push(item.layout.battle);
+        else keep.push(item);
       }
+      placedFull.length = 0;
+      placedFull.push(...keep);
     }
   };
 

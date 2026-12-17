@@ -172,25 +172,37 @@ describe('Tide recap, battle explanations, Dim/Toll and Tailwind accessibility (
       ],
     };
     const events: TideEvent[] = [
+      {
+        type: 'clash',
+        step: 'clash',
+        a: { seat: 0, from: 0, to: 1, sent: 4, survivors: 2 },
+        b: { seat: 1, from: 1, to: 0, sent: 2, survivors: 0 },
+      },
       capture,
       { type: 'scatter', step: 'scatter', shard: 0, lost: 2, sparksAfter: 8 },
       { type: 'scatter', step: 'scatter', shard: 6, lost: 1, sparksAfter: 8 }, // owned by seat 1, not seat 0
+      { type: 'adrift', step: 'status', seat: 0 },
     ];
     const lines = recapFor(state.map, events, 0, state.shards);
-    assert.equal(lines.length, 2);
+    assert.equal(lines.length, 4);
+    const clashLine = lines.find((l) => /met /.test(l.text));
+    assert.deepEqual(clashLine?.shards?.map((s) => s.id), [0, 1], 'clash line must link both from and to shards');
     const took = lines.find((l) => l.text.startsWith('You took'));
     assert.equal(took?.shard, 1);
     assert.deepEqual(took?.shards?.map((s) => s.id), [1]);
     const scatter = lines.find((l) => l.text.startsWith('Scatter'));
     assert.equal(scatter?.shard, 0);
     assert.ok(/2 sparks lost/.test(scatter?.text ?? ''));
+    const adriftLine = lines.find((l) => /Adrift/.test(l.text));
+    assert.ok(adriftLine?.text.includes('Adrift'));
   });
 
-  it('links every Dim, unlit-Reach, and Toll shard in bellRecap and counts Dim separately from lit (T071, T072, Findings 9 & 14)', () => {
+  it('links every Dim, unlit-Reach, and Toll shard in bellRecap and counts Dim separately from lit (T071, T072, Findings 9, 10 & 14)', async () => {
     const state = createMatch(12);
-    // Give seat 0 shards 0..4 (complete Reach 0), with shard 2 pre-Dim (0 sparks) and shards 0 & 1 dimmed by Toll.
+    // Give seat 0 shards 0..4 (complete Reach 0) plus shard 6 (in Reach 1, also pre-Dim to verify Reach filter!),
+    // with shard 2 pre-Dim (0 sparks) and shards 0 & 1 dimmed by Toll.
     const shardsAfter = state.shards.map((s, id) => {
-      if (id === 0 || id === 1 || id === 2) return { owner: 0, sparks: 0 };
+      if (id === 0 || id === 1 || id === 2 || id === 6) return { owner: 0, sparks: 0 };
       if (id === 3 || id === 4) return { owner: 0, sparks: 2 };
       return s;
     });
@@ -230,19 +242,79 @@ describe('Tide recap, battle explanations, Dim/Toll and Tailwind accessibility (
     const scoreLine = recap.find((l) => l.text.startsWith('Bell 1:'));
     assert.ok(scoreLine?.text.includes('4 lit shards'), scoreLine?.text);
     const dimLine = recap.find((l) => /Dim and scored nothing/.test(l.text));
-    assert.deepEqual(dimLine?.shards?.map((s) => s.id), [2]);
+    assert.deepEqual(dimLine?.shards?.map((s) => s.id), [2, 6]);
     const unlitLine = recap.find((l) => /Dim shard cost its/.test(l.text));
-    assert.deepEqual(unlitLine?.shards?.map((s) => s.id), [2]);
+    assert.deepEqual(unlitLine?.shards?.map((s) => s.id), [2], 'unlit-Reach line must only link Dim shards in that Reach');
     const tollLine = recap.find((l) => /The Toll took/.test(l.text));
     assert.deepEqual(tollLine?.shards?.map((s) => s.id), [0, 1]);
 
-    const summary = buildTollSummary(state.map, bell, 0);
-    assert.equal(summary.paid, 3);
+    // buildTollSummary must filter strictly by `me` (ignoring other seats' toll entries).
+    const multiSeatBell: BellEvent = {
+      ...bell,
+      toll: [
+        ...bell.toll,
+        { shard: 10, owner: 1, sparksBefore: 2, lost: 1, sparksAfter: 1, dimmed: false },
+      ],
+    };
+    const summary = buildTollSummary(state.map, multiSeatBell, 0);
+    assert.equal(summary.paid, 3, 'buildTollSummary must ignore seat 1 entries when me=0');
     assert.deepEqual(summary.dimmedShards, [0, 1]);
     assert.ok(/You give 3 sparks to the Toll/.test(summary.caption));
 
-    const zeroSummary = buildTollSummary(state.map, { ...bell, toll: [] }, 0);
+    const zeroSummary = buildTollSummary(state.map, { ...bell, toll: [{ shard: 10, owner: 1, sparksBefore: 2, lost: 1, sparksAfter: 1, dimmed: false }] }, 0);
     assert.equal(zeroSummary.caption, 'None of your shards paid the Toll.');
+
+    // When Toll is off in RuleParams, PlaybackBar must not show the Toll caption (Finding 10).
+    const noTollParams = { ...DEFAULT_PARAMS, bellTollAmount: 0 };
+    const noTollHtml = await renderComponent('PlaybackBar', {
+      session: {
+        mode: 'play',
+        me: 0,
+        viewSeat: 0,
+        state: { ...state, params: noTollParams },
+        phase: 'bell',
+        orders: emptyOrders(),
+        selected: null,
+        focusDrift: null,
+        notice: null,
+        speed: 1,
+        paused: false,
+        held: false,
+        reduced: false,
+        steps: [],
+        stepIndex: 0,
+        step: null,
+        chips: [],
+        bell: { ...bell, toll: [] },
+        bellPhase: 'toll',
+        bellDone: false,
+        rules: noTollParams,
+        tideNumber: 2,
+        plan: null,
+        adrift: false,
+        bellAhead: null,
+        income: null,
+        bellForecast: [],
+        deselect: () => undefined,
+        kindle: () => undefined,
+        canKindle: () => false,
+        toggleBrace: () => undefined,
+        driftBy: () => undefined,
+        canDrift: () => false,
+        removeDrift: () => undefined,
+        removeKindle: () => undefined,
+        removeBrace: () => undefined,
+        clearOrders: () => undefined,
+        suggest: () => undefined,
+        lockIn: () => undefined,
+        setSpeed: () => undefined,
+        togglePause: () => undefined,
+        nextStep: () => undefined,
+        skip: () => undefined,
+        continueAfterBell: () => undefined,
+      },
+    });
+    assert.equal(noTollHtml.includes('paid the Toll'), false, 'PlaybackBar must hide Toll caption when Toll is off');
   });
 
   it('renders Recap shard links with exact shard IDs and renders Tailwind note only when catchUp > 0 (Findings 2 & 14)', async () => {

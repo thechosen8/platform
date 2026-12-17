@@ -689,20 +689,19 @@ async function desktop(browser: Browser): Promise<void> {
   await close.click();
   await phase(page, 'plan', 30000);
 
-  // Recap shard link must spotlight the shard without planning any order (Finding 2).
+  // Recap shard link must exist and spotlight its shard without planning any order (Findings 2 & 4).
   const recapLink = page.locator('[data-recap-shard]').first();
-  if ((await recapLink.count()) > 0) {
-    const recapTarget = await recapLink.getAttribute('data-recap-shard');
-    await shard(page, 0).click();
-    const ordersBefore = await page.locator('ul[aria-label="Planned orders"] li:has(button)').count();
-    await recapLink.click();
-    const ordersAfter = await page.locator('ul[aria-label="Planned orders"] li:has(button)').count();
-    if (ordersAfter !== ordersBefore) throw new Error(`desktop: clicking a Recap link changed planned orders (${ordersBefore} -> ${ordersAfter})`);
-    const lit = await page.getAttribute(`.match .map [data-shard-id="${recapTarget}"]`, 'data-highlighted');
-    if (lit !== 'true') throw new Error(`desktop: Recap link did not spotlight shard ${recapTarget}`);
-    await page.getByRole('button', { name: 'Done' }).click();
-    log(`desktop Recap link: spotlighted shard ${recapTarget} without modifying orders`);
-  }
+  if ((await recapLink.count()) === 0) throw new Error('desktop: expected at least one Recap shard link after Tide 1 battle');
+  const recapTarget = await recapLink.getAttribute('data-recap-shard');
+  await shard(page, 0).click();
+  const ordersBefore = await page.locator('ul[aria-label="Planned orders"] li:has(button)').count();
+  await recapLink.click();
+  const ordersAfter = await page.locator('ul[aria-label="Planned orders"] li:has(button)').count();
+  if (ordersAfter !== ordersBefore) throw new Error(`desktop: clicking a Recap link changed planned orders (${ordersBefore} -> ${ordersAfter})`);
+  const lit = await page.getAttribute(`.match .map [data-shard-id="${recapTarget}"]`, 'data-highlighted');
+  if (lit !== 'true') throw new Error(`desktop: Recap link did not spotlight shard ${recapTarget}`);
+  await page.getByRole('button', { name: 'Done' }).click();
+  log(`desktop Recap link: spotlighted shard ${recapTarget} without modifying orders`);
 
   // Tide 2: manual orders again, then watch the first Bell.
   const t2 = await manualOrders(page, 1);
@@ -729,6 +728,25 @@ async function desktop(browser: Browser): Promise<void> {
   log('toll caption:', tollCaption);
   await page.getByRole('button', { name: 'Continue' }).click({ timeout: 15000 });
   await phase(page, 'plan', 10000);
+  // Tide 3 (non-Bell Tide right after Bell 1's Toll): Dim shards must still be marked as scoring nothing (T071 / Finding 9),
+  // and clicking multiple distinct Recap shard links/pills must each spotlight their own shard (Finding 5).
+  const postTollDim = await page.locator('[data-forecast="dim"]').count();
+  if (postTollDim === 0) throw new Error('desktop Tide 3 (non-Bell): expected Dim shards from Bell 1 Toll to show data-forecast="dim"');
+  const recapButtons = page.locator('[data-recap-shard]');
+  const recapCount = await recapButtons.count();
+  if (recapCount < 2) throw new Error(`desktop Tide 3: expected >= 2 Recap shard links after Bell 1 Toll, found ${recapCount}`);
+  const seenTargets = new Set<string>();
+  for (let i = 0; i < Math.min(recapCount, 3); i++) {
+    const btn = recapButtons.nth(i);
+    const tid = await btn.getAttribute('data-recap-shard');
+    if (!tid) continue;
+    await btn.click();
+    const hl = await page.getAttribute(`.match .map [data-shard-id="${tid}"]`, 'data-highlighted');
+    if (hl !== 'true') throw new Error(`desktop Tide 3: Recap button ${i} did not spotlight shard ${tid}`);
+    seenTargets.add(tid);
+  }
+  if (seenTargets.size < 2) throw new Error(`desktop Tide 3: expected Recap buttons to spotlight distinct shards, saw ${[...seenTargets].join(',')}`);
+  log(`desktop Tide 3 (non-Bell): ${postTollDim} Dim shard(s) marked, ${seenTargets.size} distinct Recap shard links verified`);
 
   // Tides 3 to the one before last with Suggest at double speed; stop before the last Bell to capture it.
   const last = Number(((await page.textContent('.top .tide .of')) ?? '').replace(/\D+/g, ''));
@@ -870,25 +888,31 @@ async function phone(browser: Browser): Promise<void> {
   await page.screenshot({ path: join(shots, '06-phone-planning.png') });
 
   // On a phone, battle labels and numbered markers on the map are non-interactive visual indicators
-  // (T037 / FR-013); probe real behaviour: tapping a map label must NOT open a battle note, and
-  // the "All battles" list must contain one numbered entry per battle in exact marker order.
+  // (T037 / FR-013); probe real behaviour: while playback is live, tapping a map label must NOT open
+  // a battle note, and the battle list entry n must match the battle under marker n (Finding 3).
   await page.getByRole('button', { name: 'Lock in' }).click();
   await page.waitForSelector('.match .map [data-battle-shard]', { timeout: 20000 });
+  if ((await phaseNow(page)) !== 'playback') throw new Error('phone: playback already ended before probing map battle label tap');
   const mapChips = await page.$$eval('.match .map [data-battle-shard]', (els) =>
-    els.map((e) => ({
-      shard: Number(e.getAttribute('data-battle-shard')),
-      kind: e.getAttribute('data-chip'),
-      index: Number(e.getAttribute('data-battle-index')),
-    })),
+    els.map((e) => {
+      const sid = Number(e.getAttribute('data-battle-shard'));
+      const shardEl = document.querySelector(`.match .map [data-shard-id="${sid}"]`);
+      return {
+        shard: sid,
+        kind: e.getAttribute('data-chip'),
+        index: Number(e.getAttribute('data-battle-index')),
+        shardLabel: shardEl?.getAttribute('aria-label') ?? '',
+      };
+    }),
   );
-  // Probe real tap behaviour on the first map battle label while playback is live.
+  // Probe real tap behaviour on the first map battle label while playback is still live.
   await page.locator('.match .map [data-battle-shard]').first().tap({ force: true });
   if ((await page.locator('[data-battle-note]').count()) > 0) {
     throw new Error('phone: tapping a map battle label opened a battle note (must be non-interactive at phone width)');
   }
   const full = mapChips.filter((c) => c.kind === 'full').length;
   const markers = mapChips.filter((c) => c.kind === 'marker').length;
-  log(`phone battle labels: ${full} full (the player's battles), ${markers} numbered markers (tap probed: opens nothing)`);
+  log(`phone battle labels: ${full} full (the player's battles), ${markers} numbered markers (live tap probed: opens nothing)`);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: join(shots, '10-phone-playback.png') });
   // Open the battle list (during playback or the persistent Last Tide battles list once playback finishes).
@@ -898,13 +922,22 @@ async function phone(browser: Browser): Promise<void> {
   if (items.length !== mapChips.length) {
     throw new Error(`phone: battle list has ${items.length} entries, expected ${mapChips.length} to match map labels`);
   }
+  const sortedChips = [...mapChips].sort((a, b) => a.index - b.index);
   for (let i = 0; i < items.length; i++) {
-    const wantPrefix = `${i + 1}.`;
-    if (!items[i]?.trim().startsWith(wantPrefix)) {
-      throw new Error(`phone: battle list entry ${i} ("${items[i]?.trim()}") does not start with "${wantPrefix}"`);
+    const raw = items[i]?.trim() ?? '';
+    const m = /^(\d+)\.\s+(.+)$/.exec(raw);
+    if (!m || Number(m[1]) !== i + 1) {
+      throw new Error(`phone: battle list entry ${i} ("${raw}") does not have exact index "${i + 1}."`);
+    }
+    const chip = sortedChips[i]!;
+    if (chip.index !== i + 1) throw new Error(`phone: map chip ${i} has index ${chip.index}, expected ${i + 1}`);
+    // Verify entry n refers to the shard under marker n (role name appears in both shard aria-label and battle sentence).
+    const roleMatch = /(Haven|Left wing|Right wing|Hearth|Gate|Heartring)/.exec(chip.shardLabel);
+    if (roleMatch && !m[2]!.includes(roleMatch[1]!)) {
+      throw new Error(`phone: battle list entry ${i + 1} ("${m[2]}") does not match shard ${chip.shard} (${roleMatch[1]}) under marker ${chip.index}`);
     }
   }
-  log(`phone battle list: ${items.length} numbered entries verified 1..${items.length} (first: "${items[0]?.trim()}")`);
+  log(`phone battle list: ${items.length} entries verified 1..${items.length} matching map markers (first: "${items[0]?.trim()}")`);
   await page.screenshot({ path: join(shots, '12-phone-battle.png') });
   await page.getByRole('button', { name: 'Skip' }).click().catch(() => undefined);
   await page.waitForFunction(() => document.querySelector('.match')?.getAttribute('data-phase') !== 'playback', null, { timeout: 30000 });

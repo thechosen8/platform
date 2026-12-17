@@ -202,10 +202,12 @@ try {
         `playback: tapping sub-${MIN}px battle ${firstSmall.kind} on shard ${firstSmall.shard} (${firstSmall.w.toFixed(1)}x${firstSmall.h.toFixed(1)} px) opened a battle note`,
       );
     }
+    log(
+      `battle labels on map (360 px): ${chipInfo.length} total, real tap on sub-${MIN}px label (shard ${firstSmall.shard}) opened no note (All battles list provides >= ${MIN} px targets)`,
+    );
+  } else {
+    log(`battle labels on map (360 px): ${chipInfo.length} total, all >= ${MIN} px`);
   }
-  log(
-    `battle labels on map (360 px): ${chipInfo.length} total, real tap on sub-${MIN}px label opened no note (All battles list provides >= ${MIN} px targets)`,
-  );
   const allBattles = page.locator('details.all > summary').first();
   if ((await allBattles.count()) > 0) {
     await allBattles.tap({ timeout: 2500 });

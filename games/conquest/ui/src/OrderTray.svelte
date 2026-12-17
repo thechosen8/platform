@@ -60,7 +60,7 @@
   {/if}
   <div class="editor">
     {#if session.adrift}
-      <p class="adrift"><b>You are Adrift:</b> all your shards are out. Tap a highlighted shard to Rekindle your {rekindleSparks(session.rules)} sparks there.</p>
+      <p class="adrift"><b>You are Adrift:</b> you hold no shard. Tap a highlighted shard to Rekindle your {rekindleSparks(session.rules)} sparks there.</p>
       {#if session.orders.rekindle}
         <p class="sel-title">Rekindle on {name(session.orders.rekindle.shard)}</p>
       {/if}
