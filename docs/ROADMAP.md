@@ -67,6 +67,7 @@ Two things set the pace more than the number of agents: the engine contract, whi
 | 007 FR-028 | Which privacy laws the operator must follow | None: blocks the privacy policy |
 | 008 | The names Lanternreach and CHOSEN8 need a trademark check before public launch | Working titles |
 | 008 | A casual mode with the Tailwind and the double final Bell switched on | Not offered |
+| 008 FR-027, [#2](https://github.com/thechosen8/platform/issues/2) | How to judge that early play matters: with evened bots the Bell 2 rank correlation is 0.11 against a floor of 0.2 | Bots stay evened, no rule change, the acceptance task stays open |
 | 008, [#17](https://github.com/thechosen8/platform/issues/17) | An original sound layer and opening theme for Lanternreach (a contributor's proposal) | Not built |
 | 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | Leavers in the same step share a place | They share it |
 | 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | A match cancelled by an operator or stopped by a game error mid-match ends without a result | No result, no rating change |
