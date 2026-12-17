@@ -1,4 +1,3 @@
-import { connect, createServer, type Socket } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   freshAddress,
@@ -15,6 +14,7 @@ import {
   waitForMails,
   type AccountsServer,
 } from '../helpers/accounts-server.ts';
+import { relayTo, untilCounting } from '../helpers/redis-relay.ts';
 
 // T031: what must not be learned and what must not be tried without end (spec FR-010, FR-011).
 // Sign-up and reset requests answer the same for an address with an account and one without; the
@@ -46,43 +46,6 @@ async function takeAsLong(one: () => Promise<number>, other: () => Promise<numbe
     if ((gaps.at(-1) ?? Infinity) < 100) return;
   }
   expect(Math.min(...gaps), 'the gap between the two kinds of request, in ms').toBeLessThan(100);
-}
-
-/**
- * A relay to the Redis at `target` on a loopback port of its own. Closing it ends every connection
- * through it and takes no new one: for the server that uses it, Redis has gone away.
- */
-async function relayTo(target: string): Promise<{ url: string; close(): Promise<void> }> {
-  const { hostname, port } = new URL(target);
-  const sockets = new Set<Socket>();
-  const server = createServer((client) => {
-    const upstream = connect(Number(port || 6379), hostname);
-    for (const socket of [client, upstream]) {
-      sockets.add(socket);
-      socket.on('error', () => {});
-      socket.on('close', () => sockets.delete(socket));
-    }
-    client.pipe(upstream);
-    upstream.pipe(client);
-    client.on('close', () => upstream.destroy());
-    upstream.on('close', () => client.destroy());
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
-  });
-  const address = server.address();
-  if (typeof address !== 'object' || address === null) throw new Error('no port for the relay');
-  let closed = false;
-  return {
-    url: `redis://127.0.0.1:${address.port}`,
-    close: async () => {
-      if (closed) return;
-      closed = true;
-      for (const socket of sockets) socket.destroy();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
 }
 
 /** What of an answer a client can see, apart from its date. */
@@ -655,6 +618,8 @@ for (const runtime of selectedRuntimes()) {
       // The server reaches Redis through a relay in this process, which the test can close.
       redis = await relayTo(process.env['REDIS_URL'] ?? '');
       app = await startAccountsServer(runtime, { REDIS_URL: redis.url });
+      // Wait for the server's first connection through the relay, so a 503 below comes from the relay being closed.
+      await untilCounting(() => app.request('/api/handles/warm-up/available', { headers: { 'x-forwarded-for': freshAddress() } }));
     }, 60_000);
 
     afterAll(async () => {

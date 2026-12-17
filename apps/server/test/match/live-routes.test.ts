@@ -12,6 +12,7 @@ import type { RoomDirectory } from '../../src/match/directory.ts';
 import type { AppEnv } from '../../src/middleware/session.ts';
 import { matchRoutes } from '../../src/routes/matches.ts';
 import { roomRoutes } from '../../src/routes/rooms.ts';
+import { MAX_SOCKETS_PER_MATCH, OpenSockets } from '../../src/ws/match-gateway.ts';
 
 // Review of PR #48, findings 2 to 4: the room and connect routes over a fake limiter, fake storage
 // and a fake manager. Identities, addresses and tickets are made up.
@@ -56,7 +57,7 @@ class FakeLimiter {
   } as unknown as RateLimiter;
 }
 
-function setup(options: { create?: RoomManager['create']; sessionEndsAt?: number | null; address?: string | null } = {}) {
+function setup(options: { create?: RoomManager['create']; sessionEndsAt?: number | null; address?: string | null; open?: OpenSockets } = {}) {
   const limits = new FakeLimiter();
   const issued: TicketHolder[] = [];
   const lines: string[] = [];
@@ -99,7 +100,7 @@ function setup(options: { create?: RoomManager['create']; sessionEndsAt?: number
       await next();
     })
     .route('/api/rooms', roomRoutes(live, log))
-    .route('/api/matches', matchRoutes(live, log));
+    .route('/api/matches', matchRoutes(live, log, options.open));
   return { app, limits, issued, lines };
 }
 
@@ -176,5 +177,21 @@ describe('connect (findings 2 and 3)', () => {
     const response = await connect(gone.app);
     expect(response.status).toBe(401);
     expect(gone.issued).toEqual([]);
+  });
+
+  it(`answers 429 with Retry-After to an identity that already has ${MAX_SOCKETS_PER_MATCH} sockets to the match`, async () => {
+    const open = new OpenSockets({ lookup: async () => T0 + 3_600_000, now: () => T0, log: () => undefined });
+    const holder: TicketHolder = { userId: SESSION.userId, handle: 'fixture-one', matchId: MATCH, sessionId: SESSION.sessionId, sessionEndsAt: T0 + 3_600_000 };
+    const t = setup({ open });
+    for (let i = 0; i < MAX_SOCKETS_PER_MATCH - 1; i += 1) open.reserve(holder);
+    expect((await connect(t.app)).status).toBe(200);
+    const last = open.reserve(holder)!;
+    const full = await connect(t.app);
+    expect(full.status).toBe(429);
+    expect(full.headers.get('retry-after')).toBe('1');
+    expect(((await full.json()) as { code: string }).code).toBe('RATE_LIMITED');
+    expect(t.issued).toHaveLength(1);
+    open.release(last);
+    expect((await connect(t.app)).status).toBe(200);
   });
 });

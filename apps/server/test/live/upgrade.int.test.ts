@@ -226,9 +226,11 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('the match socket on %s 
     expect(both.map((answer) => answer.status).sort()).toEqual([101, 401]);
   });
 
-  it(`refuses an identity's 6th socket to one match with 429 before the upgrade, and lets it in once one closes`, async () => {
+  it(`refuses an identity's 6th socket to one match with 429 at connect and before the upgrade, and lets it in once one closes`, async () => {
     // Review of PR #48, finding 3.
     const player = await server.player();
+    // A ticket taken while the identity still had room, used once it has none.
+    const sixth = await ticketFor(player);
     const clients: ScriptedClient[] = [];
     for (let i = 0; i < 5; i += 1) {
       const client = await ScriptedClient.open(server, player, matchId);
@@ -236,7 +238,12 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('the match socket on %s 
       await client.waitFor('lobby.state');
       clients.push(client);
     }
-    const sixth = await ticketFor(player);
+    // `connect` already says so (contract section 1)...
+    const full = await server.connect(player, matchId);
+    expect(full.status).toBe(429);
+    expect(full.headers.get('retry-after')).toBe('1');
+    expect(((await full.json()) as { code: string }).code).toBe('RATE_LIMITED');
+    // ...and the upgrade counts again.
     const refused = await rawUpgrade(sixth.url, { origin: server.webOrigin, 'sec-websocket-protocol': protocols(sixth.ticket) });
     expect(refused.status).toBe(429);
     expect(refused.headers['sec-websocket-protocol']).toBeUndefined();

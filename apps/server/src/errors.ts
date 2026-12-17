@@ -33,6 +33,21 @@ export const ERRORS = {
   /** The library's own code for a guest sign-in from a request that has a session. */
   ALREADY_SIGNED_IN: { status: 409, message: 'This browser already has a session.' },
   UNPROCESSABLE: { status: 422, message: 'The request could not be processed.' },
+  // The guest upgrade and the profile settings (tasks T043, T049; contracts/http-api.md section 2).
+  // The sign-up codes are the wrapper's in `packages/platform`; the upgrade answers with the same.
+  PASSWORD_TOO_SHORT: { status: 400, message: 'The password must have at least 8 characters.' },
+  PASSWORD_TOO_LONG: { status: 400, message: 'The password must have at most 128 characters.' },
+  /** An account asked to be upgraded: only a guest is. */
+  NOT_A_GUEST: { status: 403, message: 'This is an account already.' },
+  /** The address of an upgrade belongs to another identity; nothing of either is changed (FR-019). */
+  UPGRADE_CONFLICT: { status: 409, message: 'That email address belongs to an existing account. Sign in to it, or use another address.' },
+  HANDLE_TAKEN: { status: 409, message: 'That handle is taken. Choose another one.' },
+  HANDLE_INVALID: { status: 422, message: 'A handle has 3 to 20 letters, digits, underscores or hyphens and starts with a letter. Some names are not available.' },
+  DISPLAY_NAME_INVALID: { status: 422, message: 'A display name has 1 to 32 characters, without control characters.' },
+  AGE_NOT_CONFIRMED: { status: 422, message: 'Confirm your age to create an account.' },
+  TERMS_NOT_ACCEPTED: { status: 422, message: 'Accept the current terms and privacy policy.' },
+  /** A handle changed less than 30 days ago (FR-021); the answer carries `allowedAt`. */
+  HANDLE_CHANGE_TOO_SOON: { status: 429, message: 'Your handle was changed less than 30 days ago.' },
   RATE_LIMITED: { status: 429, message: 'Too many attempts. Try again later.' },
   INTERNAL: { status: 500, message: 'Something went wrong. Try again.' },
   /** A limit could not be counted (the store is down), so the request is refused (research.md D8). */

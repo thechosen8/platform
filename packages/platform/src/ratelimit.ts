@@ -27,6 +27,9 @@ export type LimitName =
   | 'resetRequestAccount'
   | 'verificationResend'
   | 'upgrade'
+  | 'upgradeRefusedHourly'
+  | 'handleAvailability'
+  | 'profileChange'
   | 'roomCreation'
   | 'codeLookup'
   | 'matchConnect';
@@ -60,8 +63,25 @@ export const DEFAULT_LIMITS: Readonly<Record<LimitName, RateLimit>> = {
   resetRequestAccount: { name: 'reset-request-account', limit: 3, windowMs: HOUR_MS },
   /** Verification mails per account (FR-008). */
   verificationResend: { name: 'verification-resend', limit: 1, windowMs: MINUTE_MS },
-  /** Upgrade attempts, per guest and per address, like sign-in (research.md D8). */
+  /**
+   * Upgrade attempts, per guest and per client address, like sign-in (research.md D8). Every
+   * attempt that reaches the address counts and only one that succeeds is given back, because a
+   * refused upgrade says that the address has an account (FR-019).
+   */
   upgrade: { name: 'upgrade', limit: 5, windowMs: MINUTE_MS },
+  /**
+   * Refused upgrade attempts per client address in an hour (review of PR #47, finding 5): taken
+   * with `upgrade` and given back with it on success only, so a refusal is never given back. It
+   * keeps a client from asking about more than 20 addresses an hour while D8 is open.
+   */
+  upgradeRefusedHourly: { name: 'upgrade-refused-hourly', limit: 20, windowMs: HOUR_MS },
+  /**
+   * Questions to `GET /api/handles/:handle/available`, per client address (T048). Handles are
+   * public by design; the limit protects the server's load (review of PR #47, finding 4).
+   */
+  handleAvailability: { name: 'handle-availability', limit: 30, windowMs: MINUTE_MS },
+  /** `PATCH /api/me/profile` per account, whatever its answer (review of PR #47, finding 4). */
+  profileChange: { name: 'profile-change', limit: 10, windowMs: MINUTE_MS },
   /** Private rooms made, per identity (004, contracts/realtime-protocol.md section 1). */
   roomCreation: { name: 'room-creation', limit: 10, windowMs: HOUR_MS },
   /**

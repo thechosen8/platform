@@ -9,6 +9,7 @@ import { crossOriginAccess, noStore, originGuard, sessionMiddleware, type AppEnv
 import { authRoutes } from './routes/auth.ts';
 import { matchRoutes } from './routes/matches.ts';
 import { meRoutes } from './routes/me.ts';
+import { publicRoutes } from './routes/profiles.ts';
 import { roomRoutes } from './routes/rooms.ts';
 import type { RuntimeName } from './runtime/adapter.ts';
 import { matchSocket, OpenSockets } from './ws/match-gateway.ts';
@@ -94,9 +95,10 @@ export function createApp(options: AppOptions) {
     .use('/api/*', originGuard(allowedOrigins))
     .use('/api/*', sessionMiddleware({ auth, db, libraryPathPrefix: `${AUTH_BASE_PATH}/`, lastSeen, log }))
     .route(AUTH_BASE_PATH, authRoutes({ auth, db, rateLimiter, signUp, log, sessionsEnded }))
-    .route('/api/me', meRoutes(db))
+    .route('/api/me', meRoutes({ db, auth, rateLimiter, signUp, log }))
+    .route('/api', publicRoutes({ db, rateLimiter, log }))
     .route('/api/rooms', roomRoutes(options.live, log))
-    .route('/api/matches', matchRoutes(options.live, log))
+    .route('/api/matches', matchRoutes(options.live, log, open))
     // The match socket sits outside `/api`: it reads no session and no cookie, only its ticket (004 research R14).
     .get('/ws/m/:node/:matchId', liveSocket(live, open, log));
 }

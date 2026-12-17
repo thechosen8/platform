@@ -15,7 +15,9 @@
 //   storage here, so the socket finds it (T019).
 // - Every call counts, before the match is even looked up, towards 30 a minute per identity and per
 //   client address (`matchConnect`): `429 RATE_LIMITED` with `Retry-After` past it, `503
-//   UNAVAILABLE` when the limiter cannot count (review of PR #48, finding 3).
+//   UNAVAILABLE` when the limiter cannot count (review of PR #48, finding 3). An identity that
+//   already has 5 sockets open to a match this process holds gets `429` too, with `Retry-After: 1`;
+//   the upgrade checks the same count again.
 // - The ticket carries the session it was issued to and when that session ends, so the socket
 //   lives no longer than the session (finding 2).
 
@@ -24,12 +26,13 @@ import type { ConnectResponse } from '@chosen8/protocol';
 import { takeOrRefuse } from './rooms.ts';
 import { errorResponse } from '../errors.ts';
 import type { LiveOptions } from '../live.ts';
+import { MAX_SOCKETS_PER_MATCH, type OpenSockets } from '../ws/match-gateway.ts';
 import { requireSession, type AppEnv } from '../middleware/session.ts';
 
 /** A match id is a ULID (26 characters); anything much longer is no match id. */
 const MATCH_ID_MAX = 64;
 
-export function matchRoutes(live: LiveOptions | undefined, log: (line: string) => void) {
+export function matchRoutes(live: LiveOptions | undefined, log: (line: string) => void, open?: OpenSockets | undefined) {
   return new Hono<AppEnv>()
     .use('*', async (c, next) => {
       await next();
@@ -70,6 +73,10 @@ export function matchRoutes(live: LiveOptions | undefined, log: (line: string) =
         return errorResponse(c, 'MATCH_OVER');
       } else {
         return errorResponse(c, 'UNAVAILABLE');
+      }
+      if (open !== undefined && node === live.manager.nodeId && open.count(session.userId, matchId) >= MAX_SOCKETS_PER_MATCH) {
+        c.header('Retry-After', '1');
+        return errorResponse(c, 'RATE_LIMITED', 'Too many connections to this match. Close one first.');
       }
 
       // When the session stops signing anyone in, as storage has it now; the socket closes then.

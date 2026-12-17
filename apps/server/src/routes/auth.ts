@@ -18,6 +18,8 @@ import {
 import { RateLimitUnavailableError, type LimitName, type RateLimiter, type TakeResult } from '@chosen8/platform/ratelimit';
 import { Hono, type Context } from 'hono';
 import { errorResponse, withErrorBody, type ErrorCode } from '../errors.ts';
+import { jsonObject } from '../json-body.ts';
+import { takeOrRefuse } from '../limits.ts';
 import type { AppEnv } from '../middleware/session.ts';
 
 export interface AuthRoutesOptions {
@@ -53,24 +55,6 @@ const RESET_REQUEST_ANSWER = { status: true, message: 'If this email exists in o
 function libraryPath(request: Request): string {
   const path = new URL(request.url).pathname.replace(/\/+$/, '');
   return path.startsWith(`${AUTH_BASE_PATH}/`) ? path.slice(AUTH_BASE_PATH.length) : '';
-}
-
-/**
- * The JSON object a request carries, or null. Only a body that says it is JSON is read as JSON:
- * the library reads a body by its `Content-Type`, as a form when that says so, and one text can
- * be a JSON object and a form with other fields at once. Read here without looking at the type,
- * such a body was counted against one account and checked against another (review of PR #38,
- * finding 1).
- */
-async function jsonObject(request: Request): Promise<Record<string, unknown> | null> {
-  const type = (request.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase();
-  if (type !== 'application/json') return null;
-  try {
-    const parsed: unknown = await request.clone().json();
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -159,19 +143,9 @@ export function authRoutes(options: AuthRoutesOptions) {
    * Takes from the limiter, or answers for it: `UNAVAILABLE` when it cannot count, `RATE_LIMITED`
    * with `Retry-After` when a bucket is empty. The log line names the limit and nothing else.
    */
-  async function limited<Take extends TakeResult>(c: Context<AppEnv>, limit: LimitName, take: () => Promise<Take>, message?: string): Promise<Take | Response> {
-    let taken: Take;
-    try {
-      taken = await take();
-    } catch (error) {
-      if (!(error instanceof RateLimitUnavailableError)) throw error;
-      log(JSON.stringify({ level: 'warn', msg: 'rate_limit_unavailable', limit }));
-      return errorResponse(c, 'UNAVAILABLE');
-    }
-    if (taken.allowed) return taken;
-    c.header('Retry-After', String(Math.max(1, Math.ceil(taken.retryAfterMs / 1000))));
-    return errorResponse(c, 'RATE_LIMITED', message);
-  }
+  /** `takeOrRefuse` with this file's log. */
+  const limited = <Take extends TakeResult>(c: Context<AppEnv>, limit: LimitName, take: () => Promise<Take>, message?: string): Promise<Take | Response> =>
+    takeOrRefuse(c, log, limit, take, message);
 
   /**
    * Ends the account's pending email links after the library has done what the owner asked (a

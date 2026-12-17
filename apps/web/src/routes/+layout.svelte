@@ -32,6 +32,10 @@
         <li><a href="/signin">Sign in</a></li>
         <li><a href="/signup">Create an account</a></li>
       {:else if !identity.isGuest}
+        {#if identity.handle !== null}
+          <li><a href="/u/{identity.handle}" data-testid="own-profile-link">Your profile</a></li>
+        {/if}
+        <li><a href="/settings/profile">Profile settings</a></li>
         <li><a href="/settings/account">Account settings</a></li>
         <li>
           <!-- A plain form post, so signing out works with JavaScript off. -->
@@ -45,7 +49,7 @@
 </header>
 
 {#if identity?.isGuest}
-  <!-- The form behind this link is a later task (T044, `/signup` from a guest session). -->
+  <!-- `/signup` in a guest session is the upgrade form (T044): the guest keeps its identity. -->
   <p class="save-progress" data-testid="save-progress">
     You are playing as a guest. <a href="/signup">Save your progress</a> by creating an account.
   </p>
