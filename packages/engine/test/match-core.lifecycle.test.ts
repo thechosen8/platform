@@ -748,6 +748,30 @@ describe('the host beyond the 28 cases', () => {
     expect(table.steps[0]!.batch).toEqual([]);
   });
 
+  it('windows never count: no miss for a seat on autopilot, no increment for the seat that acts', () => {
+    const table = awaitingSeat0({ options: { plan: { 1: { when: 'any', turnMs: 3000 }, 2: { when: 'any', turnMs: 3000 } } } });
+    table.tick(50_000);
+    table.bot(0, 50_000);
+    expect(table.h.step).toBe(1);
+    expect(table.seat(0)).toMatchObject({ controller: 'autopilot', missed: 1, missedTotal: 1 });
+    expect(table.slot(0).actor).toBe('bot');           // the stand-in is asked in a window too
+    table.tick(3000);
+    expect(table.ledger(2, 0)).toMatchObject({ controller: 'autopilot', missed: 1, missedTotal: 1 });
+    const bank = table.seat(1).bankMs;
+    table.submit(1, 2999);
+    expect(table.h.step).toBe(3);
+    expect(table.ledger(3, 1).bankMs).toBe(bank);
+    expect(table.ledger(3, 0)).toMatchObject({ missed: 1, missedTotal: 1 });
+  });
+
+  it('a window in which every seat has passed still closes on time', () => {
+    const table = new Table({ options: { plan: { 0: { when: 'any', turnMs: 3000, seats: [2] } } } });
+    const passed = table.bot(2, 100, null);
+    expect(passed).toEqual([{ t: 'schedule', at: table.opened + 3000 }]);
+    expect(table.h.step).toBe(0);
+    expect(of(table.tick(3000), 'persistStep').map((e) => e.record.batch)).toEqual([[]]);
+  });
+
   it('a bot answer after the reaction delay counts at once; of several held answers the lowest seat goes first', () => {
     const late = new Table({ options: { plan: { 0: { when: 'any', turnMs: 3000 } } } });
     const resolved = late.bot(2, 1500, { n: 2, tag: 'late-bot' });
