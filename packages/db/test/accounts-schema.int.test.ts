@@ -1,10 +1,9 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { defaultMigrationsFolder, readMigrationPlan, runMigrations } from '../src/migrate.ts';
 import { createScratchDatabase, type ScratchDatabase } from '../src/testing/scratch-db.ts';
+import { CHECK, FOREIGN_KEY, NOT_NULL, UNIQUE, migrationsUpTo, readColumns, refusal } from './helpers/schema-facts.ts';
 
 // The accounts tables of feature 003 (tasks T009, T010) on a real PostgreSQL: the migration from
 // an empty database and on top of 0000_init, and what the database itself must refuse.
@@ -18,38 +17,6 @@ function requireBaseUrl(): string {
     throw new Error('DATABASE_URL must be set in CI for PostgreSQL schema tests');
   }
   return baseDatabaseUrl;
-}
-
-/** A copy of the migrations folder that ends after its first `count` migrations. */
-function migrationsUpTo(count: number): string {
-  const dir = mkdtempSync(join(tmpdir(), 'chosen8-accounts-mig-'));
-  cpSync(defaultMigrationsFolder, dir, { recursive: true });
-  const journalPath = join(dir, 'meta', '_journal.json');
-  const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: unknown[] };
-  journal.entries = journal.entries.slice(0, count);
-  writeFileSync(journalPath, JSON.stringify(journal), 'utf8');
-  return dir;
-}
-
-interface ColumnRow {
-  table_name: string;
-  column_name: string;
-  data_type: string;
-  is_nullable: 'YES' | 'NO';
-}
-
-async function readColumns(sql: postgres.Sql): Promise<Record<string, Record<string, string>>> {
-  const rows = await sql<ColumnRow[]>`
-    SELECT table_name, column_name, data_type, is_nullable
-    FROM information_schema.columns
-    WHERE table_schema = 'public'
-    ORDER BY table_name, ordinal_position`;
-  const tables: Record<string, Record<string, string>> = {};
-  for (const row of rows) {
-    const table = (tables[row.table_name] ??= {});
-    table[row.column_name] = `${row.data_type}${row.is_nullable === 'NO' ? ' not null' : ''}`;
-  }
-  return tables;
 }
 
 const TIMESTAMPTZ = 'timestamp with time zone';
@@ -123,20 +90,23 @@ const EXPECTED_COLUMNS: Record<string, Record<string, string>> = {
 
 describe('the accounts migration (T009, T010)', () => {
   it('is one migration after 0000_init', () => {
-    expect(readMigrationPlan(defaultMigrationsFolder).map((entry) => entry.tag)).toEqual(['0000_init', ACCOUNTS_TAG]);
+    // Later features add their migrations after it (0002 is in matches.int.test.ts).
+    expect(readMigrationPlan(defaultMigrationsFolder).slice(0, 2).map((entry) => entry.tag)).toEqual(['0000_init', ACCOUNTS_TAG]);
   });
 
   it.skipIf(!baseDatabaseUrl && !isCi)(
     'creates the six tables from an empty database, with the documented columns',
     async () => {
       const scratch = await createScratchDatabase(requireBaseUrl());
+      const upToAccounts = migrationsUpTo(2);
       const sql = postgres(scratch.url, { max: 1, onnotice: () => {} });
       try {
-        const result = await runMigrations({ databaseUrl: scratch.url });
+        const result = await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upToAccounts });
         expect(result.applied).toEqual(['0000_init', ACCOUNTS_TAG]);
         expect(await readColumns(sql)).toEqual(EXPECTED_COLUMNS);
       } finally {
         await sql.end({ timeout: 5 });
+        rmSync(upToAccounts, { recursive: true, force: true });
         await scratch.drop();
       }
     },
@@ -148,23 +118,25 @@ describe('the accounts migration (T009, T010)', () => {
     async () => {
       const scratch = await createScratchDatabase(requireBaseUrl());
       const onlyInit = migrationsUpTo(1);
+      const upToAccounts = migrationsUpTo(2);
       const sql = postgres(scratch.url, { max: 1, onnotice: () => {} });
       try {
         const before = await runMigrations({ databaseUrl: scratch.url, migrationsFolder: onlyInit });
         expect(before.applied).toEqual(['0000_init']);
         expect(await readColumns(sql)).toEqual({});
 
-        const upgrade = await runMigrations({ databaseUrl: scratch.url });
+        const upgrade = await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upToAccounts });
         expect(upgrade.skipped).toEqual(['0000_init']);
         expect(upgrade.applied).toEqual([ACCOUNTS_TAG]);
         expect(await readColumns(sql)).toEqual(EXPECTED_COLUMNS);
 
-        const again = await runMigrations({ databaseUrl: scratch.url });
+        const again = await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upToAccounts });
         expect(again.applied).toEqual([]);
         expect(again.records).toHaveLength(2);
       } finally {
         await sql.end({ timeout: 5 });
         rmSync(onlyInit, { recursive: true, force: true });
+        rmSync(upToAccounts, { recursive: true, force: true });
         await scratch.drop();
       }
     },
@@ -188,22 +160,6 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('what the database refuses (T009, T01
   async function addProfile(userId: string, handle: string): Promise<void> {
     await sql`INSERT INTO profiles (user_id, handle, avatar_seed, is_guest) VALUES (${userId}, ${handle}, ${userId}, false)`;
   }
-
-  /** The SQLSTATE and constraint name of the error `run` ends with. */
-  async function refusal(run: () => Promise<unknown>): Promise<{ code: string | undefined; constraint: string | undefined }> {
-    try {
-      await run();
-    } catch (err) {
-      const pg = err as { code?: string; constraint_name?: string };
-      return { code: pg.code, constraint: pg.constraint_name };
-    }
-    return { code: 'accepted', constraint: undefined };
-  }
-
-  const UNIQUE = '23505';
-  const FOREIGN_KEY = '23503';
-  const NOT_NULL = '23502';
-  const CHECK = '23514';
 
   beforeAll(async () => {
     scratch = await createScratchDatabase(requireBaseUrl());
