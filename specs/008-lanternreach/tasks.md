@@ -64,15 +64,15 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 
 ### Tests for User Story 1
 
-- [ ] T017 [P] [US1] Run the shared property kit from 002 (determinism on Bun and Node, round-trip and snapshot resume, non-interference varying pending orders and the engine seed, fuzzed `validate`, termination, placements, bots never invalid) at 10,000 matches in games/conquest/rules/test/contract.test.ts
+- [ ] T017 [P] [US1] Run the shared property kit from 002 (determinism on Bun and Node, round-trip and snapshot resume, non-interference varying pending orders and the engine seed, fuzzed `validate`, termination, placements, bots never invalid) at 10,000 matches in games/conquest/rules/test/contract.test.ts. As built so far (002 wave 6, PR #39): the kit runs on the prototype entry in `games/conquest/bots/test/kit.test.ts` (2 matches), and the generic simulator plays it under the kit on both runtimes with a hash comparison, 100 matches on every pull request and 1,000 nightly. Left: the 10,000-match run. By the nightly's rate that is about 25 minutes on Bun and 50 on Node, close to the job's 60-minute limit, so it needs a longer limit or the run split in parts
 - [ ] T018 [P] [US1] Playwright full match on the platform: 3 browsers and 5 bots, reopen a tab mid-Tide, restart the server mid-match, open the replay, in apps/web/tests/conquest-match.spec.ts
 
 ### Implementation for User Story 1
 
-- [ ] T019 [P] [US1] Action schema for `Orders` as a Standard Schema in games/conquest/rules/src/schema.ts
-- [ ] T020 [US1] `GameDefinition` wrapper per contracts/game-definition.md (engine contract version 1: map seed drawn from `input.publicRng`, first-Tide time as the clock preset's `firstTurnMs`, `defaultAction` null, no hook for a seat that was left, `view` full state, `outcome` from `ranking` on any state, `maxSteps`; bots and the stand-in go in the `GameEntry`) in games/conquest/rules/src/game.ts
+- [x] T019 [P] [US1] (Done by 002's wave 6, PR #39, inside `games/conquest/rules/src/game.ts` and not in a file of its own: written by hand, shape only, its output plain JSON; the test compares it with the orders of 20 recorded matches.) Action schema for `Orders` as a Standard Schema in games/conquest/rules/src/schema.ts
+- [ ] T020 [US1] `GameDefinition` wrapper per contracts/game-definition.md (engine contract version 1: map seed drawn from `input.publicRng`, first-Tide time as the clock preset's `firstTurnMs`, `defaultAction` null, no hook for a seat that was left, `view` full state, `outcome` from `ranking` on any state, `maxSteps`; bots and the stand-in go in the `GameEntry`) in games/conquest/rules/src/game.ts. As built so far (002 wave 6, PR #39): this file holds the wrapper as the prototype `('conquest-prototype', 1)`, registered with `audience: 'tools'`, without `facts`; what was adapted is in `specs/002-engine-core/contract-fit-lanternreach.md`. Left: the finished definition under the id `conquest` with `facts` (T059), checked against contracts/game-definition.md, and the prototype's entry removed when T022 registers it
 - [x] T087 [US1] Round the shard positions that `createMap` computes with `Math.cos` and `Math.sin` to a fixed grid (for example 4 decimals), or keep them out of the state, so a match state is identical on Bun and Node (engine contract version 1, section 3 rule 5); test that every position in the state is on the grid and that the 1,000-match report for a stated seed is unchanged, in games/conquest/rules/src/map.ts and games/conquest/rules/test/map.test.ts. Must land before T020's wrapper is checked on both runtimes
-- [ ] T021 [US1] `bots` record (`expander`, `balanced`, `cautious`) calling `decideOrders(view, seat, name, rng)` with the engine RNG in games/conquest/bots/src/contract.ts
+- [x] T021 [US1] (Done by 002's wave 6, PR #39, in `games/conquest/bots/src/seats.ts`: `seatBots` and `STAND_IN_BOT = 'balanced'`; `decideOrders` and the weight sets moved unchanged to `personality.ts`.) `bots` record (`expander`, `balanced`, `cautious`) calling `decideOrders(view, seat, name, rng)` with the engine RNG in games/conquest/bots/src/contract.ts
 - [ ] T022 [US1] Registry entry `('conquest', 1)` with definition, ui loader, badges and pool `conquest:ffa:standard` in packages/games-registry/src/index.ts
 - [x] T023 [US1] Move the board and game panels from apps/demo/src/game/ (Board, Sigil, geometry, guilds, planner, playback, describe) and apps/demo/src/shell/ (OrderTray, BellTrack, Scoreboard, PlaybackBar, Recap, GlowChart, HelpDialog, EndScreen) into games/conquest/ui/src/; keep session.svelte.ts, Opening and MatchScreen in apps/demo; `npm run demo:verify` passes after the move
 - [ ] T024 [US1] `GameUi.svelte` with the props and callbacks of contracts/ui-package.md (draft, lock in, unlock, locked seats, deadline) in games/conquest/ui/src/GameUi.svelte
@@ -167,7 +167,7 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 **Independent Test**: Zero invalid orders in 10,000 matches; p99 decision under 50 ms on the production server (SC-008).
 
 - [ ] T049 [P] [US5] Benchmark bot decisions on the production server size and report p99 per personality in tools/sim/conquest/bench-bots.ts
-- [ ] T050 [P] [US5] Measure the seat-filling personalities' win rates and styles in simulation (after T077) and set each bot's `strength` in games/conquest/bots/src/contract.ts
+- [ ] T050 [P] [US5] Measure the seat-filling personalities' win rates and styles in simulation (after T077) and set each bot's `strength` in games/conquest/bots/src/seats.ts (today 3, 1 and 2 for expander, balanced and cautious, the order of their win rates in the tuning record; set in PR #39)
 - [ ] T051 [US5] Test that a bot taking over mid-match continues from the current position with the engine RNG only, and that only the seat-filling personalities are registered (not `strong`, `weak` or `turtle`; spec FR-023), in games/conquest/bots/test/takeover.test.ts
 - [ ] T052 [US5] Keep `botRng(state.seed, …)` and `botOrders` as simulator and demo helpers only; document that platform bots must not use them in games/conquest/bots/src/index.ts
 
@@ -231,10 +231,10 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 
 - **Setup (Phase 1)**: T005 and T006 need 001; T007 has no dependency.
 - **Foundational (Phase 2)**: T014-T016 have no platform dependency and can start now.
-- **US1 (Phase 3)**: needs Phase 2 and 002 (contract, property kit); T018, T025 and T080 also need 004 and 005.
+- **US1 (Phase 3)**: needs Phase 2 and 002 (contract, property kit), which is complete since 2026-12-17; T018, T025 and T080 also need 004 and 005, and T022 waits for publication (T074) and for the fields of 005 and 006.
 - **US2, US3 (Phases 4-5)**: need T023 (board moved); can start before the platform exists, because the demo hosts the same ui package. A second interface round on these tasks is in progress (2026-12-17); they are ticked after review.
 - **US4 (Phase 6)**: T043-T046 and T081 are done (draft 3); T041, T042, T047 can run now (T047 after T041); T074 happens at first publication on the platform and before US8; T048 follows T074; T077 can run now and precedes T050 and the final T047 run if it changes the personalities; T075, T076, T078, T079 and T082 need the beta for their final answers, and any rule change they cause is a new rules version (before T074 a new draft).
-- **US5 (Phase 7)**: needs T021.
+- **US5 (Phase 7)**: needs T021, which is done (002 wave 6), so T049-T052 can start.
 - **US6 (Phase 8)**: T053-T056 can start now; T057 must finish before public launch, not before beta.
 - **US7 (Phase 9)**: needs T015 and 006/007 contracts; T083-T084 use the strong bot of T081 (done).
 - **US8 (Phase 10)**: needs US1, US2, T047, T074 and 005-007 live.
