@@ -11,6 +11,9 @@ import { createHandleHold } from '../../src/handles/holds.ts';
 
 const NOW = new Date('2027-01-15T12:00:00.000Z');
 const free = { now: NOW, takenByAnother: false } as const;
+const OWNER = 'user_fixture_owner';
+const OTHER = 'user_fixture_other';
+const changed = { reason: 'changed', releasedBy: OWNER } as const;
 
 describe('handle format (spec FR-020, research R3)', () => {
   it('is the pattern of the data model', () => {
@@ -18,6 +21,13 @@ describe('handle format (spec FR-020, research R3)', () => {
     expect(HANDLE_PATTERN.flags).toBe('');
     expect(HANDLE_MIN_LENGTH).toBe(3);
     expect(HANDLE_MAX_LENGTH).toBe(20);
+  });
+
+  it('accepts exactly the lengths the two constants name', () => {
+    for (let length = 1; length <= 24; length += 1) {
+      const expected = length >= HANDLE_MIN_LENGTH && length <= HANDLE_MAX_LENGTH;
+      expect(HANDLE_PATTERN.test('a'.repeat(length)), String(length)).toBe(expected);
+    }
   });
 
   it.each(['abc', 'lumen_fox', 'Lumen_Fox', 'a-b', 'a_b', 'x99', 'Zed-9_x', 'a'.repeat(20), 'q--', 'q__'])(
@@ -110,7 +120,7 @@ describe('claiming a handle', () => {
   });
 
   it('refuses a held handle until the hold ends, in any letter case', () => {
-    const hold = createHandleHold('Lumen_Fox', 'changed', NOW);
+    const hold = createHandleHold('Lumen_Fox', changed, NOW);
     const dayBefore = new Date(hold.heldUntil.getTime() - 1);
     expect(decideHandleClaim('lumen_fox', { now: NOW, takenByAnother: false, hold })).toEqual({ ok: false, reason: 'held' });
     expect(decideHandleClaim('LUMEN_FOX', { now: dayBefore, takenByAnother: false, hold })).toEqual({ ok: false, reason: 'held' });
@@ -122,23 +132,50 @@ describe('claiming a handle', () => {
   });
 
   it('refuses a handle held after an account deletion the same way', () => {
-    const hold = createHandleHold('gone_player', 'deleted', NOW);
+    const hold = createHandleHold('gone_player', { reason: 'deleted' }, NOW);
     expect(decideHandleClaim('Gone_Player', { now: NOW, takenByAnother: false, hold })).toEqual({ ok: false, reason: 'held' });
+    expect(decideHandleClaim('Gone_Player', { now: NOW, takenByAnother: false, hold, askingUserId: OWNER })).toEqual({
+      ok: false,
+      reason: 'held',
+    });
+  });
+
+  it('lets the identity that released a handle by a change take it back, and nobody else (FR-021)', () => {
+    const hold = createHandleHold('Lumen_Fox', changed, NOW);
+    expect(decideHandleClaim('lumen_fox', { now: NOW, takenByAnother: false, hold, askingUserId: OWNER })).toEqual({
+      ok: true,
+      handle: 'lumen_fox',
+      handleLower: 'lumen_fox',
+    });
+    expect(decideHandleClaim('lumen_fox', { now: NOW, takenByAnother: false, hold, askingUserId: OTHER })).toEqual({
+      ok: false,
+      reason: 'held',
+    });
+    expect(decideHandleClaim('lumen_fox', { now: NOW, takenByAnother: false, hold })).toEqual({ ok: false, reason: 'held' });
+    // Taken wins: if someone else has it by now, the releaser does not get it back.
+    expect(decideHandleClaim('lumen_fox', { now: NOW, takenByAnother: true, hold, askingUserId: OWNER })).toEqual({
+      ok: false,
+      reason: 'taken',
+    });
+  });
+
+  it('throws on an invalid date instead of deciding', () => {
+    expect(() => decideHandleClaim('lumen_fox', { now: new Date(Number.NaN), takenByAnother: false })).toThrow();
   });
 
   it('gives the first reason that applies: invalid, reserved, taken, held', () => {
-    const hold = createHandleHold('admin', 'changed', NOW);
-    expect(decideHandleClaim('ad', { now: NOW, takenByAnother: true, hold: createHandleHold('abc', 'changed', NOW) })).toEqual({
+    const hold = createHandleHold('admin', changed, NOW);
+    expect(decideHandleClaim('ad', { now: NOW, takenByAnother: true, hold: createHandleHold('abc', changed, NOW) })).toEqual({
       ok: false,
       reason: 'invalid',
     });
     expect(decideHandleClaim('admin', { now: NOW, takenByAnother: true, hold })).toEqual({ ok: false, reason: 'reserved' });
-    const fox = createHandleHold('lumen_fox', 'changed', NOW);
+    const fox = createHandleHold('lumen_fox', changed, NOW);
     expect(decideHandleClaim('lumen_fox', { now: NOW, takenByAnother: true, hold: fox })).toEqual({ ok: false, reason: 'taken' });
   });
 
   it('throws when given the hold of a different handle, instead of ignoring it', () => {
-    const other = createHandleHold('someone_else', 'changed', NOW);
+    const other = createHandleHold('someone_else', changed, NOW);
     expect(() => decideHandleClaim('lumen_fox', { now: NOW, takenByAnother: false, hold: other })).toThrow(/hold/);
   });
 });

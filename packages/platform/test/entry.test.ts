@@ -1,0 +1,59 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const manifest = JSON.parse(readFileSync(resolve(packageDir, 'package.json'), 'utf8')) as {
+  exports: Record<string, string>;
+};
+
+const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"]([^'"]+)['"]/g;
+
+/** Every package (bare specifier) reachable from a source file through static or dynamic imports and re-exports. */
+function packagesReachedFrom(entry: string): Set<string> {
+  const packages = new Set<string>();
+  const seen = new Set<string>();
+  const queue = [resolve(packageDir, entry)];
+  while (queue.length > 0) {
+    const file = queue.pop();
+    if (file === undefined || seen.has(file)) continue;
+    seen.add(file);
+    expect(existsSync(file), `missing source file ${file}`).toBe(true);
+    for (const match of readFileSync(file, 'utf8').matchAll(SPECIFIER)) {
+      const specifier = match[1] ?? '';
+      if (specifier.startsWith('.')) queue.push(resolve(dirname(file), specifier));
+      else packages.add(specifier);
+    }
+  }
+  return packages;
+}
+
+describe('package entries', () => {
+  it('has the entries: root, handles, mail, testing', () => {
+    expect(Object.keys(manifest.exports).sort()).toEqual(['.', './handles', './mail', './testing']);
+  });
+
+  it('keeps the mail library out of the root entry and out of handles, so a page can import them', () => {
+    for (const entry of ['.', './handles']) {
+      const reached = packagesReachedFrom(manifest.exports[entry] ?? 'missing');
+      expect([...reached], entry).not.toContain('nodemailer');
+      expect([...reached].filter((name) => !name.startsWith('node:')), entry).toEqual([]);
+    }
+  });
+
+  it('finds the mail library from the mail entry, which proves the walk above can find it', () => {
+    expect([...packagesReachedFrom(manifest.exports['./mail'] ?? 'missing')]).toContain('nodemailer');
+  });
+
+  it('keeps test helpers off the production entries', async () => {
+    const root = await import('../src/index.ts');
+    const mail = await import('../src/mail/index.ts');
+    const testing = await import('../src/testing/index.ts');
+    expect(Object.keys(root)).not.toContain('createRecordingMailer');
+    expect(Object.keys(mail)).not.toContain('createRecordingMailer');
+    expect(Object.keys(testing)).toContain('createRecordingMailer');
+    expect(Object.keys(root)).not.toContain('createDevMailer');
+    expect(Object.keys(root)).toContain('checkHandle');
+  });
+});

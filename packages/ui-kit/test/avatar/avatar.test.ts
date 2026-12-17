@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { avatarModel, AVATAR_GRID, renderAvatar } from '../../src/avatar/avatar.ts';
+import {
+  avatarModel,
+  AVATAR_GRID,
+  AVATAR_LETTER_SIZE,
+  AVATAR_PATTERN_CELLS,
+  patternBits,
+  renderAvatar,
+} from '../../src/avatar/avatar.ts';
 import { AVATAR_PALETTE } from '../../src/avatar/palette.ts';
 
 const SEED = 'user_0001_fixture';
@@ -102,6 +109,43 @@ describe('avatar: told apart by shape and letter, not by colour alone (constitut
       }
       expect(filled).toBeGreaterThanOrEqual(8);
       expect(filled).toBeLessThanOrEqual(40);
+    }
+  });
+
+  it('never draws a nearly empty pattern: fewer than 4 of the 24 free cells set gives the inverse', () => {
+    const ALL = 0xffffff;
+    const bitsSet = (value: number): number => value.toString(2).replace(/0/g, '').length;
+    expect(AVATAR_PATTERN_CELLS).toBe(24);
+    expect(patternBits(0)).toBe(ALL);
+    expect(patternBits(0b1)).toBe(ALL - 0b1);
+    expect(patternBits(0b111)).toBe(ALL - 0b111);
+    expect(patternBits(0x800001)).toBe(ALL - 0x800001);
+    // Four or more stay as they are.
+    expect(patternBits(0b1111)).toBe(0b1111);
+    expect(patternBits(0x800007)).toBe(0x800007);
+    expect(patternBits(ALL)).toBe(ALL);
+    expect(patternBits(0xabcdef)).toBe(0xabcdef);
+    // Only the low 24 bits of the hash are the pattern.
+    expect(patternBits(0xff000000)).toBe(ALL);
+    expect(patternBits(0xff00000f)).toBe(0b1111);
+    expect(patternBits(0x12abcdef)).toBe(0xabcdef);
+    for (const hash of [0, 1, 2, 3, 5, 7, 0x10, 0x100000, 0x800000, 0xff000000, 0xffffffff, 0x1000008]) {
+      expect(bitsSet(patternBits(hash)), hash.toString(16)).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  it('keeps the widest letter inside the clear square, away from the pattern', () => {
+    // The clear square is 4 cells of 10 units. A bold W or M in a system font is at most about
+    // 1.05 times the font size wide; ask for at least 4 units of room on each side.
+    const CLEAR = 40;
+    const WIDEST_LETTER_EM = 1.05;
+    const MARGIN = 4;
+    expect(AVATAR_LETTER_SIZE * WIDEST_LETTER_EM).toBeLessThanOrEqual(CLEAR - 2 * MARGIN);
+    expect(AVATAR_LETTER_SIZE).toBeGreaterThanOrEqual(24);
+    for (const handle of ['Wren', 'Moss', 'ivy']) {
+      const svg = renderAvatar({ seed: SEED, handle });
+      expect(svg).toContain(`font-size="${AVATAR_LETTER_SIZE}"`);
+      expect(svg.match(/font-size="/g)).toHaveLength(1);
     }
   });
 

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createDevMailer, type SmtpTransport, type SmtpTransportFactory } from '../../src/mail/dev.ts';
-import { createRecordingMailer, type MailMessage } from '../../src/mail/mailer.ts';
+import { assertSendable, isOneAddress, type MailMessage } from '../../src/mail/mailer.ts';
+import { createRecordingMailer } from '../../src/testing/index.ts';
+
+const NUL = String.fromCharCode(0);
+const RTL_OVERRIDE = String.fromCharCode(0x202e);
+const ZERO_WIDTH_SPACE = String.fromCharCode(0x200b);
 
 const MESSAGE: MailMessage = {
   to: 'player@chosen8.example',
@@ -55,12 +60,21 @@ describe('development mailer (research R5: sends to the local Mailpit)', () => {
     expect(fake.sent).toEqual([
       {
         from: 'CHOSEN8 <no-reply@chosen8.example>',
-        to: 'player@chosen8.example',
+        to: { name: '', address: 'player@chosen8.example' },
         subject: 'Fixture subject',
         text: 'Fixture text',
         html: '<p>Fixture HTML</p>',
       },
     ]);
+  });
+
+  it('hands the recipient over as an address object, so the mail library parses nothing', async () => {
+    const fake = fakeTransport('ok');
+    const mailer = createDevMailer({ from: 'no-reply@chosen8.example' }, fake.factory);
+    await mailer.send({ ...MESSAGE, to: `o'brien+tag@chosen8.example` });
+    const sent = fake.sent[0] as { to: unknown };
+    expect(sent.to).toEqual({ name: '', address: `o'brien+tag@chosen8.example` });
+    expect(typeof sent.to).toBe('object');
   });
 
   it('rejects when the message was not accepted, so the caller can log it and offer a resend (spec FR-031)', async () => {
@@ -73,12 +87,48 @@ describe('development mailer (research R5: sends to the local Mailpit)', () => {
     ['a recipient with a line break', { ...MESSAGE, to: 'player@chosen8.example\nBcc: other@chosen8.example' }],
     ['a subject with a line break', { ...MESSAGE, subject: 'Fixture\r\nBcc: other@chosen8.example' }],
     ['several recipients', { ...MESSAGE, to: 'a@chosen8.example, b@chosen8.example' }],
+    ['several recipients without a space', { ...MESSAGE, to: 'a@chosen8.example,b@chosen8.example' }],
+    ['several recipients with a semicolon', { ...MESSAGE, to: 'a@chosen8.example;b@chosen8.example' }],
+    ['a recipient with a NUL', { ...MESSAGE, to: `player@chosen8.example${NUL}` }],
+    ['a recipient with a NUL inside', { ...MESSAGE, to: `pla${NUL}yer@chosen8.example` }],
+    ['a second address in angle brackets', { ...MESSAGE, to: 'victim@chosen8.example<other@chosen8.example>' }],
+    ['a display name', { ...MESSAGE, to: 'Victim <other@chosen8.example>' }],
+    ['a comment', { ...MESSAGE, to: 'player@chosen8.example(c)' }],
+    ['a comment in front', { ...MESSAGE, to: '(c)player@chosen8.example' }],
+    ['a group', { ...MESSAGE, to: 'grp:other@chosen8.example;' }],
+    ['a group without the semicolon', { ...MESSAGE, to: 'grp:other@chosen8.example' }],
+    ['a quoted part', { ...MESSAGE, to: '"player"@chosen8.example' }],
+    ['a second @', { ...MESSAGE, to: 'player@other@chosen8.example' }],
+    ['a backslash', { ...MESSAGE, to: 'pla\\yer@chosen8.example' }],
+    ['no local part', { ...MESSAGE, to: '@chosen8.example' }],
+    ['no domain', { ...MESSAGE, to: 'player@' }],
+    ['a right-to-left override in the recipient', { ...MESSAGE, to: `player${RTL_OVERRIDE}@chosen8.example` }],
+    ['a right-to-left override in the subject', { ...MESSAGE, subject: `Fixture ${RTL_OVERRIDE}subject` }],
+    ['a zero-width space in the subject', { ...MESSAGE, subject: `Fixture${ZERO_WIDTH_SPACE}subject` }],
+    ['a NUL in the subject', { ...MESSAGE, subject: `Fixture${NUL}subject` }],
+    ['an empty subject', { ...MESSAGE, subject: '' }],
     ['an empty recipient', { ...MESSAGE, to: '' }],
   ])('refuses %s before anything is sent', async (_what, message) => {
     const fake = fakeTransport('ok');
     const mailer = createDevMailer({ from: 'no-reply@chosen8.example' }, fake.factory);
     await expect(mailer.send(message)).rejects.toThrow();
     expect(fake.sent).toEqual([]);
+  });
+});
+
+describe('one address', () => {
+  it.each(['player@chosen8.example', 'first.last+tag@mail.chosen8.example', `o'brien@chosen8.example`, 'a_b-c@chosen8.example'])(
+    'accepts %s',
+    (address) => {
+      expect(isOneAddress(address)).toBe(true);
+      expect(() => assertSendable({ ...MESSAGE, to: address })).not.toThrow();
+    },
+  );
+
+  it('refuses values that are not strings', () => {
+    for (const value of [undefined, null, 42, {}, ['a@chosen8.example']]) {
+      expect(isOneAddress(value as unknown as string)).toBe(false);
+    }
   });
 });
 

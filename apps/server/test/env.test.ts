@@ -1,7 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { parseEnv } from '../src/env.ts';
-import { serverDir } from './helpers/spawn-server.ts';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { buildServerEnv, serverDir } from './helpers/spawn-server.ts';
+
+const NUL = String.fromCharCode(0);
+const RTL_OVERRIDE = String.fromCharCode(0x202e);
 
 // Made-up values only: no real secret, address or host.
 const required = {
@@ -67,6 +72,29 @@ describe('env.ts accounts variables (feature 003)', () => {
     expect(invalidKeysOf({ ...required, AUTH_SECRET: 'a'.repeat(32) })).toEqual([]);
   });
 
+  it('refuses a blank AUTH_SECRET and a placeholder left in from an example file', () => {
+    for (const bad of [
+      ' '.repeat(32),
+      ' '.repeat(64),
+      '\t'.repeat(40),
+      'change-me-to-a-long-random-secret-of-at-least-32-characters',
+      'CHANGE-ME-to-a-long-random-secret-of-at-least-32-characters',
+      'prefix-0123456789-Change-Me-0123456789-suffix',
+    ]) {
+      expect(invalidKeysOf({ ...required, AUTH_SECRET: bad }), JSON.stringify(bad)).toEqual(['AUTH_SECRET']);
+    }
+    const result = parseEnv({ ...required, AUTH_SECRET: 'change-me-to-a-long-random-secret-of-at-least-32-characters' });
+    expect(JSON.stringify(result)).toBe('{"ok":false,"invalidKeys":["AUTH_SECRET"]}');
+  });
+
+  it('ships an example file whose AUTH_SECRET is empty, so a copied file cannot start the stack', () => {
+    const example = readFileSync(resolve(serverDir, '..', '..', 'deploy', '.env.example'), 'utf8');
+    const lines = example.split(/\r?\n/).filter((line) => line.startsWith('AUTH_SECRET'));
+    expect(lines).toEqual(['AUTH_SECRET=']);
+    const compose = readFileSync(resolve(serverDir, '..', '..', 'deploy', 'compose.yaml'), 'utf8');
+    expect(compose).toContain('AUTH_SECRET: ${AUTH_SECRET:?');
+  });
+
   it('applies the defaults: minimum age 16, draft document versions, SMTP port 587 without TLS from the start', () => {
     const result = parseEnv({ ...required });
     expect(result.ok).toBe(true);
@@ -88,7 +116,7 @@ describe('env.ts accounts variables (feature 003)', () => {
   it('reads MIN_ACCOUNT_AGE as a whole number of years and refuses anything else', () => {
     const result = parseEnv({ ...required, MIN_ACCOUNT_AGE: '13' });
     expect(result.ok && result.data.MIN_ACCOUNT_AGE).toBe(13);
-    for (const bad of ['0', '-1', '16.5', 'sixteen', '121']) {
+    for (const bad of ['0', '-1', '16.5', 'sixteen', '121', '0x10', '1e1', '+16', ' 16', '16 ', '1_6', '0b11', 'Infinity']) {
       expect(invalidKeysOf({ ...required, MIN_ACCOUNT_AGE: bad })).toEqual(['MIN_ACCOUNT_AGE']);
     }
   });
@@ -194,9 +222,56 @@ describe('env.ts accounts variables (feature 003)', () => {
     }
     expect(invalidKeysOf({ ...required, SMTP_USER: 'fixture-user' })).toEqual(['SMTP_PASSWORD']);
     expect(invalidKeysOf({ ...required, SMTP_PASSWORD: 'fixture-password' })).toEqual(['SMTP_USER']);
-    expect(invalidKeysOf({ ...required, SMTP_PORT: '0' })).toEqual(['SMTP_PORT']);
+    for (const bad of ['0', '65536', '0x10', '1e3', '+25', '25.0', ' 25', '2_5', '-25']) {
+      expect(invalidKeysOf({ ...required, SMTP_PORT: bad }), bad).toEqual(['SMTP_PORT']);
+    }
+    const leadingZero = parseEnv({ ...required, SMTP_PORT: '0587' });
+    expect(leadingZero.ok && leadingZero.data.SMTP_PORT).toBe(587);
     expect(invalidKeysOf({ ...required, SMTP_SECURE: 'yes' })).toEqual(['SMTP_SECURE']);
     expect(invalidKeysOf({ ...required, SMTP_HOST: 'smtp host' })).toEqual(['SMTP_HOST']);
+  });
+
+  it('takes a host name or an address as SMTP_HOST and nothing else', () => {
+    for (const good of ['mailpit', 'smtp.chosen8.example', 'mail_relay', '127.0.0.1', '::1', 'localhost', 'a-b.c-d.example']) {
+      expect(invalidKeysOf({ ...required, SMTP_HOST: good }), good).toEqual([]);
+    }
+    for (const bad of [
+      '',
+      'smtp://x:y@smtp.chosen8.example/',
+      'smtp://smtp.chosen8.example',
+      'user:pw@smtp.chosen8.example',
+      'smtp.chosen8.example:587',
+      'smtp.chosen8.example/path',
+      '[::1]',
+      '-smtp.chosen8.example',
+      'smtp..chosen8.example',
+      'smtp.chosen8.example.',
+      'smtp host',
+      `smtp${NUL}.chosen8.example`,
+      'a'.repeat(254),
+    ]) {
+      expect(invalidKeysOf({ ...required, SMTP_HOST: bad }), bad).toEqual(['SMTP_HOST']);
+    }
+  });
+
+  it('allows http only for this machine: every other origin must be https', () => {
+    const local = parseEnv({
+      ...required,
+      ALLOWED_ORIGINS: 'http://localhost:3001,http://127.0.0.1:3001,http://[::1]:3001,http://localhost,https://play.chosen8.example',
+    });
+    expect(local.ok).toBe(true);
+    for (const bad of [
+      'http://play.chosen8.example',
+      'http://play.chosen8.example:3001',
+      'http://127.0.0.2:3001',
+      'http://localhost.chosen8.example',
+      'http://127.0.0.1.chosen8.example',
+      'http://0.0.0.0:3001',
+      'http://192.168.1.10:3001',
+      'https://play.chosen8.example,http://play.chosen8.example',
+    ]) {
+      expect(invalidKeysOf({ ...required, ALLOWED_ORIGINS: bad }), bad).toEqual(['ALLOWED_ORIGINS']);
+    }
   });
 
   it('refuses a MAIL_FROM that is not one sender address or that could add a header', () => {
@@ -207,6 +282,21 @@ describe('env.ts accounts variables (feature 003)', () => {
       'CHOSEN8 <no-reply@chosen8.example>\r\nBcc: other@chosen8.example',
       'no-reply@chosen8.example\nBcc: other@chosen8.example',
       'a@chosen8.example, b@chosen8.example',
+      'CHOSEN8\r\nBcc: other@chosen8.example <no-reply@chosen8.example>',
+      'CHOSEN8\nX <no-reply@chosen8.example>',
+      'CHO\tSEN8 <no-reply@chosen8.example>',
+      `CHO${NUL}SEN8 <no-reply@chosen8.example>`,
+      `CHO${RTL_OVERRIDE}SEN8 <no-reply@chosen8.example>`,
+      'no-reply@chosen8.example(c)',
+      'CHOSEN8 <no-reply@chosen8.example(c)>',
+      'CHOSEN8 (c) <no-reply@chosen8.example>',
+      '"CHOSEN8" <no-reply@chosen8.example>',
+      'CHOSEN8: <no-reply@chosen8.example>',
+      'CHOSEN8 <no-reply@chosen8.example> ',
+      ' <no-reply@chosen8.example>',
+      'CHOSEN8 <a@b@chosen8.example>',
+      'a@b@chosen8.example',
+      `no-reply${NUL}@chosen8.example`,
     ]) {
       expect(invalidKeysOf({ ...required, MAIL_FROM: bad }), bad).toEqual(['MAIL_FROM']);
     }
@@ -235,6 +325,43 @@ describe('env.ts accounts variables (feature 003)', () => {
       expect(printed).not.toContain(value);
     }
     expect(invalidKeysOf(values)).toEqual(['ALLOWED_ORIGINS', 'AUTH_SECRET', 'GOOGLE_CLIENT_ID', 'SMTP_USER']);
+  });
+});
+
+describe('the environment the tests start the server with', () => {
+  it('allows the origin of the port the server listens on', () => {
+    const env = buildServerEnv({}, { runtime: 'node', port: 45678 });
+    expect(env.ALLOWED_ORIGINS).toBe('http://127.0.0.1:45678');
+    expect(env.PORT).toBe('45678');
+    expect(parseEnv(env).ok).toBe(true);
+  });
+
+  it('keeps a value passed in from the environment, and lets the caller override both', () => {
+    const base = {
+      AUTH_SECRET: 'environment-auth-secret-0123456789-xyz',
+      ALLOWED_ORIGINS: 'https://from-environment.chosen8.example',
+      SMTP_HOST: 'from-environment',
+      MAIL_FROM: 'from-environment@chosen8.example',
+    };
+    const kept = buildServerEnv(base, { runtime: 'node', port: 45678 });
+    expect(kept.AUTH_SECRET).toBe(base.AUTH_SECRET);
+    expect(kept.ALLOWED_ORIGINS).toBe(base.ALLOWED_ORIGINS);
+    expect(kept.SMTP_HOST).toBe('from-environment');
+    expect(kept.MAIL_FROM).toBe('from-environment@chosen8.example');
+
+    const overridden = buildServerEnv(base, {
+      runtime: 'node',
+      port: 45678,
+      env: { ALLOWED_ORIGINS: 'https://from-caller.chosen8.example', AUTH_SECRET: undefined },
+    });
+    expect(overridden.ALLOWED_ORIGINS).toBe('https://from-caller.chosen8.example');
+    expect(overridden.AUTH_SECRET).toBeUndefined();
+    // The listen address is always the test's own.
+    expect(buildServerEnv({ HOST: '0.0.0.0', PORT: '1' }, { runtime: 'bun', port: 45678 })).toMatchObject({
+      HOST: '127.0.0.1',
+      PORT: '45678',
+      SERVER_RUNTIME: 'bun',
+    });
   });
 });
 

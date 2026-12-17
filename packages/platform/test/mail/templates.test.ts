@@ -11,6 +11,11 @@ const RESET_URL = 'https://play.chosen8.example/reset/fixture-token-def';
 
 const MARKUP_HANDLE = '<img src=x onerror=alert(1)>';
 const MARKUP_ADDRESS = '"<script>alert(1)</script>"@chosen8.example';
+const RTL_OVERRIDE = String.fromCharCode(0x202e);
+const ZERO_WIDTH_SPACE = String.fromCharCode(0x200b);
+const ZERO_WIDTH_JOINER = String.fromCharCode(0x200d);
+const SOFT_HYPHEN = String.fromCharCode(0xad);
+const BYTE_ORDER_MARK = String.fromCharCode(0xfeff);
 
 function all(): Array<[string, MailContent]> {
   return [
@@ -104,7 +109,7 @@ describe('mail templates escape whatever a player supplied', () => {
   it.each([
     ['verify', verifyEmailMail({ handle: MARKUP_HANDLE, verifyUrl: VERIFY_URL })],
     ['reset', passwordResetMail({ handle: MARKUP_HANDLE, resetUrl: RESET_URL })],
-    ['email change', emailChangeNoticeMail({ handle: MARKUP_HANDLE, newEmail: MARKUP_ADDRESS })],
+    ['email change', emailChangeNoticeMail({ handle: MARKUP_HANDLE, newEmail: 'new-address@chosen8.example' })],
   ])('%s: a handle containing markup arrives as text, not as an element', (_name, mail) => {
     expect(mail.html).not.toContain('<img');
     expect(mail.html).not.toMatch(/<[^>]*onerror/i);
@@ -113,10 +118,46 @@ describe('mail templates escape whatever a player supplied', () => {
     expect(mail.text).toContain(MARKUP_HANDLE);
   });
 
-  it('escapes an address containing markup and quotes', () => {
-    const mail = emailChangeNoticeMail({ handle: 'lumen_fox', newEmail: MARKUP_ADDRESS });
-    expect(mail.html).not.toContain('<script');
-    expect(mail.html).toContain('&quot;&lt;script&gt;alert(1)&lt;/script&gt;&quot;@chosen8.example');
+  it('escapes what an address may contain', () => {
+    const mail = emailChangeNoticeMail({ handle: 'lumen_fox', newEmail: `o'brien&co@chosen8.example` });
+    expect(mail.html).toContain('o&#39;brien&amp;co@chosen8.example');
+    expect(mail.html).not.toContain(`o'brien&co`);
+    expect(mail.text).toContain(`o'brien&co@chosen8.example`);
+  });
+
+  it.each([
+    ['markup and quotes', MARKUP_ADDRESS],
+    ['a display name', 'Someone <new-address@chosen8.example>'],
+    ['a second address in angle brackets', 'victim@chosen8.example<other@chosen8.example>'],
+    ['a comment', 'new-address@chosen8.example(c)'],
+    ['a second @', 'a@b@chosen8.example'],
+    ['two addresses', 'a@chosen8.example,b@chosen8.example'],
+    ['a space', 'new address@chosen8.example'],
+    ['a line break', 'a@chosen8.example\nBcc: b@chosen8.example'],
+    ['a right-to-left override', `new${RTL_OVERRIDE}address@chosen8.example`],
+    ['no @', 'new-address'],
+    ['nothing', ''],
+  ])('refuses to write a notice about a new address with %s', (_what, newEmail) => {
+    expect(() => emailChangeNoticeMail({ handle: 'lumen_fox', newEmail })).toThrow();
+  });
+
+  it('removes invisible format characters from a handle, in both parts', () => {
+    const handle = `lu${ZERO_WIDTH_SPACE}men${RTL_OVERRIDE}_f${ZERO_WIDTH_JOINER}o${SOFT_HYPHEN}x${BYTE_ORDER_MARK}`;
+    for (const mail of [
+      verifyEmailMail({ handle, verifyUrl: VERIFY_URL }),
+      passwordResetMail({ handle, resetUrl: RESET_URL }),
+      emailChangeNoticeMail({ handle, newEmail: 'new-address@chosen8.example' }),
+    ]) {
+      expect(mail.text).toContain('Hello lumen_fox,');
+      expect(mail.html).toContain('Hello lumen_fox,');
+      expect(mail.text + mail.html).not.toMatch(/\p{Cf}/u);
+    }
+  });
+
+  it('refuses a link that is not a valid address even though it starts like one', () => {
+    for (const url of ['https://', 'http://:80', 'https://%zz/verify']) {
+      expect(() => verifyEmailMail({ handle: 'lumen_fox', verifyUrl: url }), url).toThrow();
+    }
   });
 
   it('escapes ampersands, quotes and apostrophes too', () => {
@@ -157,7 +198,5 @@ describe('mail templates escape whatever a player supplied', () => {
     expect(mail.text.split('\n').filter((line) => line.startsWith('Your account is locked'))).toHaveLength(0);
     expect(mail.html).not.toMatch(/lumen[\r\n]/);
 
-    const notice = emailChangeNoticeMail({ handle: 'lumen_fox', newEmail: 'a@chosen8.example\nBcc: b@chosen8.example' });
-    expect(notice.text.split('\n').filter((line) => line.startsWith('Bcc:'))).toHaveLength(0);
   });
 });

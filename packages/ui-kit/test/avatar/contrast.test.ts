@@ -15,6 +15,28 @@ describe('contrast ratio (WCAG 2 definition)', () => {
     expect(contrastRatio('#ff0000', '#ffffff')).toBeCloseTo(4.0, 2);
   });
 
+  it('uses the linear part of the formula for dark channels and the curve above it', () => {
+    // Channel 10 of 255 is below the 0.04045 threshold, channel 11 is above it. Values worked out
+    // from the definition, independently of this code.
+    expect(relativeLuminance('#0a0a0a')).toBeCloseTo(0.003035269835, 10);
+    expect(relativeLuminance('#0b0b0b')).toBeCloseTo(0.003346535764, 10);
+    expect(relativeLuminance('#404040')).toBeCloseTo(0.051269458374, 10);
+    expect(relativeLuminance('#808080')).toBeCloseTo(0.215860500114, 10);
+    // One channel on each side of the threshold, and the three channel weights.
+    expect(relativeLuminance('#0a0b0c')).toBeCloseTo(0.003304184574, 10);
+    expect(relativeLuminance('#ff0000')).toBeCloseTo(0.2126, 10);
+    expect(relativeLuminance('#00ff00')).toBeCloseTo(0.7152, 10);
+    expect(relativeLuminance('#0000ff')).toBeCloseTo(0.0722, 10);
+  });
+
+  it('matches reference ratios for dark colours too', () => {
+    expect(contrastRatio('#404040', '#ffffff')).toBeCloseTo(10.37, 2);
+    expect(contrastRatio('#808080', '#000000')).toBeCloseTo(5.32, 2);
+    expect(contrastRatio('#1a1a1a', '#ffffff')).toBeCloseTo(17.4, 2);
+    expect(contrastRatio('#0a0a0a', '#000000')).toBeCloseTo(1.0607054, 6);
+    expect(contrastRatio('#0b0b0b', '#000000')).toBeCloseTo(1.0669307, 6);
+  });
+
   it('does not depend on the order of the two colours or on letter case', () => {
     expect(contrastRatio('#1f3a5f', '#FFFFFF')).toBe(contrastRatio('#ffffff', '#1F3A5F'));
   });
