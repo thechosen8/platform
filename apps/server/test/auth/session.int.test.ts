@@ -547,7 +547,7 @@ for (const runtime of selectedRuntimes()) {
       const response = await fetch(`${server.url}/api/auth/sign-in/email`, {
         method: 'POST',
         // The sign-in limit needs a client address, and looks the account up before the library does.
-        headers: { 'content-type': 'application/json', origin: webOrigin, 'x-forwarded-for': '203.0.113.9' },
+        headers: { 'content-type': 'application/json', origin: webOrigin, 'x-forwarded-for': freshAddress() },
         body: JSON.stringify({ email, password: PASSWORD }),
       });
       expect(response.status).toBe(500);
@@ -556,7 +556,7 @@ for (const runtime of selectedRuntimes()) {
 
       const signUp = await fetch(`${server.url}/api/auth/sign-up/email`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', origin: webOrigin, 'x-forwarded-for': '203.0.113.9' },
+        headers: { 'content-type': 'application/json', origin: webOrigin, 'x-forwarded-for': freshAddress() },
         body: JSON.stringify(signUpBody(email)),
       });
       expect(signUp.status).toBe(500);
