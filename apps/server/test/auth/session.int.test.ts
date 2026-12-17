@@ -2,6 +2,7 @@ import { runMigrations } from '@chosen8/db/migrate';
 import { createScratchDatabase, type ScratchDatabase } from '@chosen8/db/testing';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { clientAddress } from '../../src/middleware/session.ts';
 import type { RuntimeName } from '../../src/runtime/adapter.ts';
 import { getFreePort, spawnServer, type SpawnedServer } from '../helpers/spawn-server.ts';
 
@@ -56,6 +57,9 @@ for (const runtime of selectedRuntimes()) {
           AUTH_SECRET,
           ALLOWED_ORIGINS: `${webOrigin},${OTHER_CLIENT_ORIGIN}`,
           NODE_ENV: 'production',
+          // Vitest sets TEST, with which the library takes a missing client address for 127.0.0.1.
+          // Unset, as in a deployment, a missing address is stored as none.
+          TEST: undefined,
           GOOGLE_CLIENT_ID: '',
           GOOGLE_CLIENT_SECRET: '',
           DISCORD_CLIENT_ID: '',
@@ -93,11 +97,11 @@ for (const runtime of selectedRuntimes()) {
       return { cookie, bearer };
     }
 
-    async function newAccount(): Promise<SignedIn> {
+    async function newAccount(forwardedFor = '203.0.113.7'): Promise<SignedIn> {
       seq += 1;
       const response = await request('/api/auth/sign-up/email', {
         method: 'POST',
-        headers: { origin: webOrigin, 'x-forwarded-for': '203.0.113.7' },
+        headers: { origin: webOrigin, 'x-forwarded-for': forwardedFor },
         body: { name: '', email: `player-${runtime}-${seq}@chosen8.example`, password: PASSWORD },
       });
       expect(response.status).toBe(200);
@@ -160,6 +164,110 @@ for (const runtime of selectedRuntimes()) {
     it('stores the address the proxy names as the session address (research D4)', async () => {
       const account = await newAccount();
       expect((await sessionRows(account.userId)).map((row) => row.ip_address)).toEqual(['203.0.113.7']);
+    });
+
+    it.each([
+      '203.0.113.9',
+      '::ffff:203.0.113.10',
+      '::ffff:cb00:710b',
+      '2001:db8:1:2:3:4:5:6',
+      '2001:DB8::1',
+      '203.0.113.7, 198.51.100.1',
+      'not-an-address',
+      '203.0.113.7:4000',
+    ])('reads the client address %s as the library stores it (finding 13)', async (forwardedFor) => {
+      const account = await newAccount(forwardedFor);
+      const [row] = await sessionRows(account.userId);
+      // The library stores "no address" as an empty string.
+      expect(row?.ip_address || null).toBe(clientAddress(new Headers({ 'x-forwarded-for': forwardedFor })));
+    });
+
+    describe('error answers of the library\'s routes have the shared body (finding 14)', () => {
+      it.each([
+        ['POST', '/api/auth/get-access-token'],
+        ['POST', '/api/auth/refresh-token'],
+        ['GET', '/api/auth/account-info'],
+        ['POST', '/api/auth/verify-password'],
+        ['POST', '/api/auth/update-user'],
+        ['GET', '/api/auth/no-such-route'],
+      ])('%s %s is closed: 404 NOT_FOUND, also for a signed-in account', async (method, path) => {
+        const account = await newAccount();
+        const response = await request(path, {
+          method,
+          headers: { origin: webOrigin, cookie: account.cookie },
+          ...(method === 'POST' ? { body: { providerId: 'google', password: PASSWORD, name: 'Chosen Name' } } : {}),
+        });
+        expect(response.status).toBe(404);
+        const body = (await response.json()) as Record<string, unknown>;
+        expect(body['code']).toBe('NOT_FOUND');
+        expect(typeof body['message']).toBe('string');
+        expect(await sql`select name, image from "user" where id = ${account.userId}`).toEqual([{ name: '', image: null }]);
+      });
+
+      it('a body the library does not accept gets a code and a message', async () => {
+        const response = await request('/api/auth/sign-in/email', { method: 'POST', headers: { origin: webOrigin }, body: { email: 12 } });
+        expect(response.status).toBe(400);
+        const body = (await response.json()) as Record<string, unknown>;
+        expect(typeof body['code']).toBe('string');
+        expect(String(body['code']).length).toBeGreaterThan(0);
+        expect(typeof body['message']).toBe('string');
+      });
+
+      it('a wrong password gets a code and a message, and says nothing about the address', async () => {
+        const response = await request('/api/auth/sign-in/email', {
+          method: 'POST',
+          headers: { origin: webOrigin },
+          body: { email: 'nobody-here@chosen8.example', password: PASSWORD },
+        });
+        expect(response.status).toBe(401);
+        const body = (await response.json()) as Record<string, unknown>;
+        expect(typeof body['code']).toBe('string');
+        expect(typeof body['message']).toBe('string');
+      });
+    });
+
+    describe('what the library\'s routes refuse, through the server', () => {
+      it('a guest session on top of a session: 409 ALREADY_SIGNED_IN, and the account stays signed in (finding 16)', async () => {
+        const account = await newAccount();
+        const before = await countUsers();
+        const response = await request('/api/auth/sign-in/anonymous', { method: 'POST', headers: { origin: webOrigin, cookie: account.cookie }, body: {} });
+        expect(response.status).toBe(409);
+        expect(((await response.json()) as { code: string }).code).toBe('ALREADY_SIGNED_IN');
+        expect(response.headers.getSetCookie()).toEqual([]);
+        expect(await countUsers()).toBe(before);
+        expect(((await (await me({ cookie: account.cookie })).json()) as { userId: string }).userId).toBe(account.userId);
+
+        const byToken = await request('/api/auth/sign-in/anonymous', {
+          method: 'POST',
+          headers: { origin: OTHER_CLIENT_ORIGIN, authorization: `Bearer ${account.bearer}` },
+          body: {},
+        });
+        expect(byToken.status).toBe(409);
+        expect(await countUsers()).toBe(before);
+      });
+
+      it('an id token sent by the client, on sign-in and on link (finding 1)', async () => {
+        const guest = await newGuest();
+        const idToken = { token: 'made-up.made-up.made-up' };
+        const link = await request('/api/auth/link-social', { method: 'POST', headers: { origin: webOrigin, cookie: guest.cookie }, body: { provider: 'google', idToken } });
+        expect(link.status).toBe(400);
+        expect(((await link.json()) as { code: string }).code).toBe('ID_TOKEN_NOT_SUPPORTED');
+        const signIn = await request('/api/auth/sign-in/social', { method: 'POST', headers: { origin: webOrigin }, body: { provider: 'google', idToken } });
+        expect(signIn.status).toBe(400);
+        expect(await sql`select id from "account" where user_id = ${guest.userId}`).toHaveLength(0);
+      });
+
+      it('a sign-up with a placeholder address (finding 3)', async () => {
+        const before = await countUsers();
+        const response = await request('/api/auth/sign-up/email', {
+          method: 'POST',
+          headers: { origin: webOrigin },
+          body: { name: '', email: 'deleted-abc@placeholder.invalid', password: PASSWORD },
+        });
+        expect(response.status).toBe(400);
+        expect(((await response.json()) as { code: string }).code).toBe('INVALID_EMAIL');
+        expect(await countUsers()).toBe(before);
+      });
     });
 
     describe('a mutating request needs an Origin on the allow-list', () => {
@@ -392,5 +500,61 @@ for (const runtime of selectedRuntimes()) {
       for (const secret of all) expect(output).not.toContain(secret);
       expect(output).not.toMatch(/@chosen8\.example/);
     });
+  });
+}
+
+for (const runtime of selectedRuntimes()) {
+  describe.skipIf(skip)(`with the database down on ${runtime} (review of PR #33, finding 2)`, () => {
+    let server: SpawnedServer;
+    let webOrigin: string;
+    const DB_PASSWORD = 'fixture-db-password-down';
+
+    beforeAll(async () => {
+      const port = await getFreePort();
+      webOrigin = `http://127.0.0.1:${port}`;
+      server = await spawnServer({
+        runtime,
+        port,
+        env: {
+          // Nothing listens there, so every query fails at once.
+          DATABASE_URL: `postgres://fixture-user:${DB_PASSWORD}@127.0.0.1:1/chosen8_none`,
+          AUTH_SECRET,
+          ALLOWED_ORIGINS: webOrigin,
+          NODE_ENV: 'production',
+        },
+        readyTimeoutMs: 20_000,
+      });
+    }, 60_000);
+
+    afterAll(async () => {
+      await server?.stop();
+    }, 30_000);
+
+    it('a sign-in answers INTERNAL, and the output holds no address, password, SQL or parameter', async () => {
+      const email = 'reader-down@chosen8.example';
+      const response = await fetch(`${server.url}/api/auth/sign-in/email`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: webOrigin },
+        body: JSON.stringify({ email, password: PASSWORD }),
+      });
+      expect(response.status).toBe(500);
+      const text = await response.text();
+      expect(JSON.parse(text)).toEqual({ code: 'INTERNAL', message: expect.any(String) as string });
+
+      const signUp = await fetch(`${server.url}/api/auth/sign-up/email`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: webOrigin },
+        body: JSON.stringify({ name: '', email, password: PASSWORD }),
+      });
+      expect(signUp.status).toBe(500);
+      const withCookie = await fetch(`${server.url}/api/me`, { headers: { cookie: 'chosen8.session_token=made-up-token.bWFkZS11cA' } });
+      expect([401, 500]).toContain(withCookie.status);
+
+      const output = `${text}\n${await signUp.text()}\n${server.getStdout()}\n${server.getStderr()}`;
+      expect(output).toContain('"request_failed"');
+      for (const secret of [email, 'reader-down', PASSWORD, DB_PASSWORD, AUTH_SECRET, 'select ', 'SELECT ', 'insert ', 'params', 'SERVER_ERROR', 'made-up-token', '"user"']) {
+        expect(output, secret).not.toContain(secret);
+      }
+    }, 30_000);
   });
 }

@@ -55,12 +55,27 @@ describe('smtpTransportOptions: the connection is encrypted before a login is se
     expect(options.auth).toEqual({ user: 'mailer', pass: FIXTURE_PASSWORD });
   });
 
-  it('without a login: no credentials, and the connection is upgraded when the server offers it', () => {
+  it('without a login: no credentials, and the upgrade is still required, so a mail with a link does not go out in clear', () => {
     const options = smtpTransportOptions(BASE);
     expect(options.secure).toBe(false);
     expect('auth' in options).toBe(false);
-    expect('requireTLS' in options).toBe(false);
+    expect(options.requireTLS).toBe(true);
+    expect(smtpTransportOptions({ ...BASE, requireTls: true }).requireTLS).toBe(true);
     expect('ignoreTLS' in options).toBe(false);
+  });
+
+  it('only requireTls: false lets a connection without a login stay in clear (the local Mailpit)', () => {
+    const options = smtpTransportOptions({ ...BASE, requireTls: false });
+    expect(options.secure).toBe(false);
+    expect('requireTLS' in options).toBe(false);
+    expect('auth' in options).toBe(false);
+    expect('ignoreTLS' in options).toBe(false);
+  });
+
+  it('refuses requireTls: false together with a login, whatever else is set', () => {
+    expect(() => smtpTransportOptions({ ...BASE, requireTls: false, user: 'mailer', password: FIXTURE_PASSWORD })).toThrow(RangeError);
+    expect(() => smtpTransportOptions({ ...BASE, secure: true, requireTls: false, user: 'mailer', password: FIXTURE_PASSWORD })).toThrow(RangeError);
+    expect(() => createMailerForEnvironment({ ...BASE, nodeEnv: 'development', requireTls: false, user: 'mailer', password: FIXTURE_PASSWORD })).toThrow(RangeError);
   });
 
   it('never switches certificate checking off, and does not accept TLS older than 1.2', () => {

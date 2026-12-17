@@ -204,6 +204,32 @@ describe('env.ts accounts variables (feature 003)', () => {
     }
   });
 
+  it('requires TLS for mail unless SMTP_REQUIRE_TLS is exactly false, and never allows that with a login', () => {
+    const unset = parseEnv(required);
+    expect(unset.ok && unset.data.SMTP_REQUIRE_TLS).toBe(true);
+    const empty = parseEnv({ ...required, SMTP_REQUIRE_TLS: '' });
+    expect(empty.ok && empty.data.SMTP_REQUIRE_TLS).toBe(true);
+    const on = parseEnv({ ...required, SMTP_REQUIRE_TLS: 'true' });
+    expect(on.ok && on.data.SMTP_REQUIRE_TLS).toBe(true);
+    const off = parseEnv({ ...required, SMTP_REQUIRE_TLS: 'false' });
+    expect(off.ok).toBe(true);
+    expect(off.ok && off.data.SMTP_REQUIRE_TLS).toBe(false);
+    for (const bad of ['0', 'no', 'False', 'FALSE', 'off', ' false', '1']) {
+      expect(invalidKeysOf({ ...required, SMTP_REQUIRE_TLS: bad }), bad).toEqual(['SMTP_REQUIRE_TLS']);
+    }
+    const withLogin = { ...required, SMTP_USER: 'fixture-user', SMTP_PASSWORD: 'fixture-password' };
+    expect(parseEnv({ ...withLogin, SMTP_REQUIRE_TLS: 'true' }).ok).toBe(true);
+    expect(invalidKeysOf({ ...withLogin, SMTP_REQUIRE_TLS: 'false' })).toEqual(['SMTP_REQUIRE_TLS']);
+    expect(invalidKeysOf({ ...withLogin, SMTP_SECURE: 'true', SMTP_REQUIRE_TLS: 'false' })).toEqual(['SMTP_REQUIRE_TLS']);
+  });
+
+  it('reads NODE_ENV as it is written, and an empty one as unset', () => {
+    const production = parseEnv({ ...required, NODE_ENV: 'production' });
+    expect(production.ok && production.data.NODE_ENV).toBe('production');
+    const unset = parseEnv({ ...required, NODE_ENV: '' });
+    expect(unset.ok && unset.data.NODE_ENV).toBeUndefined();
+  });
+
   it('reads the SMTP settings and refuses half a login, a bad port and a bad TLS flag', () => {
     const result = parseEnv({
       ...required,

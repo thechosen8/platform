@@ -119,10 +119,41 @@ describe('the SMTP mailer on the wire (T017)', () => {
         expect(result.output).not.toContain(wrong);
       }, 40_000);
 
-      it('without a login, against a server without TLS (the development Mailpit): delivered in clear', async () => {
+      it('without a login, against a server that offers no STARTTLS: nothing is sent (finding 5)', async () => {
         server = await startFakeSmtp({ mode: { kind: 'plain' } });
         const result = await runProbe(runtime, {
           options: { from: FROM, host: '127.0.0.1', port: server.port, secure: false },
+          to: 'player@chosen8.example',
+          subject: 'Wire probe',
+        });
+
+        expect(result.runtime).toBe(runtime);
+        expect(result.ok).toBe(false);
+        expect(server.accepted).toEqual([]);
+        expect(server.lines.some(({ line }) => /^EHLO/i.test(line))).toBe(true);
+        expect(server.lines.every(({ line }) => !/^(MAIL|RCPT|DATA)/i.test(line))).toBe(true);
+        expect(result.logs).toHaveLength(1);
+      }, 40_000);
+
+      it.skipIf(needsCertificate)('without a login over STARTTLS: the message goes only after the upgrade', async () => {
+        if (certificate === null) throw new Error('no certificate');
+        server = await startFakeSmtp({ mode: { kind: 'starttls', certificate } });
+        const result = await runProbe(runtime, {
+          options: { from: FROM, host: '127.0.0.1', port: server.port, secure: false, trustedCertificate: certificate.cert },
+          to: 'player@chosen8.example',
+          subject: 'Wire probe',
+        });
+
+        expect(result).toMatchObject({ runtime, ok: true, logs: [] });
+        expect(server.accepted).toHaveLength(1);
+        const clear = server.lines.filter(({ encrypted }) => !encrypted).map(({ line }) => line.split(' ')[0]?.toUpperCase());
+        expect(clear).toEqual(['EHLO', 'STARTTLS']);
+      }, 40_000);
+
+      it('without a login and with requireTls: false, against a server without TLS (the development Mailpit): delivered in clear', async () => {
+        server = await startFakeSmtp({ mode: { kind: 'plain' } });
+        const result = await runProbe(runtime, {
+          options: { from: FROM, host: '127.0.0.1', port: server.port, secure: false, requireTls: false },
           to: 'player@chosen8.example',
           subject: 'Wire probe',
         });
