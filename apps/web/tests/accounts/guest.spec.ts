@@ -79,7 +79,7 @@ test.describe('play as a guest', () => {
     await expect(page.getByTestId('playing-as')).toContainText(handle);
     await expect(play).toHaveCount(0);
 
-    // The save-progress prompt, with its link (the form behind it is a later task).
+    // The save-progress prompt, with its link to the upgrade form (T044).
     const prompt = page.getByTestId('save-progress');
     await expect(prompt).toContainText('guest');
     await expect(prompt.getByRole('link', { name: 'Save your progress' })).toHaveAttribute('href', '/signup');

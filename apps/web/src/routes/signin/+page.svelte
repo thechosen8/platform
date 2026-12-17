@@ -17,6 +17,11 @@
   {#if data.notice !== null}
     <p class="notice" role="status" data-testid="notice">{data.notice}</p>
   {/if}
+  {#if data.isGuest}
+    <p class="notice" data-testid="guest-signin-notice">
+      You are playing as a guest. Signing in to an account you already have leaves this guest's progress behind; it is not added to the account. To keep it, <a href="/signup">save your progress</a> in a new account instead.
+    </p>
+  {/if}
   {#if form?.problem}
     <p class="problem" role="alert" data-testid="form-problem">{form.problem}</p>
   {/if}

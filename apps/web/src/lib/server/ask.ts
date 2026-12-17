@@ -44,6 +44,11 @@ export function post(event: Asker, path: string, body: Record<string, unknown> =
   return send(event, path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 }
 
+/** `PATCH path` with a JSON body. */
+export function patch(event: Asker, path: string, body: Record<string, unknown> = {}): Promise<Answer> {
+  return send(event, path, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+}
+
 /** `GET path`. */
 export function get(event: Asker, path: string): Promise<Answer> {
   return send(event, path, { method: 'GET' });

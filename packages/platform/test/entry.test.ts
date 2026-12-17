@@ -30,8 +30,13 @@ function packagesReachedFrom(entry: string): Set<string> {
 }
 
 describe('package entries', () => {
-  it('has the entries: root, auth, handles, ids, lobby, mail, ratelimit, room-codes, testing', () => {
-    expect(Object.keys(manifest.exports).sort()).toEqual(['.', './auth', './handles', './ids', './lobby', './mail', './ratelimit', './room-codes', './testing']);
+  it('has the entries: root, auth, handles, ids, lobby, mail, profiles, ratelimit, room-codes, testing', () => {
+    expect(Object.keys(manifest.exports).sort()).toEqual(['.', './auth', './handles', './ids', './lobby', './mail', './profiles', './ratelimit', './room-codes', './testing']);
+  });
+
+  it('keeps the profiles entry to the database: no auth or mail library', () => {
+    const reached = [...packagesReachedFrom(manifest.exports['./profiles'] ?? 'missing')].filter((name) => !name.startsWith('node:')).sort();
+    expect(reached).toEqual(['@chosen8/db/client', '@chosen8/db/schema', 'drizzle-orm']);
   });
 
   it('keeps the pure parts of live play free of every library: ids and room codes import nothing, the lobby only the engine and the registry', () => {

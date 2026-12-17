@@ -15,6 +15,7 @@ import { createGuestHooks, guestSignInInOneTransaction } from './guest.ts';
 import { createUserInfoGate, refuseBeforeRoute } from './guards.ts';
 import { createLibraryLogger, type LogLine } from './log.ts';
 import { noteCreatedUser, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, signUpInOneTransaction, type SignUpRules } from './signup.ts';
+import type { StartedSession } from './upgrade.ts';
 
 export { ALREADY_SIGNED_IN, GUEST_USE_UPGRADE, ID_TOKEN_NOT_SUPPORTED, INVALID_EMAIL, UPGRADE_CONFLICT } from './guards.ts';
 export { createGuestProfile, GUEST_HANDLE_ATTEMPTS, GUEST_SIGN_IN_PATH, GuestHandleUnavailableError, guestSignInInOneTransaction, isGuestSignIn } from './guest.ts';
@@ -31,6 +32,8 @@ export { HANDLE_CHANGE_INTERVAL_MS, listOwnSessions, readOwnAccount, readOwnIden
 export type { OwnAccount, OwnIdentity, OwnSession } from './identity.ts';
 export { isEmailSignUp, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, SIGN_UP_FLOOR_MS, SIGN_UP_PATH, signUpInOneTransaction } from './signup.ts';
 export type { SignUpOptions, SignUpRefusal, SignUpRules } from './signup.ts';
+export { upgradeGuest } from './upgrade.ts';
+export type { StartedSession, UpgradeDeps, UpgradeOutcome, UpgradeRefusal } from './upgrade.ts';
 export { createLastSeenTracker, LAST_SEEN_INTERVAL_MS, LAST_SEEN_MAX_SESSIONS } from './last-seen.ts';
 export type { LastSeenOptions, LastSeenTracker } from './last-seen.ts';
 export { isPlaceholderEmail, PLACEHOLDER_EMAIL_DOMAIN, placeholderEmail, realEmailOrNull } from './placeholder.ts';
@@ -323,6 +326,31 @@ export function createAuth(config: AuthConfig) {
         return false;
       }
       return context.password.verify({ hash: credential.password, password });
+    },
+    /**
+     * Makes the credential account of the identity whose session `headers` carry (a cookie or a
+     * signed bearer token), with the library's server-side `setPassword`: for the guest upgrade
+     * (./upgrade.ts), inside its transaction. The library refuses an identity that has one.
+     */
+    async setOwnPassword(headers: Headers, newPassword: string): Promise<void> {
+      await auth.api.setPassword({ body: { newPassword }, headers });
+    },
+    /**
+     * Signs in with `email` and `password` through the library's own sign-in, for the guest
+     * upgrade (./upgrade.ts), which replaces the guest's session with this one (review of PR #47,
+     * finding 2). The new session records the request's device and client address, and nothing
+     * else of the request reaches the library: no cookie and no token, so the sign-in is not
+     * taken for a guest's. Answers the new session's token (to find its row) and the library's
+     * answer headers: the signed cookie and the signed bearer token (`set-auth-token`).
+     */
+    async startSession(requestHeaders: Headers, email: string, password: string): Promise<StartedSession> {
+      const headers = new Headers();
+      for (const name of ['user-agent', CLIENT_ADDRESS_HEADER]) {
+        const value = requestHeaders.get(name);
+        if (value !== null) headers.set(name, value);
+      }
+      const answer = await auth.api.signInEmail({ body: { email, password }, headers, returnHeaders: true });
+      return { token: answer.response.token, headers: answer.headers };
     },
   });
 }

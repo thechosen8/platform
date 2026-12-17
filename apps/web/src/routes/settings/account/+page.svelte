@@ -24,7 +24,9 @@
   {/if}
 
   {#if data.isGuest}
-    <p class="notice" data-testid="guest-notice">You are playing as a guest. A guest has no email address or password; turning a guest into an account is not available yet.</p>
+    <p class="notice" data-testid="guest-notice">
+      You are playing as a guest. A guest has no email address or password. <a href="/signup">Save your progress</a> by creating your account.
+    </p>
   {:else}
     <section aria-labelledby="email-heading">
       <h2 id="email-heading">Email address</h2>
