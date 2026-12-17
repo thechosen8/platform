@@ -92,7 +92,7 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 
 ### Tests for User Story 2
 
-- [x] T027 [P] [US2] Tap-target measurement script: every shard and control ≥ 44 × 44 px at 360 px width, no overlapping targets (today the Heartring shards fail) in games/conquest/ui/scripts/measure-targets.ts
+- [x] T027 [P] [US2] Tap-target measurement script: every shard and control ≥ 44 × 44 px at 360 px width, no overlapping targets (today the Heartring shards fail) in apps/demo/scripts/measure-targets.ts
 - [x] T028 [P] [US2] Extend the browser check with a keyboard-only full match and a run with reduced motion emulated that fails on any running animation during playback in apps/demo/scripts/verify.ts
 
 ### Implementation for User Story 2
@@ -254,7 +254,7 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 ## Parallel Example: User Story 2
 
 ```bash
-Task: "Tap-target measurement script in games/conquest/ui/scripts/measure-targets.ts"
+Task: "Tap-target measurement script in apps/demo/scripts/measure-targets.ts"
 Task: "Keyboard-only and reduced-motion runs in apps/demo/scripts/verify.ts"
 Task: "Sigil and name with colour in games/conquest/ui/src/Sigil.svelte and guilds.ts"
 Task: "Assistive text per shard in games/conquest/ui/src/describe.ts"
