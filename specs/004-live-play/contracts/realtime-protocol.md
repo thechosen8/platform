@@ -67,6 +67,8 @@ Field meanings: the match payloads are the messages the 002 host builds (`send` 
 
 Spectators receive `match.step` and `match.end` delayed by `spectatorDelaySteps` (FR-025) and never `mySubmission`.
 
+**To settle when 004 is tasked** (the payloads above predate the host of 002 version 1): map `match.sync` onto the host's `SyncInfo` and `match.step` onto its `step` message. Still missing here are `phase`, `startsAt` (the countdown), `locked` (seats that have answered) and `end`; `deadlines` becomes the decision's `clocks` (`turnEndsAt` and `dueAt` per seat); `mySubmission` is `SyncInfo.mine`. The host also sends `locked` and `seat` messages of its own.
+
 ## 6. Error codes
 
 | Code | Meaning |
