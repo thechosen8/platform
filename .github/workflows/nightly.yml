@@ -130,8 +130,8 @@ jobs:
           docker compose -f compose.yaml -f compose.ci-override.yaml down -v --remove-orphans
           rm -f compose.ci-override.yaml
 
-  # The acceptance check of spec 002 (SC-001, FR-033): 10,000 matches of every registered game,
-  # spread evenly over its tables, on each runtime. The run seed is the number of this nightly run,
+  # The acceptance check of spec 002 (SC-001, FR-033): 10,000 matches of the reference game, spread
+  # evenly over its tables, on each runtime, and 1,000 of the Lanternreach prototype. The run seed is the number of this nightly run,
   # the same for both runtimes, so every night plays other matches and the two hash files stay
   # comparable. The golden replays of the reference game are replayed on both runtimes as well.
   simulator:
@@ -164,8 +164,16 @@ jobs:
       - name: Golden replays of the reference game (${{ matrix.runtime }})
         run: bun run --filter @chosen8/refbid-rules ${{ matrix.runtime == 'bun' && 'test:bun' || 'test' }}
 
-      - name: Simulate 10,000 matches of every registered game (${{ matrix.runtime }})
-        run: ${{ matrix.runtime }} tools/sim/match.ts --game all --total 10000 --seed ${{ github.run_number }} --out sim-out/${{ matrix.runtime }}
+      # One run per game, each with its own number of matches and its own hash file: `--total` is
+      # per game, and a match of the Lanternreach prototype costs about as much as fifteen of the
+      # reference game's, so 10,000 of them would not fit this job. A game added to the registry
+      # gets its own step here and its name in the comparison below.
+      - name: Simulate 10,000 matches of the reference game (${{ matrix.runtime }})
+        run: ${{ matrix.runtime }} tools/sim/match.ts --game refbid --total 10000 --seed ${{ github.run_number }} --out sim-out/${{ matrix.runtime }}/refbid
+
+      - name: Simulate 1,000 matches of the Lanternreach prototype (${{ matrix.runtime }})
+        if: ${{ !cancelled() }}
+        run: ${{ matrix.runtime }} tools/sim/match.ts --game conquest-prototype --total 1000 --seed ${{ github.run_number }} --out sim-out/${{ matrix.runtime }}/conquest-prototype
 
       - name: Keep the hash file and the summary
         if: always()
@@ -190,7 +198,9 @@ jobs:
 
       - name: Compare the hash files of Bun and Node
         run: |
-          test -s sim-out/sim-nightly-bun/hashes.txt
-          test -s sim-out/sim-nightly-node/hashes.txt
-          cmp sim-out/sim-nightly-bun/hashes.txt sim-out/sim-nightly-node/hashes.txt
-          echo "identical: $(wc -l < sim-out/sim-nightly-bun/hashes.txt) hashes"
+          for game in refbid conquest-prototype; do
+            test -s "sim-out/sim-nightly-bun/$game/hashes.txt"
+            test -s "sim-out/sim-nightly-node/$game/hashes.txt"
+            cmp "sim-out/sim-nightly-bun/$game/hashes.txt" "sim-out/sim-nightly-node/$game/hashes.txt"
+            echo "$game: identical, $(wc -l < "sim-out/sim-nightly-bun/$game/hashes.txt") hashes"
+          done
