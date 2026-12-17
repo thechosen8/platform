@@ -36,6 +36,8 @@ services:
       SMTP_REQUIRE_TLS: "false"
       SMTP_USER: ""
       SMTP_PASSWORD: ""
+      # Rooms can be made for the reference game, which is registered for tools (feature 004).
+      ROOM_TOOL_GAMES: "1"
     depends_on:
       mailpit:
         condition: service_healthy

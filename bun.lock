@@ -191,12 +191,26 @@
       "version": "0.1.0",
       "dependencies": {
         "@chosen8/db": "0.1.0",
+        "@chosen8/engine": "0.1.0",
+        "@chosen8/games-registry": "0.1.0",
         "better-auth": "1.7.30",
         "drizzle-orm": "0.45.4",
         "nodemailer": "10.6.7",
         "zod": "4.6.7",
       },
       "devDependencies": {
+        "@types/node": "26.6.12",
+        "fast-check": "5.0.0",
+      },
+    },
+    "packages/protocol": {
+      "name": "@chosen8/protocol",
+      "version": "0.1.0",
+      "dependencies": {
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@chosen8/engine": "0.1.0",
         "@types/node": "26.6.12",
       },
     },
@@ -260,6 +274,8 @@
     "@chosen8/games-registry": ["@chosen8/games-registry@workspace:packages/games-registry"],
 
     "@chosen8/platform": ["@chosen8/platform@workspace:packages/platform"],
+
+    "@chosen8/protocol": ["@chosen8/protocol@workspace:packages/protocol"],
 
     "@chosen8/refbid-bots": ["@chosen8/refbid-bots@workspace:games/refbid/bots"],
 

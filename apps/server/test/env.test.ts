@@ -354,6 +354,46 @@ describe('env.ts accounts variables (feature 003)', () => {
   });
 });
 
+describe('the settings of live play (feature 004)', () => {
+  it('keeps tool games out of rooms unless ROOM_TOOL_GAMES is exactly 1', () => {
+    const unset = parseEnv({ ...required });
+    expect(unset.ok && unset.data.ROOM_TOOL_GAMES).toBe(false);
+    const on = parseEnv({ ...required, ROOM_TOOL_GAMES: '1' });
+    expect(on.ok && on.data.ROOM_TOOL_GAMES).toBe(true);
+    for (const other of ['', '0', 'true', 'TRUE', 'yes', 'on', '01', '1 ', ' 1', '11', '1.0', '+1']) {
+      const result = parseEnv({ ...required, ROOM_TOOL_GAMES: other });
+      expect(result.ok).toBe(true);
+      expect(result.ok && result.data.ROOM_TOOL_GAMES).toBe(false);
+    }
+  });
+
+  it('names this process a unless NODE_ID says otherwise, and takes 1 to 16 lower-case letters and digits', () => {
+    const unset = parseEnv({ ...required });
+    expect(unset.ok && unset.data.NODE_ID).toBe('a');
+    const empty = parseEnv({ ...required, NODE_ID: '' });
+    expect(empty.ok && empty.data.NODE_ID).toBe('a');
+    for (const good of ['a', 'b2', '0', 'node7', 'abcdefghij012345']) {
+      const result = parseEnv({ ...required, NODE_ID: good });
+      expect(result.ok && result.data.NODE_ID).toBe(good);
+    }
+    // The id is one segment of the socket's path (/ws/m/{node}/{matchId}) and a Redis value.
+    for (const bad of ['A', 'Node', 'a-b', 'a_b', 'a.b', 'a/b', 'a b', ' a', 'a ', 'abcdefghij0123456', 'é', '..', 'a\nb', '%61']) {
+      expect(invalidKeysOf({ ...required, NODE_ID: bad })).toEqual(['NODE_ID']);
+    }
+  });
+
+  it('turns tool games on in the development overlay only: the stack file does not pass the setting, and the example file sets nothing', () => {
+    const deploy = resolve(serverDir, '..', '..', 'deploy');
+    const dev = readFileSync(resolve(deploy, 'compose.dev.yaml'), 'utf8');
+    expect(dev).toMatch(/^ {6}ROOM_TOOL_GAMES: "1"$/m);
+    const stack = readFileSync(resolve(deploy, 'compose.yaml'), 'utf8');
+    expect(stack).not.toContain('ROOM_TOOL_GAMES');
+    const example = readFileSync(resolve(deploy, '.env.example'), 'utf8').split(/\r?\n/);
+    expect(example.some((line) => line.startsWith('#') && line.includes('ROOM_TOOL_GAMES'))).toBe(true);
+    expect(example.filter((line) => !line.startsWith('#') && line.includes('ROOM_TOOL_GAMES'))).toEqual([]);
+  });
+});
+
 describe('the environment the tests start the server with', () => {
   it('allows the origin of the port the server listens on', () => {
     const env = buildServerEnv({}, { runtime: 'node', port: 45678 });

@@ -84,6 +84,9 @@ jobs:
             backup:
               environment:
                 SCHEDULE_TICK_SECONDS: "86400"
+            server:
+              environment:
+                ROOM_TOOL_GAMES: "1"
           EOF
           docker compose -f compose.yaml -f compose.ci-override.yaml up -d --no-build --wait
           docker compose -f compose.yaml -f compose.ci-override.yaml ps
