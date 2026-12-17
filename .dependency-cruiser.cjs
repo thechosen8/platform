@@ -1,0 +1,122 @@
+/** @type {import('dependency-cruiser').IConfiguration} */
+module.exports = {
+  forbidden: [
+    {
+      name: 'game-rules-only-engine',
+      comment: 'FR-009: game rules may import only the engine contract package and their own internal modules.',
+      severity: 'error',
+      from: {
+        path: '^games/([^/]+)/rules/src/',
+      },
+      to: {
+        pathNot: [
+          '^games/$1/rules/',
+          '^packages/engine/',
+          '^@chosen8/engine($|/)',
+        ],
+      },
+    },
+    {
+      name: 'game-bots-only-own-rules-and-engine',
+      comment: 'FR-009: a game\'s bots may import only that game\'s rules, the engine, and their own internal modules.',
+      severity: 'error',
+      from: {
+        path: '^games/([^/]+)/bots/src/',
+      },
+      to: {
+        pathNot: [
+          '^games/$1/bots/',
+          '^games/$1/rules/',
+          '^packages/engine/',
+          '^@chosen8/$1-rules($|/)',
+          '^@chosen8/engine($|/)',
+        ],
+      },
+    },
+    {
+      name: 'game-ui-only-own-rules-uikit-and-engine',
+      comment: 'FR-009: a game\'s UI may import only that game\'s rules, the shared UI kit, the engine, and UI libraries (never apps, other games, or platform packages).',
+      severity: 'error',
+      from: {
+        path: '^games/([^/]+)/ui/src/',
+      },
+      to: {
+        path: '^(apps/|games/|packages/|@chosen8/)',
+        pathNot: [
+          '^games/$1/ui/',
+          '^games/$1/rules/',
+          '^packages/ui-kit/',
+          '^packages/engine/',
+          '^@chosen8/$1-rules($|/)',
+          '^@chosen8/ui-kit($|/)',
+          '^@chosen8/engine($|/)',
+        ],
+      },
+    },
+    {
+      name: 'packages-no-game-imports',
+      comment: 'FR-009: engine and platform packages must not import any game.',
+      severity: 'error',
+      from: {
+        path: '^packages/',
+        pathNot: [
+          '^packages/games-registry/',
+          '^packages/config/test/fixtures/',
+        ],
+      },
+      to: {
+        path: '^(games/|@chosen8/[^/]+-(rules|bots|ui)($|/))',
+      },
+    },
+    {
+      name: 'packages-no-app-imports',
+      comment: 'FR-009: no package may import from an app (except a type-only import of server route types by packages/api-client).',
+      severity: 'error',
+      from: {
+        path: '^(packages|games)/',
+        pathNot: [
+          '^packages/api-client/',
+          '^packages/config/test/fixtures/',
+        ],
+      },
+      to: {
+        path: '^(apps/|@chosen8/(server|worker|web|demo)($|/))',
+      },
+    },
+    {
+      name: 'api-client-only-type-only-server-import',
+      comment: 'FR-009: packages/api-client may import from apps/server only as a type-only import.',
+      severity: 'error',
+      from: {
+        path: '^packages/api-client/',
+      },
+      to: {
+        path: '^(apps/|@chosen8/(server|worker|web|demo)($|/))',
+        dependencyTypesNot: ['type-only'],
+      },
+    },
+  ],
+  options: {
+    doNotFollow: {
+      path: 'node_modules',
+    },
+    exclude: {
+      path: [
+        'node_modules',
+        'packages/config/test/fixtures',
+        'dist',
+        'build',
+        '\\.svelte-kit',
+      ],
+    },
+    tsPreCompilationDeps: true,
+    tsConfig: {
+      fileName: 'tsconfig.json',
+    },
+    enhancedResolveOptions: {
+      exportsFields: ['exports'],
+      conditionNames: ['import', 'require', 'node', 'default', 'types'],
+      extensions: ['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '.json'],
+    },
+  },
+};

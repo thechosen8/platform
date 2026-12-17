@@ -62,16 +62,16 @@ description: "Task list for 001-foundation"
 
 ### Tests for User Story 1
 
-- [ ] T016 [P] [US1] Integration test helper that starts the server as a subprocess on a given runtime and waits for the port in `apps/server/test/helpers/spawn-server.ts`
-- [ ] T017 [US1] Integration test: server answers `GET /api/health` with its runtime name, run once per runtime, in `apps/server/test/health.int.test.ts`
-- [ ] T018 [P] [US1] Test that `env.ts` exits naming a missing variable and never prints secret values in `apps/server/test/env.test.ts`
+- [x] T016 [P] [US1] Integration test helper that starts the server as a subprocess on a given runtime and waits for the port in `apps/server/test/helpers/spawn-server.ts`
+- [x] T017 [US1] Integration test: server answers `GET /api/health` with its runtime name, run once per runtime, in `apps/server/test/health.int.test.ts`
+- [x] T018 [P] [US1] Test that `env.ts` exits naming a missing variable and never prints secret values in `apps/server/test/env.test.ts`
 
 ### Implementation for User Story 1
 
-- [ ] T019 [US1] Confirm the existing conquest rules and bots suites, `tools/sim` and `apps/demo` build and pass under the new workspace (FR-007); fix only wiring, never behaviour
-- [ ] T020 [US1] Write the CI workflow (install with frozen lockfile, typecheck, lint, boundaries, unit tests, then a `runtime: [bun, node]` matrix for integration tests with PostgreSQL and Redis service containers, demo build) in `.github/workflows/ci.yml` (FR-005, FR-006, research R9)
-- [ ] T021 [US1] Pin all GitHub Actions by commit SHA in `.github/workflows/ci.yml`
-- [ ] T022 [US1] Push a scratch PR with a failing test, confirm both matrix legs report correctly, then close it and delete the branch
+- [x] T019 [US1] Confirm the existing conquest rules and bots suites, `tools/sim` and `apps/demo` build and pass under the new workspace (FR-007); fix only wiring, never behaviour
+- [x] T020 [US1] Write the CI workflow (install with frozen lockfile, typecheck, lint, boundaries, unit tests, then a `runtime: [bun, node]` matrix for integration tests with PostgreSQL and Redis service containers, demo build) in `.github/workflows/ci.yml` (FR-005, FR-006, research R9)
+- [x] T021 [US1] Pin all GitHub Actions by commit SHA in `.github/workflows/ci.yml`
+- [x] T022 [US1] Push a scratch PR with a failing test, confirm both matrix legs report correctly, then close it and delete the branch
 
 **Checkpoint**: User Story 1 is complete: CI is green on `main` for both runtimes.
 
@@ -85,14 +85,14 @@ description: "Task list for 001-foundation"
 
 ### Tests for User Story 2
 
-- [ ] T023 [P] [US2] Create one fixture violation per rule (game rules importing a non-engine package, bots importing another game, UI importing the server, platform importing a game, a package importing an app, `Bun` used outside the adapter) under `packages/config/test/fixtures/violations/`, excluded from the main scan
-- [ ] T024 [US2] Test that runs the boundary check against the fixtures and asserts every rule fires with file, import and rule name in `packages/config/test/boundaries.test.ts` (SC-004)
+- [x] T023 [P] [US2] Create one fixture violation per rule (game rules importing a non-engine package, bots importing another game, UI importing the server, platform importing a game, a package importing an app, `Bun` used outside the adapter) under `packages/config/test/fixtures/violations/`, excluded from the main scan
+- [x] T024 [US2] Test that runs the boundary check against the fixtures and asserts every rule fires with file, import and rule name in `packages/config/test/boundaries.test.ts` (SC-004)
 
 ### Implementation for User Story 2
 
-- [ ] T025 [P] [US2] Write dependency-cruiser rules for FR-009 in `.dependency-cruiser.cjs`, including the single allowed type-only import of server route types by `packages/api-client`
-- [ ] T026 [P] [US2] Add ESLint `no-restricted-globals` for `Bun` with an override for `apps/server/src/runtime/bun.ts` in `eslint.config.js` (FR-010)
-- [ ] T027 [US2] Wire both into `bun run boundaries` in `package.json` and confirm the real repository passes
+- [x] T025 [P] [US2] Write dependency-cruiser rules for FR-009 in `.dependency-cruiser.cjs`, including the single allowed type-only import of server route types by `packages/api-client`
+- [x] T026 [P] [US2] Add ESLint `no-restricted-globals` for `Bun` with an override for `apps/server/src/runtime/bun.ts` in `eslint.config.js` (FR-010)
+- [x] T027 [US2] Wire both into `bun run boundaries` in `package.json` and confirm the real repository passes
 
 **Checkpoint**: User Stories 1 and 2 work; boundary failures block merges.
 

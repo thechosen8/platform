@@ -26,7 +26,7 @@ description: "Task list for 002-engine-core"
 
 - [ ] T001 Create `packages/engine/package.json` (no dependencies), `tsconfig.json` and `src/index.ts`
 - [ ] T002 [P] Create `packages/engine-testkit/package.json` with `fast-check` and Vitest pinned at install-time-confirmed versions
-- [ ] T003 [P] Create `packages/games-registry/package.json`, `games/refbid/rules/package.json` (Zod) and `games/refbid/bots/package.json`
+- [ ] T003 [P] Create `packages/games-registry/package.json`, `games/refbid/rules/package.json` (no dependencies: a game's rules import only the engine, constitution III; its schemas are written by hand) and `games/refbid/bots/package.json`
 
 ---
 

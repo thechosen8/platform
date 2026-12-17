@@ -10,7 +10,7 @@ async function start(): Promise<void> {
   const adapter = await loadAdapter(runtime);
   const app = createApp({ runtime: adapter.name });
 
-  const handle = await adapter.serve(app, env.PORT);
+  const handle = await adapter.serve(app, env.PORT, env.HOST);
   console.log(
     JSON.stringify({
       level: 'info',

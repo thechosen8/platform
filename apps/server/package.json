@@ -9,7 +9,9 @@
     "start:bun": "bun src/main.ts",
     "start:node": "node src/main.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --config ../../packages/config/vitest.config.ts"
+    "test": "vitest run --config ../../packages/config/vitest.config.ts",
+    "test:unit": "vitest run --config ../../packages/config/vitest.config.ts --exclude \"**/*.int.test.ts\"",
+    "test:int": "vitest run --config ../../packages/config/vitest.config.ts .int.test.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.13",
