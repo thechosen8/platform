@@ -1,14 +1,28 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { BotDefinition, GameTypes } from '@chosen8/engine';
+import type { BotDefinition, GameTypes, HostInput } from '@chosen8/engine';
 import { refbidV1, type AnyGameEntry } from '@chosen8/games-registry';
 import { ServerMessage, type ServerMessage as Message } from '@chosen8/protocol';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CLOSE_DONE, CLOSE_RESTARTING } from '../../src/match/room.ts';
 import { SEED, harness, lowestCard, openStep, seatedRoom, type Event, type FakeConnection, type Harness } from './fakes.ts';
 
 // T015 and T017: the room with fake I/O (research R3; 002 host contract, section 12), played with
 // the reference game and its real bots. Identities, handles and the seed are made up.
+
+// Every input the room feeds the host, in order: the room's own decisions are visible only here
+// when the host ignores an input that changes nothing (a `conn` for a seat already up).
+const { fed } = vi.hoisted(() => ({ fed: [] as HostInput[] }));
+vi.mock('@chosen8/engine', async (importOriginal) => {
+  const engine = await importOriginal<typeof import('@chosen8/engine')>();
+  return {
+    ...engine,
+    reduceHost: (...args: Parameters<typeof engine.reduceHost>) => {
+      fed.push(args[1]);
+      return engine.reduceHost(...args);
+    },
+  };
+});
 
 type ViewOf = { seat: number | null; hand: number[] | null };
 
@@ -399,15 +413,21 @@ describe('the room with fake I/O (T015, T017)', () => {
       const { h, a, b } = await seatedRoom();
       await h.command(a, 'start');
       const seatMessages = () => b.of('match.seat').map((m) => m.d).filter((d) => d.seat === 0);
+      fed.length = 0;
+      const conns = () => fed.filter((input) => input.t === 'conn').map((input) => (input.t === 'conn' ? [input.seat, input.up] : []));
       const a2 = h.conn('a2', 'u0');
       await h.join(a2);
       expect(seatMessages()).toEqual([]);
       await h.room.leave(a);
       expect(seatMessages()).toEqual([]);
+      expect(conns()).toEqual([]);
       await h.room.leave(a2);
       expect(seatMessages()).toEqual([{ seat: 0, controller: 'human', connected: false, left: null }]);
+      expect(conns()).toEqual([[0, false]]);
       const a3 = h.conn('a3', 'u0');
       await h.join(a3);
+      await h.join(h.conn('a4', 'u0'));
+      expect(conns()).toEqual([[0, false], [0, true]]);
       expect(seatMessages()).toEqual([
         { seat: 0, controller: 'human', connected: false, left: null },
         { seat: 0, controller: 'human', connected: true, left: null },
