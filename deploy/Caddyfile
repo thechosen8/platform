@@ -1,0 +1,17 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	handle /api/* {
+		reverse_proxy server:3000
+	}
+
+	handle /ws/* {
+		reverse_proxy server:3000
+	}
+
+	handle {
+		reverse_proxy web:3001
+	}
+}
