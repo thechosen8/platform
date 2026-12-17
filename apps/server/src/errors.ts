@@ -37,6 +37,11 @@ export const ERRORS = {
   // The sign-up codes are the wrapper's in `packages/platform`; the upgrade answers with the same.
   PASSWORD_TOO_SHORT: { status: 400, message: 'The password must have at least 8 characters.' },
   PASSWORD_TOO_LONG: { status: 400, message: 'The password must have at most 128 characters.' },
+  /**
+   * A deletion from a session made more than 5 minutes ago (spec FR-027): signing in again, by
+   * password or by provider, makes a new session (research.md D3).
+   */
+  REAUTH_REQUIRED: { status: 403, message: 'Sign in again to confirm it is you, then delete your account within 5 minutes.' },
   /** An account asked to be upgraded: only a guest is. */
   NOT_A_GUEST: { status: 403, message: 'This is an account already.' },
   /** The address of an upgrade belongs to another identity; nothing of either is changed (FR-019). */

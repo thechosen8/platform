@@ -36,7 +36,7 @@ export { upgradeGuest } from './upgrade.ts';
 export type { StartedSession, UpgradeDeps, UpgradeOutcome, UpgradeRefusal } from './upgrade.ts';
 export { createLastSeenTracker, LAST_SEEN_INTERVAL_MS, LAST_SEEN_MAX_SESSIONS } from './last-seen.ts';
 export type { LastSeenOptions, LastSeenTracker } from './last-seen.ts';
-export { isPlaceholderEmail, PLACEHOLDER_EMAIL_DOMAIN, placeholderEmail, realEmailOrNull } from './placeholder.ts';
+export { isPlaceholderEmail, isTombstoneEmail, PLACEHOLDER_EMAIL_DOMAIN, placeholderEmail, realEmailOrNull } from './placeholder.ts';
 export type { PlaceholderKind } from './placeholder.ts';
 export { ACCOUNT_SESSION_IDLE_MS, endSession, resolveSession } from './session.ts';
 export type { ResolvedSession, SessionIdentity } from './session.ts';
@@ -351,6 +351,24 @@ export function createAuth(config: AuthConfig) {
       }
       const answer = await auth.api.signInEmail({ body: { email, password }, headers, returnHeaders: true });
       return { token: answer.response.token, headers: answer.headers };
+    },
+    /**
+     * `Set-Cookie` lines that remove the library's session cookies from the browser, as its own
+     * sign-out writes them (`better-auth` `dist/cookies/index.mjs`, `deleteSessionCookie`): the
+     * session token, the cached session data and the "do not remember me" mark, each with the
+     * name, path and flags the library gives it. For an answer that ended every session of an
+     * identity without the library (a deletion).
+     */
+    async expiredSessionCookies(): Promise<string[]> {
+      const { authCookies } = await auth.$context;
+      return [authCookies.sessionToken, authCookies.sessionData, authCookies.dontRememberToken].map(({ name, attributes }) => {
+        const parts = [`${name}=`, 'Max-Age=0', `Path=${attributes.path ?? '/'}`];
+        if (attributes.httpOnly === true) parts.push('HttpOnly');
+        if (attributes.secure === true) parts.push('Secure');
+        const sameSite = typeof attributes.sameSite === 'string' ? attributes.sameSite.toLowerCase() : '';
+        if (sameSite === 'lax' || sameSite === 'strict' || sameSite === 'none') parts.push(`SameSite=${sameSite[0]?.toUpperCase()}${sameSite.slice(1)}`);
+        return parts.join('; ');
+      });
     },
   });
 }

@@ -8,17 +8,29 @@ async function start(): Promise<void> {
   // fail at once, and the authentication library, the database client and the mail library take
   // a second or two to load.
   const env = loadEnv();
-  const [{ createDatabase }, { createAuth }, { createMailerForEnvironment }, { createApp }, { createHealthChecker }, { loadAdapter, resolveRuntime }, { Redis }, { createServerRateLimiter }] =
-    await Promise.all([
-      import('@chosen8/db/client'),
-      import('@chosen8/platform/auth'),
-      import('@chosen8/platform/mail'),
-      import('./app.ts'),
-      import('./health.ts'),
-      import('./runtime/load.ts'),
-      import('ioredis'),
-      import('./ratelimit.ts'),
-    ]);
+  const [
+    { createDatabase },
+    { createAuth },
+    { createMailerForEnvironment },
+    { createApp },
+    { createHealthChecker },
+    { loadAdapter, resolveRuntime },
+    { Redis },
+    { createServerRateLimiter },
+    { createDeletionHooks },
+    { scheduleGuestExpiry },
+  ] = await Promise.all([
+    import('@chosen8/db/client'),
+    import('@chosen8/platform/auth'),
+    import('@chosen8/platform/mail'),
+    import('./app.ts'),
+    import('./health.ts'),
+    import('./runtime/load.ts'),
+    import('ioredis'),
+    import('./ratelimit.ts'),
+    import('@chosen8/platform/privacy'),
+    import('./jobs/guest-expiry.ts'),
+  ]);
   const runtime = resolveRuntime(env.SERVER_RUNTIME);
   const adapter = await loadAdapter(runtime);
   const healthChecker = createHealthChecker({
@@ -76,11 +88,16 @@ async function start(): Promise<void> {
     allowSignUpNotice: async (email) => (await rateLimiter.take('signUpNotice', `email:${email}`)).allowed,
   });
 
+  // What other features do before an identity is deleted (tasks T066): one registry for the
+  // account's own deletion and for the guest expiry job.
+  const deletionHooks = createDeletionHooks();
   const app = createApp({
     runtime: adapter.name,
     healthChecker,
-    accounts: { auth, db: database.db, allowedOrigins: env.ALLOWED_ORIGINS, rateLimiter, signUp },
+    accounts: { auth, db: database.db, allowedOrigins: env.ALLOWED_ORIGINS, rateLimiter, signUp, deletionHooks },
   });
+  // Guests unused for 90 days are deleted, once an hour (spec FR-005; tasks T064).
+  const guestExpiry = scheduleGuestExpiry({ db: database.db, hooks: deletionHooks, log });
 
   // The adapters take a plain `Hono`; they only call `fetch`, so the route and variable types
   // this app carries for the typed client make no difference to them.
@@ -113,7 +130,7 @@ async function start(): Promise<void> {
     timer.unref();
 
     limiterRedis.disconnect();
-    void Promise.all([handle.close(), healthChecker.close(), database.close()])
+    void Promise.all([handle.close(), healthChecker.close(), guestExpiry.stop().then(() => database.close())])
       .then(() => {
         clearTimeout(timer);
         process.exit(0);

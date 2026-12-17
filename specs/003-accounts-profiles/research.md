@@ -516,3 +516,51 @@ The contract is the lead's, so this wave did not edit it. What the routes answer
 - `PATCH /api/me/profile` answers `200` with the body of `GET /api/me` (the contract says "updated profile"); also `400 BAD_REQUEST`, `401`, `403 GUEST_USE_UPGRADE` for a guest, `404 NOT_FOUND` for an account without a profile, and the new code `422 DISPLAY_NAME_INVALID`. `HANDLE_CHANGE_TOO_SOON` carries `code` and `message` beside `allowedAt`.
 - `GET /api/profiles/:handle` answers `404 NOT_FOUND` with the shared body and `Cache-Control: no-store`.
 - `GET /api/handles/:handle/available`: 30 a minute per client address, with `CLIENT_ADDRESS_MISSING`, `RATE_LIMITED` and `UNAVAILABLE`.
+
+## Choices made while building wave 7 (2026-12-17)
+
+### Deletion (T062, T066)
+
+- **`deleteIdentity`** (`packages/platform/src/privacy/delete.ts`) is the one way an identity is deleted, for an account's own request and for the guest expiry job alike. One transaction, the `user` row locked first: every session, every sign-in method and every pending link in `verification` (the platform's email links by their pointer, the library's reset links by their value, and any `c8-email-link:` row whose value names the user, in case one was left without its pointer); then `user.email` becomes `deleted-<user id in lower case>@placeholder.invalid`, `name` an empty string, `image` null, `email_verified` false, `deleted_at` and `updated_at` the database's `now()`; the `profiles` row goes; the handle is held for everyone for 90 days (`reason = 'deleted'`, `released_by` null), from the database's clock.
+- **Handles the identity gave up earlier by changing them** stay held until their date, but for everyone and without its id: their rows become `reason = 'deleted'`, `released_by` null. Otherwise the deleted id would stay tied to its old handles, and nobody is left who could take them back.
+- **A guest handle is not held.** No account can take a `guest-` handle (reserved, T013), so the hold would keep nobody out; the expiry job would only fill `handle_holds` with rows that do nothing.
+- **The tombstone keeps** its id, `created_at`, `is_anonymous` (a deleted guest stays marked as one) and the rows of other features that point at it.
+- **The callbacks (`onUserDeleted`, `packages/platform/src/privacy/hooks.ts`) run before the transaction**, one after the other in the order registered, after a first look (without a lock) that the identity is still there and, for the expiry job, still an unused guest. A callback that throws stops the deletion and nothing is deleted (`DeletionHookError`, which names the callback and carries nothing of what it threw): the account gets `500 INTERNAL` and can ask again, the expiry job logs the callback's name and tries that guest again on its next run. The plan left open whether a failed callback stops the deletion; it does, because 004 hands a running seat to a bot in its callback, and a deletion that went on would leave the tombstone's id in a live room, which the ruling on PR #47 does not allow. Two deletions of one identity at the same moment may both run the callbacks; only one deletes, the other finds the identity gone.
+- **A session made at the very moment of the deletion is refused on first use.** A sign-in that read the account before the deletion locked it can still write its session after the deletion committed (its insert waits for the row lock, then finds the row). `resolveSession` therefore refuses a session whose user holds the deletion's placeholder (`isTombstoneEmail`; the library hands the address back with every session, so no other query is needed) and deletes it, before the library's own routes could answer with it.
+- **One registry of callbacks** is made in `main.ts` and given to both the route and the job (`AccountsOptions.deletionHooks`). Live play (004) registers its callback there.
+- **Not done here**: PR #48 (004 wave 6, not merged when this wave was built) adds a `sessionsEnded(userId)` hook that closes a user's match sockets when its sessions end. Calling it after a deletion is a few lines in `POST /api/me/delete` and in the expiry job once #48 is on `main`; until then a deleted player's open match socket stays open until it reconnects, when its session no longer resolves.
+
+### Export (T061, T063)
+
+- **An exporter is `{ section, collect(db, userId) }`**; the registry gives `{ section, data }` per section (data-model.md) and refuses a taken section name or one that is not a letter followed by letters and digits. The server's registry starts with this feature's four (`createExportRegistry()`); a later feature registers its own on the registry `createApp` is given.
+- **All sections are read in one `repeatable read, read only` transaction**, so the parts of one file agree with each other.
+- **What each 003 section holds**, each column named in the code, so a column added later is not exported by accident:
+  - `account`: `email` (null for a placeholder, research D5), `emailVerified` (false when the address is a placeholder), `createdAt`;
+  - `profile`: every column of the `profiles` row, the user id included, or null;
+  - `signInMethods`: `provider` and `providerAccountId` (for `credential` that is the user id, as the library stores it), never a password or a token;
+  - `sessions`: every stored session, run out or not, because the platform holds them: `createdAt`, `expiresAt`, `ipAddress`, `userAgent`; never a token or an id.
+- **The route** answers `200` JSON with `Content-Disposition: attachment; filename="chosen8-export-<UTC date>.json"` and `Cache-Control: no-store`; a guest gets `403 GUEST_USE_UPGRADE`, as on `PATCH /api/me/profile` (the contract says "account"). Limited to 10 an hour per account whatever the answer (`dataExport` in `DEFAULT_LIMITS`), `429 RATE_LIMITED` with `Retry-After`, `503 UNAVAILABLE` while Redis cannot count. No recent sign-in is asked for, as the contract says.
+
+### The deletion route (T063)
+
+- **Order**: no session `401`; a guest `403 GUEST_USE_UPGRADE`; a body that is not JSON with `confirm` exactly `"DELETE"` `400 BAD_REQUEST`; a session made more than 5 minutes ago (by the server's clock against `session.created_at`, which the library writes from the same clock) `403 REAUTH_REQUIRED`. A refresh does not change `created_at`, so a session in daily use is not recent. The origin check runs before all of it, as on every mutating route.
+- **`204`**, with `Set-Cookie` lines that expire the library's three session cookies (token, cached data, "do not remember me") with the names and flags the library gives them (`auth.expiredSessionCookies`); the session middleware does not add its daily refresh after them. A deletion that finds the identity already gone (another request deleted it a moment before) is `401`.
+- **No limit of its own**: it needs a sign-in within 5 minutes, which is limited, and it succeeds once.
+
+### Guest expiry (T064)
+
+- **In the server process, `apps/server/src/jobs/guest-expiry.ts`**, not `apps/worker`. The worker is a skeleton without `@chosen8/platform` or the database client; using it would change its manifest and the lockfile (ask first). And the deletion's callbacks belong where they can act: live play's rooms run in the server process.
+- **Once an hour**, first a minute after start, then an hour after each run ends, so the runs of one process never overlap; the timers do not keep the process alive, and the shutdown waits for a run in progress before closing the database. Several server processes may run it at once: each deletion locks the guest's row and checks it again inside the transaction (still a guest, `last_seen_at` still more than 90 days old on the database's clock), so a guest is deleted once and one used in the meantime stays. No setting changes the interval (an environment variable would need the operations contract, T067).
+- **A run** takes the unused guests oldest first, 100 at a time, at most 50 batches; a guest whose deletion fails is logged (`guest_expiry_failed`, with the callback's name or the error's name, never an id) and skipped for the rest of the run. A run that removed or failed something logs one line with the two counts.
+- **"Unused for 90 days"** is `profiles.last_seen_at` older than 90 days (FR-005; data-model.md `last_seen_at`). A guest whose owner signed in to an existing account is one of them once its own identity has gone unused that long (D1).
+
+### The web page (T065)
+
+- **`/settings/account`** has "Your data", a plain link to `/settings/account/export`, a route of the web app that asks the server for the file with the request's session and passes it on with the server's file name (`private, no-store`); without a session it goes to sign-in, a refusal goes back to the settings page with a note. It works with JavaScript off.
+- **"Delete your account"** asks for the password and `DELETE` typed. The action signs in again with the password (the account's address read from `GET /api/me/account`) and asks for the deletion with that new session's cookie; the new session is never handed to the browser. The server's answer removes the cookie from the browser, and the page goes to `/?done=deleted`. An account without a password (a provider account, wave 6) leaves the field empty after signing in again within 5 minutes. A wrong password and a missing `DELETE` are shown at their fields; the password is never written back.
+- **The server-side call helpers** (`apps/web/src/lib/server/ask.ts`, `api.ts`) gained an option to send another session's cookie and one not to pass an answer's cookie lines on; every caller before keeps its behaviour.
+
+### Where the built routes go beyond contracts/http-api.md section 2
+
+- `GET /api/me/export`: `401 UNAUTHENTICATED`, `403 GUEST_USE_UPGRADE` for a guest, `429 RATE_LIMITED` with `Retry-After` past 10 an hour per account, `503 UNAVAILABLE`; `Cache-Control: no-store`.
+- `POST /api/me/delete`: `400 BAD_REQUEST`, `401 UNAUTHENTICATED` (also when the identity was deleted a moment before), `403 GUEST_USE_UPGRADE` for a guest, `500 INTERNAL` when a deletion callback failed (nothing deleted); the `204` carries the expired session cookies; `Cache-Control: no-store`.

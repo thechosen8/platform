@@ -1,5 +1,6 @@
 import type { Database } from '@chosen8/db/client';
 import { AUTH_BASE_PATH, createLastSeenTracker, type Auth, type SignUpRules } from '@chosen8/platform/auth';
+import { createDeletionHooks, createExportRegistry, type DeletionHooks, type ExportRegistry } from '@chosen8/platform/privacy';
 import type { RateLimiter } from '@chosen8/platform/ratelimit';
 import { Hono } from 'hono';
 import { errorResponse } from './errors.ts';
@@ -22,6 +23,10 @@ export interface AccountsOptions {
   readonly signUp: SignUpRules;
   /** A clock for tests of what depends on time in this process (`last_seen_at`). */
   readonly now?: (() => number) | undefined;
+  /** The data export's sections: this feature's four unless given; later features register theirs (FR-026). */
+  readonly exports?: ExportRegistry | undefined;
+  /** What other features do before an identity is deleted; the same registry the guest expiry job uses (tasks T066). */
+  readonly deletionHooks?: DeletionHooks | undefined;
 }
 
 export interface AppOptions {
@@ -44,6 +49,8 @@ export function createApp(options: AppOptions) {
   const log = options.log ?? ((line: string) => console.error(line));
   const { auth, db, allowedOrigins, rateLimiter, signUp } = options.accounts;
   const lastSeen = createLastSeenTracker({ db, now: options.accounts.now });
+  const exports = options.accounts.exports ?? createExportRegistry();
+  const deletionHooks = options.accounts.deletionHooks ?? createDeletionHooks();
 
   const app = new Hono<AppEnv>();
 
@@ -85,7 +92,7 @@ export function createApp(options: AppOptions) {
     .use('/api/*', originGuard(allowedOrigins))
     .use('/api/*', sessionMiddleware({ auth, db, libraryPathPrefix: `${AUTH_BASE_PATH}/`, lastSeen, log }))
     .route(AUTH_BASE_PATH, authRoutes({ auth, db, rateLimiter, signUp, log }))
-    .route('/api/me', meRoutes({ db, auth, rateLimiter, signUp, log }))
+    .route('/api/me', meRoutes({ db, auth, rateLimiter, signUp, exports, deletionHooks, log }))
     .route('/api', publicRoutes({ db, rateLimiter, log }));
 }
 

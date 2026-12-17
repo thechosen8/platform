@@ -40,3 +40,12 @@ export function placeholderEmail(kind: PlaceholderKind, identifier: string): str
   }
   return `${kind}-${local}@${PLACEHOLDER_EMAIL_DOMAIN}`;
 }
+
+/**
+ * True when `email` is the address the deletion gave the identity `userId`: the identity is a
+ * tombstone (data-model.md "State transitions"). The library hands the address back with every
+ * session it finds, so a session of a deleted identity is known without another query.
+ */
+export function isTombstoneEmail(email: string, userId: string): boolean {
+  return isPlaceholderEmail(email) && email === `deleted-${userId.toLowerCase()}@${PLACEHOLDER_EMAIL_DOMAIN}`;
+}

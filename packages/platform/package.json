@@ -11,6 +11,7 @@
     "./ids": "./src/ids.ts",
     "./lobby": "./src/lobby.ts",
     "./mail": "./src/mail/index.ts",
+    "./privacy": "./src/privacy/index.ts",
     "./profiles": "./src/profiles/index.ts",
     "./ratelimit": "./src/ratelimit.ts",
     "./room-codes": "./src/room-codes.ts",
