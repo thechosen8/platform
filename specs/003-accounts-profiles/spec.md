@@ -121,6 +121,7 @@ A player downloads a copy of all personal data the platform holds about them in 
 - Handles that differ only in letter case, or that look alike through Unicode tricks: handles are limited to ASCII letters, digits, `_` and `-`, so look-alikes cannot occur; case-insensitive uniqueness prevents the rest.
 - A guest clears browser storage: the guest identity is lost (there is no way to recover it); the guest prompt explains this before they play.
 - A guest inactive for 90 days: the guest identity is deleted; their match results stay under an anonymous placeholder.
+- A guest chooses a handle while upgrading: this is their first choice of handle, so the 30-day limit on changes (FR-021) starts only with a later change. An account can never take a handle that starts with `guest-` (engineering, 2026-12-17).
 - Verification email never arrives: the player can request a new one at most once per minute; the latest link invalidates earlier ones.
 - A player changes their email address: the new address must be verified before it replaces the old one; the old address is notified of the change.
 - A provider returns no email address (possible with Discord): the account is still created, verified by the provider; password reset is unavailable until an email is added and verified.
@@ -150,7 +151,7 @@ A player downloads a copy of all personal data the platform holds about them in 
 - **FR-012**: Visitors MUST be able to sign up and sign in with Google and with Discord; accounts created this way MUST be marked verified.
 - **FR-013**: The platform MUST NOT link a provider account to an existing account automatically; linking MUST happen only from the signed-in account's settings.
 - **FR-014**: Players MUST be able to list, add and remove sign-in methods; removing the last remaining method MUST be refused.
-- **FR-015**: Sessions MUST last 30 days from last use; players MUST be able to sign out, and to sign out all other sessions.
+- **FR-015**: Sessions MUST last 30 days from last use (guest sessions 90 days, so that a guest stays reachable until FR-005 removes it; engineering, 2026-12-17); players MUST be able to sign out, and to sign out all other sessions.
 - **FR-016**: In the browser, sign-in state MUST be kept in a cookie that page scripts cannot read and that is sent only over HTTPS to the platform's own origin.
 - **FR-017**: Rated play MUST require a verified account (verified email, or sign-in through Google or Discord) (constitution VIII); this feature records verification status for 005 to enforce.
 
