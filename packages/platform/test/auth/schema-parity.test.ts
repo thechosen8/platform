@@ -1,9 +1,9 @@
+import type { Database } from '@chosen8/db/client';
 import * as schema from '@chosen8/db/schema';
 import { getAuthTables } from 'better-auth/db';
-import { anonymous } from 'better-auth/plugins/anonymous';
-import { bearer } from 'better-auth/plugins/bearer';
 import { getTableConfig, PgDialect, type PgColumn, type PgTable } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
+import { buildAuthOptions } from '../../src/auth/index.ts';
 import { HANDLE_PATTERN } from '../../src/handles/format.ts';
 
 // The library's four tables are written by hand in packages/db/src/schema/auth.ts. This test
@@ -11,10 +11,18 @@ import { HANDLE_PATTERN } from '../../src/handles/format.ts';
 // them with those tables, so a library upgrade that adds, removes or changes a field fails here
 // instead of at run time (tasks T009).
 
-/** The plugins that add fields; T008's configuration uses the same ones. */
-const libraryTables = getAuthTables({
-  plugins: [anonymous({ disableDeleteAnonymousUser: true }), bearer({ requireSignature: true })],
-});
+/** The tables for the configuration the server runs: the real options of `createAuth`. */
+const libraryTables = getAuthTables(
+  buildAuthOptions({
+    db: {} as Database,
+    secret: 'fixture-auth-secret-0123456789-abcdef',
+    baseUrl: 'https://play.chosen8.example',
+    allowedOrigins: ['https://play.chosen8.example'],
+    google: { clientId: 'fixture-id', clientSecret: 'fixture-secret' },
+    discord: { clientId: 'fixture-id', clientSecret: 'fixture-secret' },
+    log: () => {},
+  }),
+);
 
 /** What the platform adds to the library's tables, by table: the only allowed differences. */
 const PLATFORM_COLUMNS: Record<string, readonly string[]> = {

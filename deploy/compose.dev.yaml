@@ -32,6 +32,8 @@ services:
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
       SMTP_SECURE: "false"
+      # Mailpit here has no TLS, and it is on the stack's own network. Never set this for a real mail server.
+      SMTP_REQUIRE_TLS: "false"
       SMTP_USER: ""
       SMTP_PASSWORD: ""
     depends_on:
