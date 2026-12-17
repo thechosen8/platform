@@ -46,10 +46,10 @@ type S2C = { t: string; re?: string; now: number; d: object };
 | `t` | `d` | Who | Notes |
 |---|---|---|---|
 | `sync` | `{}` | anyone | Asks for the whole current picture again: answered by `ack`, then `lobby.state` or `match.sync`. The server also sends that picture by itself right after the upgrade, so a client sends `sync` only when it suspects a gap. |
-| `lobby.seat` | `{ seat }` | visitor | Take a free seat. |
+| `lobby.seat` | `{ seat }` | visitor or seated player | Take a free seat. A seated player moves to it and keeps their place in the order of joining (with teams laid out by seat, this is how a side is chosen); asking for one's own seat changes nothing and is accepted. |
 | `lobby.leave` | `{}` | seated player | Give the seat up. The host leaving passes hosting on (FR-006). |
-| `lobby.bot` | `{ seat, botId }` | host | `botId` is a key of the game's bots to fill the seat, or `null` to clear a bot seat. |
-| `lobby.remove` | `{ userId }` | host | Remove a seated player; that identity cannot take a seat in this room again. |
+| `lobby.bot` | `{ seat, botId }` | host | `botId` is a key of the game's bots to fill the seat, or `null` to clear a bot seat. A bot goes only on a free seat (changing a bot's level is clearing, then filling); `null` on a player's seat is `SEAT_TAKEN`, on an empty seat it changes nothing. |
+| `lobby.remove` | `{ userId }` | host | Remove a seated player; that identity cannot take a seat in this room again. The host cannot remove themselves (`ROOM_INVALID`); the host leaves with `lobby.leave`. |
 | `lobby.settings` | `{ options?, clockPreset?, spectatorsAllowed? }` | host | Checked like `POST /api/rooms`. The seat count is fixed when the room is created. |
 | `start` | `{}` | host | Every seat must be occupied. |
 | `act` | `{ step, action }` | seated player | The host's `submit`. In a revisable decision a new `id` replaces the seat's submission. |
@@ -121,7 +121,7 @@ type MatchSync = {
 | `ALREADY_SUBMITTED` | The seat has answered a decision that is not revisable. |
 | `INVALID_ACTION` | The action failed the game's action schema, or the game's `validate` threw. |
 | `ILLEGAL` | Refused by the game's `validate`: `reason` is the game's own code and `detail` what the game said about this seat's own action. |
-| `NOT_HOST`, `NOT_SEATED`, `SEAT_TAKEN`, `SEAT_INVALID`, `REMOVED`, `MATCH_STARTED`, `SEATS_EMPTY`, `ROOM_INVALID`, `BOT_UNKNOWN` | Lobby refusals. `MATCH_STARTED` answers every lobby command once the match has started; `NOT_RUNNING` answers a match command while the room waits. |
+| `NOT_HOST`, `NOT_SEATED`, `SEAT_TAKEN`, `SEAT_INVALID`, `REMOVED`, `MATCH_STARTED`, `SEATS_EMPTY`, `ROOM_INVALID`, `BOT_UNKNOWN` | Lobby refusals. `MATCH_STARTED` answers every lobby command once the match has started; `NOT_RUNNING` answers a match command while the room waits. `ROOM_INVALID` says what was refused in `detail`: `{ field }` for a setting (`options`, `clockPreset`, `spectatorsAllowed`) and `{ field: 'userId' }` for the host removing themselves; `{ closed: 'empty' \| 'idle' }` for any command in a room that has closed; `{ config }` with the engine's code when the server's own seed or host settings were refused at `start` (a fault of the server, logged as one). |
 | `SPECTATORS_OFF` | Spectating is not allowed here. |
 | `RATE_LIMITED` | Too many commands or chat messages; `detail.retryAfterMs` says when to try again. |
 | `BAD_MESSAGE` | Unknown `t`, or a `d` that fails the message's schema. |
@@ -161,4 +161,5 @@ A room can be made for the newest rules version of an entry that the registry of
 
 - **Version 1 (2026-12-17).** Against the draft: the match payloads are the host's messages unchanged (`decision.clocks` for the deadlines, `mine` for the pending submission, `locked`, `startsAt`, `phase`, `end`); the envelope's `seq` is gone, because every match message names its step; `join` became `sync` and the first picture is sent without being asked for; authentication is a single-use ticket from `POST /api/matches/:id/connect` for every client; `ILLEGAL` carries the game's code in `reason`; `you` and `players` say who the connection is and who sits where; `lobby.closed`; `ROOM_TOOL_GAMES`; chat is quick phrases only.
 - **Corrections before the first implementation merged (2026-12-17, from the review of PR #42).** The HTTP error body is 003's `{ code, message }` with an optional `detail` (the draft of this version wrote a nested `error` object that 003 never had), and a caller without a session gets 003's `UNAUTHENTICATED` (not a code of its own); `ROOM_INVALID` names the failing field in `detail.field`; `pong` is the one answer to a `ping` and carries `re`, and `re` is on `ack`, `err` and `pong` only; a frame with a usable `id` is always answered with `re`; `LobbyState.options` is `unknown` like every value of the game's; the list of quick phrases, the limits and the shape of the schema documents are stated; the documents' hashes are recorded below and checked.
+- **From the review of PR #41 (2026-12-17), before the first implementation of the room.** A seated player may send `lobby.seat` to move; the rules for bot seats and for the host removing themselves; the three forms of `ROOM_INVALID`'s `detail`.
 - **Documents** (the SHA-256 of each committed file, which `schema:check` compares): the two lines `match.json` and `http.json` are written here by the PR that commits the documents (004 wave 1, PR #42).

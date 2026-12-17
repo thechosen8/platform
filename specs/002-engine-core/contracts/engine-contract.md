@@ -436,7 +436,7 @@ Added when the first real game was fitted to the contract (PR #39, 2026-12-17, l
 - A decision with one seat on the clock and others able to interrupt at the same moment.
 - A hook for games in which a seat really stops existing.
 - Schemas for views and events, for clients that generate types in another language.
-- Per-game checks on seat and team layout beyond the seat range and the team mode.
+- Per-game checks on seat and team layout beyond the seat range and the team mode. A game cannot say which tables it accepts for its options, so 004's lobby (PR #41) lays out one of two (no teams, or two teams alternating by seat) and learns which by asking the game's `setup` through `initialState`. A room can therefore not be made with three or four teams; a later team variant of a game needs a member on the definition that names its tables.
 - `decisionAgreement` for 007. It runs a bot, so it belongs on the `GameEntry`, not on the definition.
 - The action schema's issues in a refusal. Today a submission that the schema refuses is answered `INVALID_ACTION` with nothing else; the host could put the issues (message and path, plain JSON) into the reply's existing optional `detail`. They are computed from the client's own submission, so nothing can leak. For 004's clients that do not run the rules (gap 2 of the fit note).
 - A part of a view that never changes, sent once. Lanternreach sends its 4.8 kB map in every view after every Tide. Whether a separate static view is worth it is for 004 to measure (gap 5).
