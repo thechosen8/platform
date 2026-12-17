@@ -1,3 +1,5 @@
+import { isOneAddress } from './mailer.ts';
+
 /** Subject and both bodies of a message; the caller adds the recipient. */
 export interface MailContent {
   readonly subject: string;
@@ -12,10 +14,15 @@ const VERIFY_LINK_HOURS = 24;
 const RESET_LINK_HOURS = 1;
 
 const CONTROL_RUN = /[\p{Cc}\p{Zl}\p{Zp}]+/gu;
+const FORMAT_CHARACTERS = /\p{Cf}/gu;
 
-/** Whatever a player supplied, on one line: line breaks and other control characters become a space. */
+/**
+ * Whatever a player supplied, on one line and visible: invisible format characters (bidi
+ * overrides, zero-width characters) are removed, line breaks and other control characters
+ * become a space.
+ */
 function oneLine(value: string): string {
-  return value.replace(CONTROL_RUN, ' ').trim();
+  return value.replace(FORMAT_CHARACTERS, '').replace(CONTROL_RUN, ' ').trim();
 }
 
 /** Makes text safe between tags and inside a double-quoted attribute. */
@@ -28,15 +35,19 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-/** Accepts only a whole http or https address without spaces; anything else is a programming error. */
-function link(url: string): string {
-  let parsed: URL | undefined;
+function isWholeWebAddress(url: string): boolean {
+  if (!/^https?:\/\/\S+$/i.test(url)) return false;
   try {
-    parsed = /^https?:\/\/\S+$/i.test(url) ? new URL(url) : undefined;
+    new URL(url);
+    return true;
   } catch {
-    parsed = undefined;
+    return false;
   }
-  if (parsed === undefined || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+}
+
+/** Accepts only a whole, valid http or https address without spaces; anything else is a programming error. */
+function link(url: string): string {
+  if (!isWholeWebAddress(url)) {
     throw new RangeError('mail: a link must be a whole http or https address');
   }
   return url;
@@ -100,8 +111,11 @@ export function passwordResetMail(input: { readonly handle: string; readonly res
 
 /** Sent to the old address when an email change is requested (spec edge case "A player changes their email address"). */
 export function emailChangeNoticeMail(input: { readonly handle: string; readonly newEmail: string }): MailContent {
+  if (!isOneAddress(input.newEmail)) {
+    throw new RangeError('mail: the new address must be one bare address');
+  }
   return compose(`Your ${PLATFORM_NAME} email address is being changed`, input.handle, [
-    say(`Someone signed in to your account asked to change its email address to ${oneLine(input.newEmail)}.`),
+    say(`Someone signed in to your account asked to change its email address to ${input.newEmail}.`),
     say(`The change happens only after that new address is confirmed. Until then this address stays on your account.`),
     say(
       `If this was not you, sign in and change your password now, then sign out your other sessions in your account settings.`,

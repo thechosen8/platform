@@ -5,7 +5,8 @@ import { assertSendable, type Mailer } from './mailer.ts';
 export interface SmtpTransport {
   sendMail(mail: {
     readonly from: string;
-    readonly to: string;
+    /** As an object, so the mail library takes the address as it is and parses nothing out of it. */
+    readonly to: { readonly name: string; readonly address: string };
     readonly subject: string;
     readonly text: string;
     readonly html: string;
@@ -53,7 +54,7 @@ export function createDevMailer(options: DevMailerOptions, createTransport: Smtp
       assertSendable(message);
       await transport.sendMail({
         from: options.from,
-        to: message.to,
+        to: { name: '', address: message.to },
         subject: message.subject,
         text: message.text,
         html: message.html,

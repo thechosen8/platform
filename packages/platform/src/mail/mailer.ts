@@ -15,34 +15,31 @@ export interface Mailer {
   send(message: MailMessage): Promise<void>;
 }
 
-const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
-const ONE_ADDRESS = /^[^\s,;]+@[^\s,;]+$/;
+/** Control characters, line and paragraph separators, and invisible format characters (bidi overrides, zero-width). */
+const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 /**
- * Refuses a message whose recipient is not a single address or whose recipient or subject contains
- * a line break, before it reaches any mail library. Every implementation calls this first.
+ * A bare mailbox: one `@` with something on each side, and none of the characters that let an
+ * address header carry more than that (spaces, `,` `;` lists, `<…>` routes and display names,
+ * `(…)` comments, `"…"` quoted parts, `:` groups, `\` escapes, `[…]` literals).
+ */
+const BARE_ADDRESS = /^[^\s@,;:<>()[\]"\\]+@[^\s@,;:<>()[\]"\\]+$/;
+
+/** True for exactly one bare address on one line: what a mail may be sent to or written about. */
+export function isOneAddress(value: unknown): value is string {
+  return typeof value === 'string' && !UNPRINTABLE.test(value) && BARE_ADDRESS.test(value);
+}
+
+/**
+ * Refuses a message whose recipient is not one bare address, or whose subject is empty or
+ * contains a line break or an invisible character, before it reaches any mail library. Every
+ * implementation calls this first.
  */
 export function assertSendable(message: MailMessage): void {
-  if (CONTROL.test(message.to) || !ONE_ADDRESS.test(message.to)) {
-    throw new RangeError('mail: the recipient must be one address on one line');
+  if (!isOneAddress(message.to)) {
+    throw new RangeError('mail: the recipient must be one bare address');
   }
-  if (CONTROL.test(message.subject) || message.subject.length === 0) {
-    throw new RangeError('mail: the subject must be one line');
+  if (typeof message.subject !== 'string' || message.subject.length === 0 || UNPRINTABLE.test(message.subject)) {
+    throw new RangeError('mail: the subject must be one line of visible text');
   }
-}
-
-/** A mailer that keeps messages in memory instead of sending them. For tests. */
-export interface RecordingMailer extends Mailer {
-  readonly sent: readonly MailMessage[];
-}
-
-export function createRecordingMailer(): RecordingMailer {
-  const sent: MailMessage[] = [];
-  return {
-    sent,
-    send: async (message) => {
-      assertSendable(message);
-      sent.push({ ...message });
-    },
-  };
 }
