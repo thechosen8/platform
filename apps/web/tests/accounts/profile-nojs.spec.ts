@@ -60,6 +60,8 @@ test.describe('a public profile with JavaScript off (T047, SC-002)', () => {
     const page = await context.newPage();
     const response = await page.goto(`/u/${account.handle}`);
     expect(response?.status()).toBe(200);
+    // Never kept by a cache, also for a visitor without any cookie (review of PR #47, finding 1).
+    expect(response?.headers()['cache-control']).toBe('no-store');
 
     await expect(page.getByTestId('profile-display-name')).toHaveText('Lumen Fox');
     await expect(page.getByTestId('profile-handle')).toHaveText(`@${account.handle}`);
@@ -91,17 +93,33 @@ test.describe('a public profile with JavaScript off (T047, SC-002)', () => {
 
   test('sends another letter case to the canonical address with a 301', async ({ browser, request }) => {
     const account = await accountOf(request, `Mixed_${freshLetters(8)}`);
+    // A visitor: a request context of its own, without the account's cookie.
+    const visitor = await requests.newContext();
     for (const asked of [account.handle.toLowerCase(), account.handle.toUpperCase()]) {
-      const answer = await request.get(`${WEB}/u/${asked}`, { maxRedirects: 0, headers: { 'x-forwarded-for': freshAddress() } });
+      const answer = await visitor.get(`${WEB}/u/${asked}`, { maxRedirects: 0, headers: { 'x-forwarded-for': freshAddress() } });
       expect(answer.status(), asked).toBe(301);
       expect(answer.headers()['location']).toBe(`/u/${account.handle}`);
+      // A browser keeps a 301 without Cache-Control for good: after a change of letter case only
+      // it would send the visitor back and forth (review of PR #47, finding 1).
+      expect(answer.headers()['cache-control'], asked).toBe('no-store');
     }
+    await visitor.dispose();
     const context = await browser.newContext({ baseURL: WEB, javaScriptEnabled: false, extraHTTPHeaders: { 'x-forwarded-for': freshAddress() } });
     const page = await context.newPage();
     await page.goto(`/u/${account.handle.toUpperCase()}`);
     expect(new URL(page.url()).pathname).toBe(`/u/${account.handle}`);
     await expect(page.getByTestId('profile-handle')).toHaveText(account.handle);
     await context.close();
+  });
+
+  test('marks a visitor\'s 404 as not to be stored', async () => {
+    const visitor = await requests.newContext();
+    for (const handle of [`zq${freshLetters(10)}`, 'a']) {
+      const answer = await visitor.get(`${WEB}/u/${handle}`, { maxRedirects: 0, headers: { ...PAGE, 'x-forwarded-for': freshAddress() } });
+      expect(answer.status(), handle).toBe(404);
+      expect(answer.headers()['cache-control'], handle).toBe('no-store');
+    }
+    await visitor.dispose();
   });
 
   test('shows a 404 page for an unknown handle, a guest\'s handle and a value that is no handle', async ({ browser }) => {
@@ -119,6 +137,19 @@ test.describe('a public profile with JavaScript off (T047, SC-002)', () => {
       await expect(page).toHaveTitle('Not found - CHOSEN8');
     }
     await context.close();
+  });
+});
+
+test.describe('the welcome page', () => {
+  test('says the progress is saved only to the account just upgraded (review of PR #47, finding 8)', async ({ request }) => {
+    const account = await accountOf(request, `Welc_${freshLetters(8)}`);
+    for (const cookie of [account.cookie, `${account.cookie}; chosen8_upgraded=someone-else`]) {
+      for (const path of ['/welcome', '/welcome?done=upgrade']) {
+        const answer = await request.get(`${WEB}${path}`, { maxRedirects: 0, headers: { ...PAGE, cookie, 'x-forwarded-for': account.address } });
+        expect(answer.status(), path).toBe(200);
+        expect(await answer.text(), `${path} with ${cookie.includes('upgraded') ? 'another account\'s note' : 'no note'}`).not.toContain('data-testid="upgrade-done"');
+      }
+    }
   });
 });
 

@@ -79,8 +79,14 @@ for (const javaScriptEnabled of [false, true]) {
       const handle = freshHandle();
       await fillUpgrade(page, email, handle);
 
-      await expect(page).toHaveURL(`${WEB}/welcome?done=upgrade`);
+      await expect(page).toHaveURL(`${WEB}/welcome`);
       await expect(page.getByTestId('upgrade-done')).toContainText('Your progress is saved');
+      // Said once, right after the upgrade, and not again (review of PR #47, finding 8).
+      await page.reload();
+      await expect(page.getByTestId('upgrade-done')).toHaveCount(0);
+      await page.goto('/welcome?done=upgrade');
+      await expect(page.getByTestId('upgrade-done')).toHaveCount(0);
+      await page.goto('/welcome');
       await expect(page.getByTestId('identity-handle')).toHaveText(handle);
       await expect(page.getByTestId('guest-marker')).toHaveCount(0);
       await expect(page.getByTestId('save-progress')).toHaveCount(0);

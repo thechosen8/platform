@@ -2,6 +2,7 @@ import { fail, redirect } from '@sveltejs/kit';
 import { PRIVACY_VERSION, TERMS_VERSION } from '../../lib/legal.ts';
 import { field, get, post, refusalText } from '../../lib/server/ask.ts';
 import { identify } from '../../lib/server/identity.ts';
+import { noteUpgrade } from '../../lib/server/upgrade-flash.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 /** The age the form asks to confirm when the server could not be asked: the platform's default. */
@@ -28,9 +29,9 @@ const OWN: Readonly<Record<string, string>> = {
   RATE_LIMITED: 'Too many accounts were asked for from this network. Try again later.',
 };
 
-/** For a guest saving progress: five attempts a minute (research.md D8). */
+/** For a guest saving progress: five attempts a minute, and 20 refused ones an hour (research.md D8). */
 const UPGRADE_OWN: Readonly<Record<string, string>> = {
-  RATE_LIMITED: 'Too many attempts. Wait a minute, then try again.',
+  RATE_LIMITED: 'Too many attempts. Try again later.',
 };
 
 async function minAge(event: Parameters<PageServerLoad>[0]): Promise<number> {
@@ -70,7 +71,13 @@ export const actions: Actions = {
       privacyVersion: accepted ? PRIVACY_VERSION : '',
       ageConfirmed: age,
     });
-    if (answer.status === 200) redirect(303, upgrading ? '/welcome?done=upgrade' : '/signup/done');
+    if (answer.status === 200) {
+      if (!upgrading) redirect(303, '/signup/done');
+      // `/welcome` says once that the progress is saved, to this account only.
+      const userId = answer.body['userId'];
+      if (typeof userId === 'string') noteUpgrade(event.cookies, userId, event.url.protocol === 'https:');
+      redirect(303, '/welcome');
+    }
     // The guest was upgraded elsewhere in the meantime, or the session ended.
     if (answer.code === 'NOT_A_GUEST') redirect(303, '/');
 
