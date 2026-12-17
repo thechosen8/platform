@@ -6,8 +6,11 @@
 /** The domain every placeholder address ends with, directly or as a subdomain. */
 export const PLACEHOLDER_EMAIL_DOMAIN = 'placeholder.invalid';
 
-/** What a placeholder stands for; it becomes the subdomain. */
-export type PlaceholderKind = 'anonymous' | 'provider' | 'deleted';
+/**
+ * What a placeholder written by the platform stands for; it starts the address. A guest's
+ * placeholder is the anonymous plugin's own (`<id>@anonymous.placeholder.invalid`).
+ */
+export type PlaceholderKind = 'provider' | 'deleted';
 
 /**
  * True when `email` is a placeholder and therefore means "this user has no email": nothing is
@@ -28,12 +31,12 @@ export function realEmailOrNull(email: string): string | null {
 /**
  * A placeholder for `identifier`, unique as long as the identifier is unique within its kind once
  * lower-cased. Always lower case, as the database requires of `user.email`; `deleted` with a user
- * id gives the tombstone's address.
+ * id gives the tombstone's address, `deleted-<user id in lower case>@placeholder.invalid`.
  */
 export function placeholderEmail(kind: PlaceholderKind, identifier: string): string {
   const local = identifier.toLowerCase();
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(local)) {
     throw new RangeError('placeholder: the identifier must be 1 to 64 letters, digits, dots, hyphens or underscores');
   }
-  return `${local}@${kind}.${PLACEHOLDER_EMAIL_DOMAIN}`;
+  return `${kind}-${local}@${PLACEHOLDER_EMAIL_DOMAIN}`;
 }

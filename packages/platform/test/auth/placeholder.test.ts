@@ -7,7 +7,7 @@ describe('placeholder addresses (research.md D5)', () => {
       'abc123@placeholder.invalid',
       'abc123@anonymous.placeholder.invalid',
       'temp-x@Anonymous.Placeholder.INVALID',
-      'deleted-u1@deleted.placeholder.invalid',
+      'deleted-u1@placeholder.invalid',
     ]) {
       expect(isPlaceholderEmail(email), email).toBe(true);
     }
@@ -34,10 +34,10 @@ describe('placeholder addresses (research.md D5)', () => {
 
   it('builds a lower-case placeholder that it recognises, as the database requires of user.email', () => {
     const email = placeholderEmail('deleted', 'AbC123xYz');
-    expect(email).toBe('abc123xyz@deleted.placeholder.invalid');
+    expect(email).toBe('deleted-abc123xyz@placeholder.invalid');
     expect(email).toBe(email.toLowerCase());
     expect(isPlaceholderEmail(email)).toBe(true);
-    expect(placeholderEmail('provider', 'discord-900000000000000001')).toBe('discord-900000000000000001@provider.placeholder.invalid');
+    expect(placeholderEmail('provider', 'discord-900000000000000001')).toBe('provider-discord-900000000000000001@placeholder.invalid');
   });
 
   it('refuses an identifier that could change the address', () => {
