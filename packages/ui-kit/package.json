@@ -9,6 +9,6 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --config ../../packages/config/vitest.config.ts --passWithNoTests"
+    "test": "vitest run --config ../../packages/config/vitest.config.ts"
   }
 }
