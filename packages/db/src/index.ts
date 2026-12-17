@@ -1,4 +1,4 @@
-export * from './schema.ts';
+export * from './schema/index.ts';
 export {
   MIGRATION_ADVISORY_LOCK_KEY,
   readMigrationPlan,
