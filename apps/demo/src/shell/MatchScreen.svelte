@@ -160,7 +160,7 @@
         <div class="rail-bells"><BellTrack rung={session.bellsRung} {ringing} params={session.rules} /></div>
         <div class="rail-score"><Scoreboard {rows} me={session.me} bellNumber={ringing} bellTag={ringing ? multiplierTag(session.rules, ringing) : ''} /></div>
         {#if session.me !== null && session.recapTide > 0 && session.phase !== 'playback' && (session.phase !== 'bell' || session.bellDone)}
-          <Recap tide={session.recapTide} lines={session.recap} />
+          <Recap tide={session.recapTide} lines={session.recap} onfocusshard={(id) => session.activate(id)} />
         {/if}
         {#if session.mode === 'watch'}
           <p class="watch-note">Every guild here is a bot with its own temper: expanders, balanced planners and cautious builders. Press Play on the title screen to take the Tidelamp seat yourself.</p>

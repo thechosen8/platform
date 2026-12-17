@@ -3,6 +3,7 @@
 // a rule.
 import type {
   BattleEvent,
+  BellEvent,
   ClashEvent,
   MapDef,
   MatchState,
@@ -12,7 +13,7 @@ import type {
   TideEvent,
 } from '@chosen8/conquest-rules';
 import { guild } from './guilds.ts';
-import { placeName, sparksWord } from './describe.ts';
+import { joinList, placeName, sparksWord } from './describe.ts';
 import { SPARK_CAP } from './rulesText.ts';
 
 export type StepKind = 'kindle' | 'depart' | 'clash' | 'arrive' | 'scatter';
@@ -82,6 +83,35 @@ function list(items: string[], max = 2): string {
 export function tollWindow(i: number, n: number): { start: number; end: number } {
   const start = n <= 1 ? 0 : (0.55 * i) / (n - 1);
   return { start, end: start + 0.45 };
+}
+
+export interface TollSummary {
+  /** Total sparks the viewer gave to the Toll (or across all guilds when `me === null`). */
+  paid: number;
+  /** Shards left Dim (0 sparks) by the Toll. */
+  dimmedShards: number[];
+  /** Player-readable summary naming any shards that went Dim. */
+  caption: string;
+}
+
+/** Pure summary of the Toll step from `BellEvent.toll` (T072). */
+export function buildTollSummary(map: MapDef, bell: BellEvent, me: number | null): TollSummary {
+  const entries = me === null ? bell.toll : bell.toll.filter((e) => e.owner === me);
+  const paid = entries.reduce((n, e) => n + e.lost, 0);
+  const dimmed = entries.filter((e) => e.dimmed);
+  const dimmedShards = dimmed.map((e) => e.shard);
+  if (entries.length === 0) {
+    return { paid: 0, dimmedShards: [], caption: me === null ? 'No lit shards paid the Toll.' : 'None of your shards paid the Toll.' };
+  }
+  const dimmedText = dimmed.length
+    ? `; ${joinList(dimmed.map((e) => placeName(map, e.shard, me)))} ${dimmed.length === 1 ? 'goes' : 'go'} Dim`
+    : '';
+  const subject = me === null ? 'The guilds give' : 'You give';
+  return {
+    paid,
+    dimmedShards,
+    caption: `${subject} ${sparksWord(paid)} to the Toll${dimmedText}.`,
+  };
 }
 
 export function buildSteps(before: MatchState, events: readonly TideEvent[], me: number | null): PlaybackStep[] {

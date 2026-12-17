@@ -589,7 +589,10 @@ export class MatchSession implements ConquestSession {
     this.next = null;
     this.recapTide = next.tide;
     const bell = this.pendingEvents.find((e): e is BellEvent => e.type === 'bell') ?? null;
-    this.recap = this.me !== null ? [...recapFor(next.map, this.pendingEvents, this.me), ...(bell ? bellRecap(next.map, bell, this.me, rulesOf(next)) : [])] : [];
+    this.recap =
+      this.me !== null
+        ? [...recapFor(next.map, this.pendingEvents, this.me, next.shards), ...(bell ? bellRecap(next.map, bell, this.me, rulesOf(next)) : [])]
+        : [];
     if (bell) {
       this.chips = [];
       this.bell = bell;

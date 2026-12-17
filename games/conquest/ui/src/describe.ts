@@ -100,10 +100,17 @@ export type RecapTone = 'gain' | 'loss' | 'hold' | 'tie' | 'info';
 export interface RecapLine {
   tone: RecapTone;
   text: string;
+  /** Optional shard on the map that this line refers to (for click/keyboard jump). */
+  shard?: number;
 }
 
 /** What happened to `me` during one Tide, from the event stream. */
-export function recapFor(map: MapDef, events: readonly TideEvent[], me: number): RecapLine[] {
+export function recapFor(
+  map: MapDef,
+  events: readonly TideEvent[],
+  me: number,
+  shardsAfter?: readonly ShardState[],
+): RecapLine[] {
   const out: RecapLine[] = [];
   const place = (id: number): string => placeName(map, id, me);
   for (const e of events) {
@@ -112,12 +119,20 @@ export function recapFor(map: MapDef, events: readonly TideEvent[], me: number):
       const theirs = e.a.seat === me ? e.b : e.a;
       out.push({
         tone: mine.survivors > 0 ? 'info' : 'loss',
+        shard: mine.to,
         text: `Your ${mine.sent} met ${guild(theirs.seat).name}'s ${theirs.sent} between ${place(mine.from)} and ${place(mine.to)}: ${
           mine.survivors > 0 ? `${mine.survivors} travelled on` : 'none of yours got through'
         }.`,
       });
     }
     if (e.type === 'battle') out.push(...battleLines(map, e, me));
+    if (e.type === 'scatter' && shardsAfter?.[e.shard]?.owner === me) {
+      out.push({
+        tone: 'loss',
+        shard: e.shard,
+        text: `Scatter on ${place(e.shard)}: ${sparksWord(e.lost)} lost above the cap (${e.sparksAfter} kept).`,
+      });
+    }
     if (e.type === 'adrift' && e.seat === me) out.push({ tone: 'loss', text: 'You lost your last shard and are Adrift.' });
     if (e.type === 'reenter' && e.seat === me) out.push({ tone: 'gain', text: 'Your Rekindle took hold: you are back on the map.' });
   }
@@ -136,23 +151,23 @@ function battleLines(map: MapDef, b: BattleEvent, me: number): RecapLine[] {
     .join(' and ');
   if (mine.role === 'defender') {
     if (b.tie) {
-      return [{ tone: 'tie', text: b.ownerTied ? `Tie at ${place}: you held it, but it went Dim.` : `Tie at ${place} between attackers: your garrison held untouched.` }];
+      return [{ tone: 'tie', shard: b.shard, text: b.ownerTied ? `Tie at ${place}: you held it, but it went Dim.` : `Tie at ${place} between attackers: your garrison held untouched.` }];
     }
     if (b.captured) {
       const winner = b.ownerAfter === null ? 'Someone' : guild(b.ownerAfter).name;
-      return [{ tone: 'loss', text: `${winner} took ${place} from you.` }];
+      return [{ tone: 'loss', shard: b.shard, text: `${winner} took ${place} from you.` }];
     }
-    return [{ tone: 'hold', text: `You held ${place} against ${otherNames}, keeping ${b.sparksAfter}.` }];
+    return [{ tone: 'hold', shard: b.shard, text: `You held ${place} against ${otherNames}, keeping ${b.sparksAfter}.` }];
   }
   if (b.tie) {
-    if (mine.result === 'tied') return [{ tone: 'tie', text: `Your attack on ${place} tied with ${otherNames}; every attacker was lost.` }];
-    return [{ tone: 'loss', text: `Your ${mine.sparks} at ${place} were lost in a tie between others.` }];
+    if (mine.result === 'tied') return [{ tone: 'tie', shard: b.shard, text: `Your attack on ${place} tied with ${otherNames}; every attacker was lost.` }];
+    return [{ tone: 'loss', shard: b.shard, text: `Your ${mine.sparks} at ${place} were lost in a tie between others.` }];
   }
   if (b.ownerAfter === me) {
     const from = b.ownerBefore === null ? '' : ` from ${guild(b.ownerBefore).name}`;
-    return [{ tone: 'gain', text: `You took ${place}${from}, keeping ${b.sparksAfter}.` }];
+    return [{ tone: 'gain', shard: b.shard, text: `You took ${place}${from}, keeping ${b.sparksAfter}.` }];
   }
-  return [{ tone: 'loss', text: `Your ${mine.sparks} failed against ${place} (strength ${maxOther(b, meIdx)}).` }];
+  return [{ tone: 'loss', shard: b.shard, text: `Your ${mine.sparks} failed against ${place} (strength ${maxOther(b, meIdx)}).` }];
 }
 
 function maxOther(b: BattleEvent, skip: number): number {
@@ -228,9 +243,11 @@ export function bellRecap(map: MapDef, ev: BellEvent, me: number, p: RuleParams)
   const mine = ev.toll.filter((t) => t.owner === me);
   const dimmed = mine.filter((t) => t.dimmed);
   if (mine.length) {
+    const firstDim = dimmed[0]?.shard;
     out.push({
       tone: dimmed.length ? 'loss' : 'info',
-      text: `The toll took ${sparksWord(mine.reduce((n, t) => n + t.lost, 0))} from your ${mine.length} lit shard${mine.length === 1 ? '' : 's'}${dimmed.length ? `; ${joinList(dimmed.map((t) => placeName(map, t.shard, me)))} went Dim` : ''}.`,
+      ...(firstDim !== undefined ? { shard: firstDim } : {}),
+      text: `The Toll took ${sparksWord(mine.reduce((n, t) => n + t.lost, 0))} from your ${mine.length} lit shard${mine.length === 1 ? '' : 's'}${dimmed.length ? `; ${joinList(dimmed.map((t) => placeName(map, t.shard, me)))} went Dim` : ''}.`,
     });
   }
   return out;

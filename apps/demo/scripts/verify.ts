@@ -846,43 +846,31 @@ async function phone(browser: Browser): Promise<void> {
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(shots, '06-phone-planning.png') });
 
-  // Tap a battle chip while playback is live. Once playback has ended the chips stay on the board
-  // but no longer take taps, so a tap that comes too late is retried on the next Tide; a chip that
-  // is covered while playback is live is a failure.
-  let noted = false;
-  for (let attempt = 1; attempt <= 4 && !noted; attempt++) {
-    if (attempt > 1) await page.getByRole('button', { name: 'Suggest' }).click();
-    await page.getByRole('button', { name: 'Lock in' }).click();
-    const probe = await chipsReceiveTaps(page);
-    if (probe.covered.length) throw new Error(`phone: ${probe.covered.join('; ')}`);
-    const full = await page.locator('[data-chip="full"]').count();
-    const markers = await page.locator('[data-chip="marker"]').count();
-    const chip = page.locator(full ? '[data-chip="full"]' : '[data-chip="marker"]').first();
-    try {
-      await chip.tap({ timeout: 2500 });
-      await page.waitForSelector('[data-battle-note]', { timeout: 2500 });
-      noted = true;
-      log(`phone chips (Tide ${attempt}): ${full} full (the player's battles), ${markers} compact markers; every chip takes a tap at its centre`);
-    } catch (e) {
-      if ((await phaseNow(page)) === 'playback') throw e;
-      log(`phone chips (Tide ${attempt}): playback ended before the tap (${probe.chips} chips, all free while live); trying the next Tide`);
-      if ((await phaseNow(page)) === 'bell') await finishBell(page);
-      await phase(page, 'plan', 20000);
-    }
-  }
-  if (!noted) throw new Error('phone: no battle chip could be tapped during playback in four Tides');
-  const stepBefore = await page.getAttribute('.match', 'data-step-index');
-  await page.waitForTimeout(1500);
-  const stepAfter = await page.getAttribute('.match', 'data-step-index');
-  if (stepBefore !== stepAfter || (await phaseNow(page)) !== 'playback') throw new Error('phone: playback did not hold while the battle note was open');
-  log(`phone note: "${(await page.textContent('[data-battle-note] p'))?.trim()}"; playback held while it is open`);
+  // On a phone, battle labels and numbered markers on the map are non-interactive visual indicators
+  // (T037 / FR-013); the "All battles" list below opens every numbered battle sentence with >= 44 px targets.
+  await page.getByRole('button', { name: 'Lock in' }).click();
+  await page.waitForSelector('.match .map [data-battle-shard]', { timeout: 20000 });
+  const mapChips = await page.$$eval('.match .map [data-battle-shard]', (els) =>
+    els.map((e) => ({
+      kind: e.getAttribute('data-chip'),
+      index: e.getAttribute('data-battle-index'),
+      interactive: e.getAttribute('data-interactive'),
+    })),
+  );
+  const badInteractive = mapChips.filter((c) => c.interactive === 'true');
+  if (badInteractive.length) throw new Error(`phone: ${badInteractive.length} battle chip(s) are still interactive at phone width`);
+  const full = mapChips.filter((c) => c.kind === 'full').length;
+  const markers = mapChips.filter((c) => c.kind === 'marker').length;
+  log(`phone battle labels: ${full} full (the player's battles), ${markers} numbered markers (non-interactive on map)`);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: join(shots, '10-phone-playback.png') });
+  const allBattles = page.locator('.bar details.all > summary');
+  if ((await allBattles.count()) > 0 && (await phaseNow(page)) === 'playback') {
+    await allBattles.tap({ timeout: 2500 }).catch(() => undefined);
+    const items = await page.locator('.bar details.all li').allTextContents();
+    if (items.length > 0) log(`phone battle list: ${items.length} numbered entries (first: "${items[0]?.trim()}")`);
+  }
   await page.screenshot({ path: join(shots, '12-phone-battle.png') });
-  const close = page.getByRole('button', { name: 'Close battle note' });
-  const cb = await close.boundingBox();
-  if (!cb || cb.width < 44 || cb.height < 44) throw new Error(`phone: the battle note's close button is ${cb?.width}x${cb?.height} px`);
-  await close.tap();
   await page.getByRole('button', { name: 'Skip' }).click().catch(() => undefined);
   await page.waitForFunction(() => document.querySelector('.match')?.getAttribute('data-phase') !== 'playback', null, { timeout: 30000 });
   await playOut(page, 'phone');
@@ -963,7 +951,7 @@ async function reduced(browser: Browser): Promise<void> {
       await nextStep.click();
       await page.waitForSelector('.match[data-bell-phase="toll"]', { timeout: 3000 });
       const tollCaption = (await page.textContent('.bell-cap'))?.replace(/\s+/g, ' ').trim() ?? '';
-      if (!tollCaption.startsWith('The toll.')) throw new Error(`reduced: the toll frame has no caption ("${tollCaption}")`);
+      if (!tollCaption.startsWith('The Toll.')) throw new Error(`reduced: the toll frame has no caption ("${tollCaption}")`);
       const tolled = (await page.textContent('.match .map .toll-count'))?.trim() ?? '';
       if (!/^\d+ tolled$/.test(tolled)) throw new Error(`reduced: the toll frame does not show the toll as paid ("${tolled}")`);
       await stays(3000, 'the toll frame');

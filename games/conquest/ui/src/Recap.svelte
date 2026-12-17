@@ -4,8 +4,10 @@
   interface Props {
     tide: number;
     lines: RecapLine[];
+    /** Optional handler to jump/highlight the shard a recap line refers to. */
+    onfocusshard?: (id: number) => void;
   }
-  let { tide, lines }: Props = $props();
+  let { tide, lines, onfocusshard }: Props = $props();
   const MARK: Record<RecapLine['tone'], string> = { gain: '▲', loss: '▼', hold: '◆', tie: '=', info: '·' };
   const WORD: Record<RecapLine['tone'], string> = { gain: 'Taken', loss: 'Lost', hold: 'Held', tie: 'Tie', info: 'Note' };
 </script>
@@ -17,13 +19,44 @@
   {:else}
     <ul>
       {#each lines as l, i (i)}
-        <li class={l.tone}><span class="mark" aria-label={WORD[l.tone]}>{MARK[l.tone]}</span><span>{l.text}</span></li>
+        <li class={l.tone}>
+          <span class="mark" aria-label={WORD[l.tone]}>{MARK[l.tone]}</span>
+          {#if onfocusshard && l.shard !== undefined}
+            <button type="button" class="link" onclick={() => onfocusshard(l.shard as number)}>{l.text}</button>
+          {:else}
+            <span>{l.text}</span>
+          {/if}
+        </li>
       {/each}
     </ul>
   {/if}
 </section>
 
 <style>
+  .link {
+    all: unset;
+    box-sizing: border-box;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.25rem 0;
+    text-align: left;
+    text-decoration: underline;
+    text-decoration-color: rgb(235 190 90 / 0.4);
+    text-underline-offset: 2px;
+  }
+  .link:hover,
+  .link:focus-visible {
+    color: var(--gold-hi);
+    text-decoration-color: var(--gold);
+  }
+  .link:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
   h2 {
     font-size: 1.05rem;
     margin-bottom: 0.4rem;

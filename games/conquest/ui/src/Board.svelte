@@ -15,8 +15,8 @@
   import type { PlaybackStep } from './playback.ts';
   import type { BellForecast, BellPhase } from './types.ts';
   import { battleSentence, shardLabel } from './describe.ts';
-  import { CHIP_FONT, MARKER_R, layoutChips } from './chips.ts';
-  import type { ChipLayout } from './chips.ts';
+  import { CHIP_FONT, MARKER_R, layoutBattleLabels } from './labels.ts';
+  import type { BattleLabelLayout } from './labels.ts';
   import Sigil from './Sigil.svelte';
 
   interface BellView {
@@ -267,14 +267,17 @@
   // Small labels grow on a small board so they stay readable on a phone.
   const tagScale = $derived(Math.max(1, Math.min(1.7, 11 / (4.2 * ppu))));
 
-  // ---------------------------------------------------------------- battle chips
+  // ---------------------------------------------------------------- battle labels
   const chipScale = $derived(Math.max(1, Math.min(1.8, 11 / (CHIP_FONT * ppu))));
-  const chipLayout: ChipLayout[] = $derived(
-    chips.length ? layoutChips(geom, chips, { me, compactOthers: narrow, scale: chipScale, halfX, halfY }) : [],
+  const chipLayout: BattleLabelLayout[] = $derived(
+    chips.length ? layoutBattleLabels(geom, chips, { me, compactOthers: narrow, scale: chipScale, halfX, halfY }) : [],
   );
+  // At phone width (narrow), battle labels and numbered markers on the map are non-interactive
+  // visual indicators (FR-013: the battle list below provides >= 44 px tap targets for every sentence).
+  const chipsInteractive = $derived(chipsLive && !narrow);
   let hover: number | null = $state(null);
   let pinned: number | null = $state(null);
-  const noteFor = $derived(chipsLive ? (pinned ?? hover) : null);
+  const noteFor = $derived(chipsInteractive ? (pinned ?? hover) : null);
   const noteChip = $derived(noteFor === null ? null : (chipLayout.find((c) => c.battle.shard === noteFor) ?? null));
 
   // New results close any open note.
@@ -714,7 +717,7 @@
 
   <!-- Battle results -->
   {#if chipLayout.length}
-    <g class="chips" class:live={chipsLive} aria-hidden="true">
+    <g class="chips" class:live={chipsInteractive} aria-hidden="true">
       {#each chipLayout as c (c.battle.shard)}
         {#if c.leader}
           <line class="chip-leader" x1={c.leader.x1} y1={c.leader.y1} x2={c.leader.x2} y2={c.leader.y2} />
@@ -722,7 +725,7 @@
       {/each}
       {#each chipLayout as c (c.battle.shard)}
         {@const open = noteFor === c.battle.shard}
-        <!-- Pointer shortcut only: the same sentences are in the playback bar's battle list. -->
+        <!-- Pointer shortcut on desktop/tablet; non-interactive at phone width (the battle list gives every sentence). -->
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <g
           class="chip"
@@ -733,11 +736,13 @@
           class:tie={c.result === 'tie'}
           class:took={c.result === 'took'}
           data-battle-shard={c.battle.shard}
+          data-battle-index={c.index}
           data-chip={c.full ? 'full' : 'marker'}
+          data-interactive={chipsInteractive ? 'true' : 'false'}
           transform="translate({fmt(c.x)} {fmt(c.y)}) scale({fmt(c.scale)})"
-          onpointerenter={(e) => e.pointerType === 'mouse' && (hover = c.battle.shard)}
-          onpointerleave={(e) => e.pointerType === 'mouse' && hover === c.battle.shard && (hover = null)}
-          onclick={() => togglePin(c.battle.shard)}
+          onpointerenter={(e) => chipsInteractive && e.pointerType === 'mouse' && (hover = c.battle.shard)}
+          onpointerleave={(e) => chipsInteractive && e.pointerType === 'mouse' && hover === c.battle.shard && (hover = null)}
+          onclick={() => chipsInteractive && togglePin(c.battle.shard)}
         >
           {#if c.full}
             <rect class="chip-bg" x={-c.w / 2} y={-c.h / 2} width={c.w} height={c.h} rx={c.h / 2} />
@@ -755,13 +760,7 @@
           {:else}
             <circle class="marker-hit" r={MARKER_R + 1.4} />
             <circle class="marker-bg" r={MARKER_R} />
-            {#if c.result === 'tie'}
-              <text class="marker-tie" y="0.1">=</text>
-            {:else if c.winner === null}
-              <path d="M0 -1.6 l1.3 1.6 l-1.3 1.6 l-1.3 -1.6Z" class="neutral-pip" />
-            {:else}
-              <Sigil seat={c.winner} size={3.2} />
-            {/if}
+            <text class="marker-num" y="0.2">{c.index}</text>
           {/if}
         </g>
       {/each}
@@ -1370,6 +1369,15 @@
   .chip.took .marker-bg {
     stroke: var(--gold);
     stroke-width: 0.6;
+  }
+  .marker-num {
+    fill: var(--gold-hi);
+    font-family: var(--font-ui);
+    font-size: 3.1px;
+    font-weight: 700;
+    text-anchor: middle;
+    dominant-baseline: central;
+    pointer-events: none;
   }
   .marker-tie {
     fill: #ffffff;

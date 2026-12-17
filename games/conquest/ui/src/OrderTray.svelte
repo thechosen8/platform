@@ -137,8 +137,11 @@
           <span>+{inc.fromShards} for {inc.countedShards} shard{inc.countedShards === 1 ? '' : 's'}</span>
           {#if inc.fromReaches}<span>+{inc.fromReaches} Reach</span>{/if}
           {#if inc.fromHeartring}<span>+{inc.fromHeartring} Heartring</span>{/if}
-          {#if inc.catchUp}<span class="tailwind" title={tailwindReason(inc.catchUp)}>+{inc.catchUp} Tailwind</span>{/if}
+          {#if inc.catchUp}<span class="tailwind">+{inc.catchUp} Tailwind</span>{/if}
         </p>
+        {#if inc.catchUp}
+          <p class="tailwind-note" role="note">{tailwindReason(inc.catchUp)}</p>
+        {/if}
       {/if}
     </div>
     <div class="actions">
@@ -225,6 +228,12 @@
   .tailwind {
     color: #9fe3ff;
     font-weight: 700;
+  }
+  .tailwind-note {
+    margin: 0.15rem 0 0;
+    font-size: 0.8rem;
+    color: #b8ecff;
+    line-height: 1.3;
   }
   .meter {
     display: grid;

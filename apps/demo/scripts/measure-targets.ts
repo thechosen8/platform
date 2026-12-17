@@ -184,24 +184,35 @@ try {
   if ((await page.getByRole('button', { name: 'Drift one more' }).count()) !== 1) throw new Error('measure-targets: the Drift stepper is not shown');
   log(`planning, with ${chips.join('; ')}:`, await measureControls(page, 'planning'));
 
-  // Playback with a battle note open (its close button), the speed buttons and the list of battles.
+  // Playback: judge battle labels/markers on the map (T037: either >= 44 x 44 px or non-interactive
+  // at phone width, with the All battles list below providing >= 44 px access to every sentence).
   await page.getByRole('button', { name: 'Lock in' }).click();
   await page.waitForSelector('.match .map [data-battle-shard]', { timeout: 20000 });
-  // Reported, not judged: the battle chips on the map are a pointer shortcut to sentences that the
-  // list of battles below also gives; the compact markers of other guilds' battles are small.
-  const chipSizes = await page.$$eval('.match .map [data-battle-shard]', (els) =>
+  const chipInfo = await page.$$eval('.match .map [data-battle-shard]', (els) =>
     els.map((e) => {
       const r = (e.querySelector('.chip-bg, .marker-hit') ?? e).getBoundingClientRect();
-      return { kind: e.getAttribute('data-chip'), size: Math.min(r.width, r.height) };
+      return {
+        shard: e.getAttribute('data-battle-shard'),
+        kind: e.getAttribute('data-chip'),
+        interactive: e.getAttribute('data-interactive') === 'true' || e.getAttribute('role') === 'button' || e.getAttribute('tabindex') === '0',
+        w: r.width,
+        h: r.height,
+      };
     }),
   );
-  for (const kind of ['full', 'marker']) {
-    const of = chipSizes.filter((c) => c.kind === kind);
-    if (of.length) log(`battle chips on the map (${kind}): ${of.length}, smallest side ${Math.min(...of.map((c) => c.size)).toFixed(1)} px (not judged: the list of battles gives the same sentences)`);
+  for (const c of chipInfo) {
+    if (c.interactive && (c.w < MIN || c.h < MIN)) {
+      failures.push(`playback: interactive battle ${c.kind} on shard ${c.shard} is ${c.w.toFixed(1)}x${c.h.toFixed(1)} px (< ${MIN} px)`);
+    }
   }
-  await page.locator('.match .map [data-battle-shard]').first().tap({ timeout: 2500 });
-  await page.waitForSelector('[data-battle-note]', { timeout: 2500 });
-  log('playback, battle note open:', await measureControls(page, 'playback'));
+  log(
+    `battle labels on map (360 px): ${chipInfo.length} total, ${chipInfo.filter((c) => c.interactive).length} interactive (non-interactive on phone; All battles list provides >= ${MIN} px targets)`,
+  );
+  const allBattles = page.locator('.bar details.all > summary');
+  if ((await allBattles.count()) > 0) {
+    await allBattles.tap({ timeout: 2500 }).catch(() => undefined);
+  }
+  log('playback controls:', await measureControls(page, 'playback'));
   await ctx.close();
 } catch (e) {
   failures.push(`script failure: ${(e as Error).stack ?? String(e)}`);

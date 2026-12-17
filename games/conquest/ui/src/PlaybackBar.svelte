@@ -2,6 +2,7 @@
   import type { ConquestSession } from './types.ts';
   import { ROMAN } from './guilds.ts';
   import { battleSentence, joinList, placeName, sparksWord } from './describe.ts';
+  import { orderBattles } from './labels.ts';
   import Sigil from './Sigil.svelte';
   import { BELLS, isLastBell, multiplierOf, scoringRule, tollRule } from './rulesText.ts';
 
@@ -16,7 +17,7 @@
   const P = $derived(session.rules);
   const myToll = $derived(bell && session.me !== null ? bell.toll.filter((e) => e.owner === session.me) : []);
   const myDimmed = $derived(myToll.filter((e) => e.dimmed));
-  const battles = $derived(session.phase === 'playback' ? session.chips : []);
+  const battles = $derived(session.phase === 'playback' ? orderBattles(session.chips, session.me) : []);
   const myScore = $derived(bell && session.me !== null ? bell.scores[session.me] : undefined);
 </script>
 
@@ -26,7 +27,7 @@
       <p class="kicker caps">{isLastBell(bell.bell) ? 'The Last Bell' : `Bell ${ROMAN[bell.bell - 1]} of ${ROMAN[BELLS - 1]}`}</p>
       <p class="caption bell-cap" aria-live="polite">
         {#if session.bellPhase === 'toll'}
-          <b>The toll.</b> {tollRule(P)}
+          <b>The Toll.</b> {tollRule(P)}
           {#if session.me !== null}
             {#if myToll.length}
               You give {sparksWord(myToll.reduce((n, e) => n + e.lost, 0))}{myDimmed.length ? `; ${joinList(myDimmed.map((e) => placeName(session.state.map, e.shard, session.me)))} ${myDimmed.length === 1 ? 'goes' : 'go'} Dim` : ''}.
@@ -35,7 +36,7 @@
         {:else if session.bellPhase === 'settled' && myScore}
           You scored <b>{myScore.glow} Glow</b> from {myScore.scoringShards} lit shard{myScore.scoringShards === 1 ? '' : 's'}{myScore.dimShards
             ? `; ${myScore.dimShards} Dim scored nothing`
-            : ''}{myToll.length ? `. The toll took ${sparksWord(myToll.reduce((n, e) => n + e.lost, 0))}` : ''}.
+            : ''}{myToll.length ? `. The Toll took ${sparksWord(myToll.reduce((n, e) => n + e.lost, 0))}` : ''}.
         {:else}
           {#if multiplierOf(P, bell.bell) !== 1}<b>This Bell counts ×{multiplierOf(P, bell.bell)}.</b>{/if}
           Every guild scores Glow for its light: {scoringRule(P)}{isLastBell(bell.bell) ? ' Then the match ends.' : ''}
@@ -61,11 +62,11 @@
         </p>
         <details class="all">
           <summary>All battles ({battles.length})</summary>
-          <ul>
-            {#each battles as b (b.shard)}
-              <li>{battleSentence(session.state.map, b, session.me)}</li>
+          <ol class="battle-list">
+            {#each battles as b, i (b.shard)}
+              <li><b>{i + 1}.</b> {battleSentence(session.state.map, b, session.me)}</li>
             {/each}
-          </ul>
+          </ol>
         </details>
       {/if}
     {/if}
@@ -213,9 +214,10 @@
     display: inline-flex;
     align-items: center;
   }
-  .all ul {
+  .all ol.battle-list {
     margin: 0.2rem 0 0;
-    padding-left: 1.1rem;
+    padding-left: 0;
+    list-style: none;
     max-height: 9rem;
     overflow-y: auto;
   }
