@@ -67,7 +67,15 @@ export interface Personality {
   prey?: { seat: Seat; weight: number };
 }
 
-/** Built-in personalities. */
+/**
+ * Built-in personalities.
+ *
+ * The three seat-filling ones are tuned toward even strength (specs/008-lanternreach T077). Under
+ * RULES.md draft 3 the cautious bot first won about 6% of its seats against 17% for the expander;
+ * its guard (1.3) and its habit of bracing whenever a neighbour matched its sparks (braceRatio 1)
+ * tied up income. With guard 1 and braceRatio 1.1 (brace only when outnumbered) the three win
+ * between 11% and 14%. Numbers: tools/sim/conquest/reports/.
+ */
 export const PERSONALITIES: Readonly<Record<PersonalityName, Personality>> = {
   expander: {
     name: 'expander',
@@ -106,10 +114,10 @@ export const PERSONALITIES: Readonly<Record<PersonalityName, Personality>> = {
     neutralMargin: 1,
     playerMargin: 3,
     attackPlayers: true,
-    guard: 1.3,
+    guard: 1,
     defenseShare: 0.7,
     maxBraces: 2,
-    braceRatio: 1,
+    braceRatio: 1.1,
     wGlow: 1,
     wIncome: 0.6,
     wReach: 1.3,
