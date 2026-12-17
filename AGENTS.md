@@ -17,7 +17,7 @@ These come from the constitution; a PR that breaks one is not merged.
 - **Rules are pure and deterministic.** A game's rules are plain TypeScript with no clock, no random calls and no I/O; randomness comes from the match seed. The same code runs on the server, in bots, in replays and in the simulator.
 - **The server is the authority, and players get views.** Only the output of a game's `view()` leaves a match room. Hidden information (other seats' orders, the secret seed) never reaches a client, a log or a test fixture that ships.
 - **The engine knows no game.** `games/*/rules` imports only the engine; bots import rules; nothing imports `apps/*`. A game is added with its own folder and one registry entry, without engine changes.
-- **The lead writes the engine contract and the match state machine.** The draft in `specs/002-engine-core/contracts/` is version 0. Don't build against it, and don't change the contract in a PR for something else.
+- **The engine contract and the match state machine are the lead's.** The lead has them written by its architecture model (see [Models](#models)) and reviews them; other agents build around them. The draft in `specs/002-engine-core/contracts/` is version 0. Don't build against it, and don't change the contract in a PR for something else.
 - **Rule changes need evidence.** A change to a rule or to `DEFAULT_PARAMS` comes with a simulation run (10,000 matches, seed stated) recorded in the tuning record of `RULES.md`. A published rules version is frozen: later changes make a new version.
 - **Original work only.** No name, map, term, art or rules text from an existing game. Never describe the game by another game's name, in code, metadata, commit messages or marketing text.
 - **Settlement happens once.** Ratings, badges and history must be recomputable from stored matches, and retrying a settlement must not double anything.
@@ -42,7 +42,7 @@ Spec Kit keeps its active feature pointer local to each checkout. To join an exi
 - **The lead keeps the whole queue moving.** At every session start and after every pause it lists every open PR, drafts included, and acts on each: reviews what is unreviewed, resumes paused fix work, merges approved PRs whose checks pass, and nudges authors of stale PRs. Related PRs touching the same files are checked on one combined tree and merged together.
 - **The lead orchestrates; subagents implement.**
   - Small fixes are the lead's own when it already holds the context: a few lines in one or two files, such as a review nit, a failing assertion, a wrong value or a merge conflict. A small fix needs no Spec Kit run and no issue. It still lands through a short branch and a PR, as the constitution requires of every change, after the local checks pass.
-  - Every larger change goes to a subagent with its model and effort set explicitly, never on the lead's own model. Reviews stay with the lead or an independent review agent.
+  - Every larger change goes to a subagent with its model and effort set explicitly (see [Models](#models)). Reviews stay with the lead or an independent review agent.
   - The lead keeps the specs, plans, task lists, the roadmap, `RULES.md`, the constitution, this file, reviews and merges.
 - **One PR per wave you hold.**
   - Small waves you hold together go in one PR. Never open a PR for a single task.
@@ -55,6 +55,15 @@ Spec Kit keeps its active feature pointer local to each checkout. To join an exi
 - **Report exactly as built.** A summary says what works, what was checked and how, and what is still unbuilt and in which task. Overstating counts as a cut corner.
 - **Open details.** When a plan leaves a technical detail open and a recommendation fits the approved behaviour, the implementer chooses it and records the reason in the feature's `plan.md` or `research.md`.
 - **Product choices are Mihailo's.** Ask on the feature's issue with a recommendation and the label `needs-decision`. Each decision is recorded, dated and attributed to him, in the affected spec and in the roadmap's list of open decisions.
+
+## Models
+
+How the lead's own agents are staffed (Mihailo, 2026-12-17). Contributors choose their own models.
+
+- **The lead session runs on Opus at high effort.** It orchestrates, reviews, keeps the documents and does small fixes.
+- **Fable is used sparingly**, for three things only: upfront architecture and planning (the engine contract and the match state machine, a new feature's plan when it is hard), reviews of complex or cross-cutting code, and getting unstuck when the lead goes in circles on a problem. Its result is a written document or review that the lead then works from.
+- **Implementation** goes to Opus agents; **lookups and documentation research** to Sonnet; **summaries** to Haiku. Effort medium or high by difficulty.
+- A task marked "Lead:" in a task list is done by the lead or one of its agents, never by a contributor.
 
 ## Contributing with your own agent
 

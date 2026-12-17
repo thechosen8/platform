@@ -45,11 +45,11 @@ Each feature's issue lists its waves: groups of 3 to 15 tasks that one agent cla
 | After the engine contract merges | 002 stories, split by story | 002 stories, split by story | 003, once 001 is far enough |
 | After M1 and M2 | 004 and later features, one issue each, tasked when their turn comes | | |
 
-Two things set the pace more than the number of agents: the engine contract, which the lead writes itself and which 002, 004 and most of 008 wait for, and review, because every PR is reviewed by the lead before it merges.
+Two things set the pace more than the number of agents: the engine contract, which the lead's side writes and which 002, 004 and most of 008 wait for, and review, because every PR is reviewed by the lead before it merges.
 
 ## What waits
 
-- **002 Engine core.** The lead writes the engine contract (`GameDefinition` and its types) and the pure match state machine itself; the draft in `specs/002-engine-core/contracts/` is version 0. The reference game, tests, bots and tooling around them are open to others once the contract is merged. Do not build against the draft.
+- **002 Engine core.** The lead's side writes the engine contract (`GameDefinition` and its types) and the pure match state machine; the draft in `specs/002-engine-core/contracts/` is version 0. The reference game, tests, bots and tooling around them are open to others once the contract is merged. Do not build against the draft.
 - **003 Accounts and profiles** ([#8](https://github.com/thechosen8/platform/issues/8)) is tasked and waits for 001: its first waves open when 001's waves 1 and 2 merge.
 - **004 to 007** get their task lists and issues when their turn comes.
 - **008's platform parts** (porting the rules to the engine contract, the board as a platform game) wait for M1 and M3.
