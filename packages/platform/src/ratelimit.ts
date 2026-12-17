@@ -29,7 +29,10 @@ export type LimitName =
   | 'upgrade'
   | 'upgradeRefusedHourly'
   | 'handleAvailability'
-  | 'profileChange';
+  | 'profileChange'
+  | 'roomCreation'
+  | 'codeLookup'
+  | 'matchConnect';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -79,6 +82,18 @@ export const DEFAULT_LIMITS: Readonly<Record<LimitName, RateLimit>> = {
   handleAvailability: { name: 'handle-availability', limit: 30, windowMs: MINUTE_MS },
   /** `PATCH /api/me/profile` per account, whatever its answer (review of PR #47, finding 4). */
   profileChange: { name: 'profile-change', limit: 10, windowMs: MINUTE_MS },
+  /** Private rooms made, per identity (004, contracts/realtime-protocol.md section 1). */
+  roomCreation: { name: 'room-creation', limit: 10, windowMs: HOUR_MS },
+  /**
+   * Room code lookups (004 FR-003). One limit counted twice: per identity (subject `user:<id>`) and
+   * per client address (subject `ip:<address>`); a lookup takes from both buckets or from neither.
+   */
+  codeLookup: { name: 'code-lookup', limit: 10, windowMs: MINUTE_MS },
+  /**
+   * Match `connect` calls, each of which issues a ticket (004, review of PR #48, finding 3). Counted
+   * per identity (`user:<id>`) and per client address (`ip:<address>`), as `codeLookup` is.
+   */
+  matchConnect: { name: 'match-connect', limit: 30, windowMs: MINUTE_MS },
 };
 
 export interface TakeResult {

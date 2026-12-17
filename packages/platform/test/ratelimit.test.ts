@@ -47,6 +47,10 @@ describe('createRateLimiter', () => {
     expect(DEFAULT_LIMITS.handleAvailability).toEqual({ name: 'handle-availability', limit: 30, windowMs: 60_000 });
     expect(DEFAULT_LIMITS.upgradeRefusedHourly).toEqual({ name: 'upgrade-refused-hourly', limit: 20, windowMs: 3_600_000 });
     expect(DEFAULT_LIMITS.profileChange).toEqual({ name: 'profile-change', limit: 10, windowMs: 60_000 });
+    // 004 (contracts/realtime-protocol.md section 1): 10 rooms an hour; 10 code lookups a minute.
+    expect(DEFAULT_LIMITS.roomCreation).toEqual({ name: 'room-creation', limit: 10, windowMs: 3_600_000 });
+    expect(DEFAULT_LIMITS.codeLookup).toEqual({ name: 'code-lookup', limit: 10, windowMs: 60_000 });
+    expect(DEFAULT_LIMITS.matchConnect).toEqual({ name: 'match-connect', limit: 30, windowMs: 60_000 });
     // No two limits share a bucket name.
     const names = Object.values(DEFAULT_LIMITS).map((limit) => limit.name);
     expect(new Set(names).size).toBe(names.length);
