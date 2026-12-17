@@ -1,13 +1,18 @@
 import type { Database } from '@chosen8/db/client';
-import { AUTH_BASE_PATH, createLastSeenTracker, type Auth } from '@chosen8/platform/auth';
+import { AUTH_BASE_PATH, createLastSeenTracker, type Auth, type SignUpRules } from '@chosen8/platform/auth';
 import type { RateLimiter } from '@chosen8/platform/ratelimit';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { errorResponse } from './errors.ts';
 import type { HealthChecker } from './health.ts';
-import { crossOriginAccess, originGuard, sessionMiddleware, type AppEnv } from './middleware/session.ts';
+import type { LiveOptions } from './live.ts';
+import { crossOriginAccess, noStore, originGuard, sessionMiddleware, type AppEnv } from './middleware/session.ts';
 import { authRoutes } from './routes/auth.ts';
+import { matchRoutes } from './routes/matches.ts';
 import { meRoutes } from './routes/me.ts';
+import { publicRoutes } from './routes/profiles.ts';
+import { roomRoutes } from './routes/rooms.ts';
 import type { RuntimeName } from './runtime/adapter.ts';
+import { matchSocket, OpenSockets } from './ws/match-gateway.ts';
 
 export interface AccountsOptions {
   readonly auth: Auth;
@@ -17,6 +22,8 @@ export interface AccountsOptions {
   readonly allowedOrigins: readonly string[];
   /** The platform's limiter over Redis; it fails closed (research.md D4, D8). */
   readonly rateLimiter: RateLimiter;
+  /** `TERMS_VERSION`, `PRIVACY_VERSION` and `MIN_ACCOUNT_AGE`, as the library's configuration was given them. */
+  readonly signUp: SignUpRules;
   /** A clock for tests of what depends on time in this process (`last_seen_at`). */
   readonly now?: (() => number) | undefined;
 }
@@ -26,6 +33,8 @@ export interface AppOptions {
   readonly version?: string;
   readonly healthChecker?: HealthChecker;
   readonly accounts: AccountsOptions;
+  /** Live play (004): rooms, `connect` and the match socket. Without it those routes answer `UNAVAILABLE` and the socket `404`. */
+  readonly live?: LiveOptions | undefined;
   readonly log?: (line: string) => void;
 }
 
@@ -39,8 +48,17 @@ export interface AppOptions {
 export function createApp(options: AppOptions) {
   const version = options.version ?? process.env.APP_VERSION ?? '0.1.0';
   const log = options.log ?? ((line: string) => console.error(line));
-  const { auth, db, allowedOrigins, rateLimiter } = options.accounts;
+  const { auth, db, allowedOrigins, rateLimiter, signUp } = options.accounts;
   const lastSeen = createLastSeenTracker({ db, now: options.accounts.now });
+  const live = options.live;
+  // The match sockets of this process: 003's routes tell it when sessions end (004, review of PR #48, finding 2).
+  const open = live === undefined ? undefined : new OpenSockets({
+          lookup: (sessionId) => live.queries.sessionEndsAt(sessionId),
+          lookupMany: (sessionIds) => live.queries.sessionsEndAt(sessionIds),
+          now: live.now,
+          log,
+        });
+  const sessionsEnded = open === undefined ? undefined : (userId: string) => void open.sessionsEnded(userId);
 
   const app = new Hono<AppEnv>();
 
@@ -72,15 +90,37 @@ export function createApp(options: AppOptions) {
           runtime: options.runtime,
           version,
           checks: snapshot.checks,
+          ...(snapshot.backup !== undefined ? { backup: snapshot.backup } : {}),
         },
         snapshot.ok ? 200 : 503,
       );
     })
+    .use(`${AUTH_BASE_PATH}/*`, noStore())
     .use('/api/*', crossOriginAccess(allowedOrigins))
     .use('/api/*', originGuard(allowedOrigins))
     .use('/api/*', sessionMiddleware({ auth, db, libraryPathPrefix: `${AUTH_BASE_PATH}/`, lastSeen, log }))
-    .route(AUTH_BASE_PATH, authRoutes({ auth, rateLimiter, log }))
-    .route('/api/me', meRoutes(db));
+    .route(AUTH_BASE_PATH, authRoutes({ auth, db, rateLimiter, signUp, log, sessionsEnded }))
+    .route('/api/me', meRoutes({ db, auth, rateLimiter, signUp, log, sessionsEnded }))
+    .route('/api', publicRoutes({ db, rateLimiter, log }))
+    .route('/api/rooms', roomRoutes(options.live, log))
+    .route('/api/matches', matchRoutes(options.live, log, open))
+    // The match socket sits outside `/api`: it reads no session and no cookie, only its ticket (004 research R14).
+    .get('/ws/m/:node/:matchId', liveSocket(live, open, log));
+}
+
+/** The match socket's handler; without the live options (tests of other routes) every upgrade is a 404. */
+function liveSocket(live: LiveOptions | undefined, open: OpenSockets | undefined, log: (line: string) => void): (c: Context) => Promise<Response> {
+  if (live === undefined || open === undefined) return async (c: Context) => c.body(null, 404);
+  return matchSocket({
+    nodeId: live.manager.nodeId,
+    open,
+    obtain: (matchId) => live.manager.obtain(matchId),
+    tickets: live.tickets,
+    allowedOrigins: live.allowedOrigins,
+    sockets: live.sockets,
+    now: live.now,
+    log,
+  });
 }
 
 /** The server's routes as a type, for `packages/api-client`. */

@@ -3,6 +3,7 @@ import type { Database } from '@chosen8/db/client';
 import { profiles } from '@chosen8/db/schema';
 import { sql } from 'drizzle-orm';
 import { generateGuestHandle } from '../handles/guest.ts';
+import { isHandleCollision } from './handle-claim.ts';
 
 // A guest is a `user` row and a `profiles` row, written together or not at all (tasks T023).
 //
@@ -30,9 +31,6 @@ export const GUEST_SIGN_IN_PATH = '/sign-in/anonymous';
 /** How many handles are tried for one guest before the sign-in fails. */
 export const GUEST_HANDLE_ATTEMPTS = 5;
 
-const HANDLE_INDEX = 'profiles_handle_lower_uidx';
-const UNIQUE_VIOLATION = '23505';
-
 interface GuestSignInScope {
   /** The user whose profile was written in this sign-in, once it was. */
   profileFor: string | null;
@@ -46,17 +44,6 @@ export class GuestHandleUnavailableError extends Error {
     super('no free guest handle was found');
     this.name = 'GuestHandleUnavailableError';
   }
-}
-
-/** True when the database refused the row because another profile has that handle. */
-function isHandleCollision(error: unknown): boolean {
-  // The driver's error, or Drizzle's wrapper around it.
-  for (let current: unknown = error, depth = 0; current !== null && typeof current === 'object' && depth < 4; depth += 1) {
-    const { code, constraint_name: constraint, cause } = current as { code?: unknown; constraint_name?: unknown; cause?: unknown };
-    if (code === UNIQUE_VIOLATION) return constraint === HANDLE_INDEX;
-    current = cause;
-  }
-  return false;
 }
 
 export interface GuestProfileOptions {

@@ -140,6 +140,7 @@ The operator can recompute every rating of a game from the stored match results,
 - Settlement starts while a downstream consumer is down: results are stored; badges, notifications and leaderboard refreshes catch up when it returns.
 - Moderators remove the results of an account that played automatically (007): every rating in the pool is recomputed from that account's first rated match onward as if its seats had been bots; players who met it see their corrected rating and history.
 - A player is queued in two browser tabs: one queue entry exists; both tabs show the same state.
+- A player who deleted their account: their matches stay (settlement must stay recomputable), but every view of history, ratings and leaderboards shows a deleted player and never their user id or handle (003 ruling on PR #47, 2026-12-17).
 
 ## Requirements *(mandatory)*
 

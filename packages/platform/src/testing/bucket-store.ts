@@ -6,23 +6,26 @@ import type { BucketStore } from '../ratelimit.ts';
  * `bucketStoreContract` below is run against both to show it.
  */
 export function createMemoryBucketStore(clock: () => number = Date.now): BucketStore & { readonly keys: () => string[] } {
-  const spends = new Map<string, number[]>();
+  const spends = new Map<string, Array<{ at: number; id: string }>>();
   return {
     keys: () => [...spends.keys()],
-    take: async (buckets, givenNow) => {
+    take: async (buckets, givenNow, id) => {
       const now = givenNow ?? clock();
       let retryAfterMs = 0;
       let remaining = Number.POSITIVE_INFINITY;
-      const live = buckets.map((bucket) => (spends.get(bucket.key) ?? []).filter((at) => at > now - bucket.windowMs));
+      const live = buckets.map((bucket) => (spends.get(bucket.key) ?? []).filter((spent) => spent.at > now - bucket.windowMs));
       buckets.forEach((bucket, index) => {
         const taken = live[index] ?? [];
         spends.set(bucket.key, taken);
-        if (taken.length >= bucket.limit) retryAfterMs = Math.max(retryAfterMs, Math.min(...taken) + bucket.windowMs - now);
+        if (taken.length >= bucket.limit) retryAfterMs = Math.max(retryAfterMs, Math.min(...taken.map((spent) => spent.at)) + bucket.windowMs - now);
         else remaining = Math.min(remaining, bucket.limit - taken.length - 1);
       });
       if (retryAfterMs > 0) return { allowed: false, remaining: 0, retryAfterMs };
-      for (const taken of live) taken.push(now);
+      for (const taken of live) taken.push({ at: now, id });
       return { allowed: true, remaining, retryAfterMs: 0 };
+    },
+    giveBack: async (keys, id) => {
+      for (const key of keys) spends.set(key, (spends.get(key) ?? []).filter((spent) => spent.id !== id));
     },
   };
 }
@@ -114,6 +117,24 @@ export const bucketStoreContract: readonly BucketStoreCase[] = [
       }
       assert.deepEqual(await store.take([account], T0 + 5000, 'b'), { allowed: true, remaining: 1, retryAfterMs: 0 });
       assert.deepEqual(await store.take([account], T0 + 5000, 'c'), { allowed: true, remaining: 0, retryAfterMs: 0 });
+    },
+  },
+  {
+    name: 'gives back what one take spent, in every bucket it names, and nothing else',
+    run: async (store, key) => {
+      const address = { key: key('back-address'), limit: 2, windowMs: 60_000 };
+      const account = { key: key('back-account'), limit: 2, windowMs: 60_000 };
+      await store.take([account, address], T0, 'a');
+      await store.take([account, address], T0 + 1000, 'b');
+      assert.equal((await store.take([account, address], T0 + 2000, 'c')).allowed, false);
+      await store.giveBack([account.key, address.key], 'b');
+      // Giving back twice, a refused take, or a take nobody made changes nothing.
+      await store.giveBack([account.key, address.key], 'b');
+      await store.giveBack([account.key, address.key], 'c');
+      await store.giveBack([account.key, address.key], 'nobody');
+      assert.deepEqual(await store.take([account, address], T0 + 3000, 'd'), { allowed: true, remaining: 0, retryAfterMs: 0 });
+      // The first take still counts: its token comes back a window after it was taken.
+      assert.deepEqual(await store.take([account, address], T0 + 4000, 'e'), { allowed: false, remaining: 0, retryAfterMs: 56_000 });
     },
   },
   {

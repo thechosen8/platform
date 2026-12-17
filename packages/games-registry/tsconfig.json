@@ -3,5 +3,9 @@
   "include": [
     "src/**/*.ts",
     "test/**/*.ts"
+  ],
+  "exclude": [
+    "src/ui.ts",
+    "test/ui.test.ts"
   ]
 }

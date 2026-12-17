@@ -79,7 +79,7 @@ test.describe('play as a guest', () => {
     await expect(page.getByTestId('playing-as')).toContainText(handle);
     await expect(play).toHaveCount(0);
 
-    // The save-progress prompt, with its link (the form behind it is a later task).
+    // The save-progress prompt, with its link to the upgrade form (T044).
     const prompt = page.getByTestId('save-progress');
     await expect(prompt).toContainText('guest');
     await expect(prompt.getByRole('link', { name: 'Save your progress' })).toHaveAttribute('href', '/signup');
@@ -202,9 +202,8 @@ test.describe('play as a guest', () => {
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
     expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
 
-    // Tab to it (after the site name) and press Enter.
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
+    // Tab to it (after the site name and the header's two account links) and press Enter.
+    for (let presses = 0; presses < 4; presses += 1) await page.keyboard.press('Tab');
     await expect(play).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('guest-marker')).toHaveText('Guest');

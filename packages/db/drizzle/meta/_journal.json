@@ -15,6 +15,20 @@
       "when": 1797494742976,
       "tag": "0001_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797522832394,
+      "tag": "0002_matches",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797530053732,
+      "tag": "0003_match_preset_fault",
+      "breakpoints": true
     }
   ]
 }

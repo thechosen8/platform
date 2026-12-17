@@ -1,6 +1,7 @@
 import type { Database } from '@chosen8/db/client';
 import { describe, expect, it } from 'vitest';
 import { buildAuthOptions, type AuthConfig } from '../../src/auth/index.ts';
+import { accountSettings } from './helpers.ts';
 
 // The settings of research.md D1 to D7, read from the configuration object itself. What they do
 // is shown against the library in auth.int.test.ts and anonymous-link.spike.test.ts.
@@ -11,6 +12,7 @@ const base: AuthConfig = {
   baseUrl: 'https://play.chosen8.example',
   allowedOrigins: ['https://play.chosen8.example', 'https://app.chosen8.example'],
   log: () => {},
+  ...accountSettings(),
 };
 
 describe('the library configuration (T008)', () => {
@@ -81,10 +83,39 @@ describe('the library configuration (T008)', () => {
     expect(typeof options.user.validateUserInfo).toBe('function');
   });
 
-  it('throws what the library does not handle, closes five routes and never defers work (review of PR #33)', () => {
+  it('throws what the library does not handle, closes its routes outside the contract and never defers work (review of PR #33)', () => {
     expect(options.onAPIError).toEqual({ throw: true });
-    expect([...options.disabledPaths].sort()).toEqual(['/account-info', '/get-access-token', '/refresh-token', '/update-user', '/verify-password']);
+    expect([...options.disabledPaths].sort()).toEqual([
+      '/account-info',
+      '/change-email',
+      '/get-access-token',
+      '/list-sessions',
+      '/refresh-token',
+      '/revoke-session',
+      '/send-verification-email',
+      '/update-user',
+      '/verify-email',
+      '/verify-password',
+    ]);
     expect('backgroundTasks' in options.advanced).toBe(false);
+  });
+
+  it('has the password and reset settings of the spec (T035; FR-007, FR-009, FR-010)', () => {
+    const settings = options.emailAndPassword;
+    expect(settings.minPasswordLength).toBe(8);
+    expect(settings.maxPasswordLength).toBe(128);
+    // Signing up signs nobody in, so a new and a known address are answered alike.
+    expect(settings.autoSignIn).toBe(false);
+    expect('requireEmailVerification' in settings).toBe(false);
+    expect(settings.resetPasswordTokenExpiresIn).toBe(3600);
+    expect(settings.revokeSessionsOnPasswordReset).toBe(true);
+    expect(typeof settings.sendResetPassword).toBe('function');
+    // Verification links are the platform's own; the library's are not configured at all.
+    expect('emailVerification' in options).toBe(false);
+    expect((options.user as { changeEmail?: unknown }).changeEmail).toBeUndefined();
+    // A reset token is stored as a hash.
+    expect(options.verification).toEqual({ storeIdentifier: 'hashed' });
+    expect(options.rateLimit).toEqual({ enabled: false });
   });
 
   it('empties the name, the picture and the provider tokens in its database hooks', async () => {

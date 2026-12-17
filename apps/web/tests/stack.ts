@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 // Starts what the page-flow tests need and stops it afterwards (Playwright's `globalSetup`):
 // a scratch database with the migrations, the server on Node, and the built web app. All on
 // loopback ports that were free, with made-up values. PostgreSQL and Redis themselves are the
-// caller's: `DATABASE_URL` and `REDIS_URL`, as for the integration tests.
+// caller's: `DATABASE_URL` and `REDIS_URL`, as for the integration tests. So is the mail server of the
+// account pages' tests: `MAILPIT_SMTP_PORT` and `MAILPIT_API_URL`.
 //
 // Beside it runs a second copy of the web app whose server is a stand-in kept in this process
 // (`standInServer` below). It answers with fixed, made-up values and remembers what it was sent,
@@ -200,13 +201,17 @@ export default async function globalSetup(): Promise<(() => Promise<void>) | und
     const serverUrl = `http://127.0.0.1:${serverPort}`;
 
     const runtime = process.env['TEST_RUNTIME'] === 'bun' ? 'bun' : 'node';
+    const mailpitSmtpPort = process.env['MAILPIT_SMTP_PORT'] || undefined;
     const server = start(runtime === 'bun' ? 'bun' : process.execPath, ['src/main.ts'], serverDir, {
       DATABASE_URL: scratchUrl,
       REDIS_URL: redisUrl,
       AUTH_SECRET: 'fixture-auth-secret-0123456789-abcdef',
       ALLOWED_ORIGINS: webOrigin,
       SMTP_HOST: '127.0.0.1',
-      SMTP_PORT: '1025',
+      // The mail of the account pages goes to a Mailpit when the caller names one
+      // (`MAILPIT_SMTP_PORT`, with `MAILPIT_API_URL` for reading it back); it has no TLS and no login.
+      SMTP_PORT: mailpitSmtpPort ?? '1025',
+      ...(mailpitSmtpPort === undefined ? {} : { SMTP_REQUIRE_TLS: 'false', SMTP_SECURE: '', SMTP_USER: '', SMTP_PASSWORD: '' }),
       MAIL_FROM: 'CHOSEN8 <no-reply@chosen8.example>',
       NODE_ENV: 'production',
       SERVER_RUNTIME: runtime,

@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { runMigrations } from '@chosen8/db/migrate';
 import { createScratchDatabase, type ScratchDatabase } from '@chosen8/db/testing';
 import postgres from 'postgres';
@@ -22,6 +22,64 @@ export const OTHER_CLIENT_ORIGIN = 'https://app.chosen8.example';
 export const AUTH_SECRET = 'fixture-auth-secret-0123456789-abcdef';
 export const PASSWORD = 'fixture-password-1';
 export const SESSION_COOKIE = 'chosen8.session_token';
+/** The server's `TERMS_VERSION` and `PRIVACY_VERSION` defaults, which a sign-up must send. */
+export const TERMS = { termsVersion: 'draft-1', privacyVersion: 'draft-1' };
+
+// Mail is read back from a Mailpit (deploy/compose.dev.yaml, the CI job's service, or a scratch
+// container): MAILPIT_SMTP_PORT is where it takes mail, MAILPIT_API_URL where it shows it.
+export const mailpitSmtpPort = process.env['MAILPIT_SMTP_PORT'];
+export const mailpitApiUrl = process.env['MAILPIT_API_URL']?.replace(/\/+$/, '');
+const hasMailpit = Boolean(mailpitSmtpPort && mailpitApiUrl);
+/** The tests that read mail: skipped without a Mailpit, except in CI, where a missing one is an error. */
+export const skipMailTests = skipAccountsTests || (!hasMailpit && !requireDatabase);
+
+/** A handle nobody else in this run has: letters only, so no rule about reserved names meets it. */
+export function freshHandle(): string {
+  return `zq${Array.from(randomBytes(10), (byte) => String.fromCharCode(97 + (byte % 26))).join('')}`;
+}
+
+/** A made-up address nobody else in this run, or an earlier one, has. */
+export function freshEmail(label = 'player'): string {
+  return `${label}-${randomBytes(6).toString('hex')}@example.test`;
+}
+
+/** The body of a sign-up that passes every check (contracts/http-api.md section 1). */
+export function signUpBody(email: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return { email, password: PASSWORD, handle: freshHandle(), ...TERMS, ageConfirmed: true, ...overrides };
+}
+
+export const VERIFY_LINK = /\/verify\/([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/;
+export const RESET_LINK = /\/reset\/([A-Za-z0-9]{20,})(?![A-Za-z0-9])/;
+
+export interface Mail {
+  readonly subject: string;
+  readonly text: string;
+  readonly html: string;
+}
+
+/** Every mail Mailpit holds for `address`, newest first. */
+export async function mailsTo(address: string): Promise<Mail[]> {
+  if (!mailpitApiUrl) throw new Error('MAILPIT_API_URL and MAILPIT_SMTP_PORT must be set in CI for the mail tests');
+  const search = await fetch(`${mailpitApiUrl}/api/v1/search?query=${encodeURIComponent(`to:"${address}"`)}`);
+  const { messages } = (await search.json()) as { messages: Array<{ ID: string; Subject: string }> };
+  const mails: Mail[] = [];
+  for (const summary of messages) {
+    const full = (await (await fetch(`${mailpitApiUrl}/api/v1/message/${summary.ID}`)).json()) as { Text: string; HTML: string };
+    mails.push({ subject: summary.Subject, text: full.Text, html: full.HTML });
+  }
+  return mails;
+}
+
+/** Waits until Mailpit holds `count` mails for `address` (a mail is sent after the answer, not before) and returns them, newest first. */
+export async function waitForMails(address: string, count = 1, timeoutMs = 10_000): Promise<Mail[]> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const mails = await mailsTo(address);
+    if (mails.length >= count) return mails;
+    if (Date.now() > deadline) throw new Error(`expected ${count} mail(s), found ${mails.length}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
 
 const hex4 = () => randomInt(0x10000).toString(16);
 
@@ -70,14 +128,34 @@ export interface AccountsServer {
   /** `POST /api/auth/sign-in/anonymous` from the web origin and `address` (a fresh one unless given). */
   guestSignIn(address?: string | null, headers?: Record<string, string>): Promise<Response>;
   newGuest(address?: string): Promise<SignedIn>;
-  newAccount(address?: string): Promise<SignedIn & { email: string }>;
+  /**
+   * Signs up (which signs nobody in) and then signs in with the password, from `address` (a
+   * fresh one unless given). The sign-up itself always comes from a fresh address: sign-ups
+   * are limited to 5 an hour per address, and a local Redis outlives a test run.
+   */
+  newAccount(address?: string): Promise<SignedIn & { email: string; handle: string }>;
+  signUp(body: unknown, headers?: Record<string, string>): Promise<Response>;
+  /** `POST /api/auth/sign-in/email` from the web origin and `address` (a fresh one unless given). */
+  signIn(email: string, password?: string, address?: string | null, headers?: Record<string, string>): Promise<Response>;
+  /** `POST /api/auth/request-password-reset` from the web origin and `address` (a fresh one unless given). */
+  askReset(email: unknown, address?: string | null): Promise<Response>;
+  /** A JSON `POST` from the web origin, with the session cookie when one is given. */
+  post(path: string, body: unknown, cookie?: string, headers?: Record<string, string>): Promise<Response>;
+  /** The token of the newest verification link mailed to `address`. */
+  verifyToken(address: string, count?: number): Promise<string>;
+  /** The token of the newest reset link mailed to `address`. */
+  resetToken(address: string, count?: number): Promise<string>;
   sessionOf(response: Response): Omit<SignedIn, 'userId'>;
   count(table: 'user' | 'profiles' | 'session'): Promise<number>;
   output(): string;
   stop(): Promise<void>;
 }
 
-export async function startAccountsServer(runtime: RuntimeName, env: Record<string, string | undefined> = {}): Promise<AccountsServer> {
+export async function startAccountsServer(
+  runtime: RuntimeName,
+  env: Record<string, string | undefined> = {},
+  options: { readonly entry?: string } = {},
+): Promise<AccountsServer> {
   if (!baseDatabaseUrl) throw new Error('DATABASE_URL must be set in CI for the accounts tests');
   const scratch: ScratchDatabase = await createScratchDatabase(baseDatabaseUrl);
   let sql: ReturnType<typeof postgres> | undefined;
@@ -104,9 +182,12 @@ export async function startAccountsServer(runtime: RuntimeName, env: Record<stri
         SMTP_USER: '',
         SMTP_PASSWORD: '',
         SMTP_SECURE: '',
+        // With a Mailpit at hand the server's mail goes there; it has no TLS and no login.
+        ...(hasMailpit ? { SMTP_HOST: '127.0.0.1', SMTP_PORT: mailpitSmtpPort, SMTP_REQUIRE_TLS: 'false' } : {}),
         ...env,
       },
       readyTimeoutMs: 20_000,
+      ...(options.entry === undefined ? {} : { entry: options.entry }),
     });
     return build(scratch, sql, server, webOrigin);
   } catch (error) {
@@ -147,6 +228,21 @@ function build(scratch: ScratchDatabase, sql: ReturnType<typeof postgres>, serve
       body: {},
     });
 
+  const post: AccountsServer['post'] = (path, body, cookie, headers = {}) =>
+    request(path, { method: 'POST', headers: { origin: webOrigin, ...(cookie === undefined ? {} : { cookie }), ...headers }, body });
+  const signUp: AccountsServer['signUp'] = (body, headers = {}) => post('/api/auth/sign-up/email', body, undefined, { 'x-forwarded-for': freshAddress(), ...headers });
+  const signIn: AccountsServer['signIn'] = (email, password = PASSWORD, address = freshAddress(), headers = {}) =>
+    post('/api/auth/sign-in/email', { email, password }, undefined, { ...(address === null ? {} : { 'x-forwarded-for': address }), ...headers });
+  const askReset: AccountsServer['askReset'] = (email, address = freshAddress()) =>
+    post('/api/auth/request-password-reset', { email }, undefined, address === null ? {} : { 'x-forwarded-for': address });
+  const tokenIn = async (address: string, count: number, pattern: RegExp): Promise<string> => {
+    const [newest] = await waitForMails(address, count);
+    const token = pattern.exec(newest?.text ?? '')?.[1] ?? '';
+    expect(token, 'a link in the newest mail').not.toBe('');
+    secrets.push(token);
+    return token;
+  };
+
   return {
     server,
     sql,
@@ -155,6 +251,12 @@ function build(scratch: ScratchDatabase, sql: ReturnType<typeof postgres>, serve
     request,
     sessionOf,
     guestSignIn,
+    post,
+    signUp,
+    signIn,
+    askReset,
+    verifyToken: (address, count = 1) => tokenIn(address, count, VERIFY_LINK),
+    resetToken: (address, count = 1) => tokenIn(address, count, RESET_LINK),
     async newGuest(address) {
       const response = await guestSignIn(address);
       expect(response.status).toBe(200);
@@ -163,15 +265,13 @@ function build(scratch: ScratchDatabase, sql: ReturnType<typeof postgres>, serve
     },
     async newAccount(address = freshAddress()) {
       seq += 1;
-      const email = `player-${server.runtime}-${seq}@chosen8.example`;
-      const response = await request('/api/auth/sign-up/email', {
-        method: 'POST',
-        headers: { origin: webOrigin, 'x-forwarded-for': address },
-        body: { name: '', email, password: PASSWORD },
-      });
+      const email = freshEmail(`player-${server.runtime}-${seq}`);
+      const handle = freshHandle();
+      expect((await signUp(signUpBody(email, { handle }))).status).toBe(200);
+      const response = await signIn(email, PASSWORD, address);
       expect(response.status).toBe(200);
       const body = (await response.json()) as { user: { id: string } };
-      return { userId: body.user.id, email, ...sessionOf(response) };
+      return { userId: body.user.id, email, handle, ...sessionOf(response) };
     },
     async count(table) {
       const rows = await sql<Array<{ n: number }>>`select count(*)::int as n from ${sql(table)}`;

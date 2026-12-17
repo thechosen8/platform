@@ -201,7 +201,9 @@ describe.skipIf(skipDatabaseTests)('last seen (T025)', () => {
   });
 
   it('writes nothing for an identity without a profile', async () => {
+    // An account between a provider sign-up and choosing its handle has none; here it is taken away.
     const account = await fixture.newAccount();
+    await db.delete(profiles).where(eq(profiles.userId, account.id));
     expect(await createLastSeenTracker({ db: counted, now: () => 1 }).touch('session-none', account.id)).toBe(false);
     expect(await db.select().from(profiles).where(eq(profiles.userId, account.id))).toHaveLength(0);
   });

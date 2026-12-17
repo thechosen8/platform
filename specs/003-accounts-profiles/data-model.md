@@ -41,7 +41,25 @@ PostgreSQL tables, defined in `packages/db/src/schema/` and created by migration
 
 Single-use tokens for email verification, email change and password reset; `expires_at` 24 h (verify) or 1 h (reset) (FR-008, FR-009).
 
+As built (PR #38, no migration; `verification.storeIdentifier: 'hashed'`, so every identifier is stored hashed):
+
+- **The platform's email links** (verify and change): a row `c8-email-link:<SHA-256 of the token>` whose value says whose it is and what it confirms (the address for a change), and a pointer row `c8-email-link-of:<user id>` to the user's newest link. Issuing a link deletes the user's earlier one, and using one deletes it. They last 24 h on the database's clock. The user row is locked while a link is issued or used.
+- **The library's reset rows**: its own hashed identifier, with the user id as the value. All of an account's reset rows but the newest are deleted when a new one is stored, and all of them when an email change is carried out (in the same transaction).
+- **Ending an account's email links** (`endEmailLinks`) deletes the pointer and the link it points to. A reset, a password change, "sign out other devices" and "sign out everywhere" do it.
+
+Rate-limit buckets live in Redis, with their numbers only in `DEFAULT_LIMITS` (`packages/platform/src/ratelimit.ts`):
+
+- `signIn`, `signInAccount` and `signInAccountFromAddress`: 5 a minute each, failed attempts only.
+- `signUp`: 5 an hour per client address, refusals given back.
+- `resetRequest`: 5 an hour per client address.
+- `resetRequestAccount`: 3 an hour per account.
+- `signUpNotice`: 1 an hour per address.
+- Email mail (verify resend and change): 1 a minute per account.
+
 ## profiles
+
+The user id is a public identifier: it is the default `avatar_seed` and 004 broadcasts it with the handle in lobbies and matches. Ids are the auth library's random 32-character ids, not sequential, and no HTTP route takes one. A deleted identity's id is never shown again: profiles, match history and leaderboards show a deleted player instead (ruling on PR #47, 2026-12-17).
+
 
 | Column | Type | Rules |
 |---|---|---|
