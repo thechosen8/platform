@@ -1,110 +1,394 @@
 # Contract: Game Definition (engine contract)
 
-**Feature**: 002-engine-core | **Date**: 2026-12-17
+**Feature**: 002-engine-core | **Version**: 1 | **Date**: 2026-12-17
 
-**Status: draft v0, reviewed.** The TypeScript below is the contract from the architecture draft, copied unchanged, followed by the review notes. **The project lead writes the final contract at implementation time** (constitution, Development Workflow: "The engine contract and the match state machine are written by the lead session itself"). This draft is the starting point, not a commitment: names, signatures and the review proposals may all change. What is fixed is the list of capabilities in spec FR-001 and FR-002, and that later changes must be additive (constitution III).
+**Status: version 1, published by the lead on 2026-12-17.** It replaces draft v0. Games and platform features build against it; later changes are additive (constitution III). Five owner questions on leaving, cancelling and reclaiming are open on issue #7; until Mihailo answers, the recommended behaviour written here applies. What changed from v0, and why, is listed in [section 12](#12-what-changed-from-draft-v0).
 
-Lives in `packages/engine/src/contract.ts`. The engine package has no third-party dependencies.
+The types live in `packages/engine/src/contract.ts`. The engine package has no third-party dependencies. The match host that calls these functions is specified in [match-state-machine.md](./match-state-machine.md).
 
-## Draft v0 (from the architecture draft)
+## 1. Words
+
+| Word | Meaning |
+|---|---|
+| Seat | A place at the table, numbered from 0 without gaps. A match has 2 to 8. |
+| State | The full game state of one match. Plain JSON. It may hold secrets and never leaves the server while the match runs. |
+| View | What one viewer may see of a state. The only form in which game state reaches a player, a spectator or a bot. |
+| Viewer | A seat, `'spectator'`, or `'omniscient'` (everything; only after the match has ended). |
+| Decision | The question the game asks next: which seats may act, and how the answers are collected. |
+| Step | One resolution: the host hands the game a batch of actions and gets a new state. Steps are numbered 1, 2, 3 and so on. |
+| Batch | The actions resolved in one step, at most one per seat, sorted by seat. |
+| Match seed | 256 secret random bits per match. Only the host holds it. A game never receives it. |
+| Public seed | A value derived one-way from the match seed. Safe to show. |
+
+## 2. The types
 
 ```ts
-export type Seat = number;                                  // 0..7
-export type Viewer = Seat | 'spectator' | 'omniscient';     // 'omniscient' = post-game replay only
-export interface Rng { next(): number; int(n: number): number; shuffle<T>(a: readonly T[]): T[] }
+// packages/engine/src/contract.ts (version 1)
+
+export type Seat = number;                                // 0..7, dense from 0
+export type Viewer = Seat | 'spectator' | 'omniscient';   // 'omniscient' only after the match has ended
+
+/** Deterministic random source. The engine builds it; a game never constructs one. */
+export interface Rng {
+  next(): number;                        // float in [0, 1) with 32 random bits
+  int(n: number): number;                // uniform integer in [0, n), 1 <= n <= 2**32
+  shuffle<T>(items: readonly T[]): T[];  // a new array; the input is not changed
+}
+
+/** The six types a game chooses. All are plain JSON (section 3). */
+export interface GameTypes {
+  state: unknown;    // full state, may hold secrets
+  action: unknown;   // what one seat submits for one decision
+  view: unknown;     // what one viewer sees
+  event: unknown;    // one thing that happened in a step, for drawing and animating
+  options: unknown;  // variant choices made in the lobby
+  facts: unknown;    // per-seat end-of-match facts for badges and statistics
+}
+
+export interface SeatSetup { seat: Seat; team: number | null }   // team is null in free-for-all
+
+export interface SetupInput<O> {
+  seats: readonly SeatSetup[];
+  options: O;            // already checked by optionsSchema
+  publicSeed: string;    // 64 hex characters; may be kept in state and shown
+  publicRng: Rng;        // for content every viewer sees from the first view on
+  secretRng: Rng;        // for everything hidden, even if it is revealed later
+}
 
 export interface Decision {
-  seats: Seat[];              // sequential: [current]. simultaneous: all live seats
-  resolveWhen: 'all' | 'any'; // 'any' leaves room for reaction windows (e.g. a Mau-Mau call)
-  revisable: boolean;         // simultaneous orders can be changed until everyone is locked or time runs out
-  turnMs?: number;            // per-decision override of the preset
+  seats: Seat[];                // who may act: non-empty, ascending, no repeats
+  resolveWhen: 'all' | 'any';   // 'all': wait for every listed seat. 'any': the first valid action resolves alone
+  revisable: boolean;           // 'all' only: a seat may replace its submission until the step resolves
+  turnMs?: number;              // time for this decision instead of the clock's turn time
 }
-export interface Outcome {
-  placements: { seat: Seat; place: number }[];  // 1-based, ties share a place (1,2,2,4); teammates share a place
-  reason: string;
-}
-export interface GameEvent<E = unknown> { to: 'all' | Seat[]; data: E }  // filtered by audience
 
-export interface GameDefinition<S, A, V, O = {}, F = {}> {
-  id: string; rulesVersion: number;               // published versions are frozen modules
-  seats: { min: number; max: number }; teams: 'ffa' | 'teams' | 'both';
-  optionsSchema: StandardSchemaV1<O>; actionSchema: StandardSchemaV1<A>;  // types-only dep; zod 4 implements it
-  clockPresets: Record<string, ClockSpec>;
-  setup(cfg: { seats: { seat: Seat; team: number | null }[]; options: O }, rng: Rng): S;
-  decision(s: S): Decision | null;                // null means terminal
-  validate(view: V, seat: Seat, a: A): { ok: true } | { ok: false; code: string };  // decided on the VIEW
-  resolve(s: S, batch: readonly { seat: Seat; action: A }[], rng: Rng): { state: S; events: GameEvent[] };
-  seatLeft(s: S, seat: Seat, how: 'resigned' | 'forfeited'): { state: S; events: GameEvent[] };
-  defaultAction(view: V, seat: Seat): A | null;   // used on timeout; null means "pass"
-  view(s: S, viewer: Viewer): V;
-  outcome(s: S): Outcome | null;
-  facts?(s: S, o: Outcome): Record<Seat, F>;      // feeds badges and collusion stats
-  bots: Record<string, { label: string; strength: number;
-    decide(view: V, seat: Seat, rng: Rng, budgetMs: number): A }>;
+export interface Move<A> { seat: Seat; action: A }
+
+export interface GameEvent<E> { to: 'all' | Seat[]; data: E }
+
+export type Verdict = { ok: true } | { ok: false; code: string; detail?: unknown };
+
+export interface Placement { seat: Seat; place: number }
+export interface Outcome { placements: Placement[]; reason: string }
+
+export interface ClockSpec {
+  turnMs: number;          // time per decision
+  bankMs: number;          // per-seat reserve for the whole match, used after turn time runs out
+  incrementMs: number;     // added to a seat's bank after each decision it answered itself
+  firstTurnMs?: number;    // turn time for a seat's first decision, when longer than turnMs
+  matchCapMs?: number;     // the match is stopped and ranked this long after its first decision opened
 }
-export interface ClockSpec { turnMs: number; bankMs: number; incrementMs: number; matchCapMs?: number }
+
+export interface GameDefinition<G extends GameTypes> {
+  // Identity
+  readonly id: string;                 // lower-case, stable, never reused
+  readonly rulesVersion: number;       // integer >= 1; a published version is frozen (section 9)
+
+  // Shape of a match
+  readonly seats: { min: number; max: number };   // within 2..8
+  readonly teams: 'ffa' | 'teams' | 'both';
+  readonly optionsSchema: StandardSchemaV1<unknown, G['options']>;
+  readonly actionSchema: StandardSchemaV1<unknown, G['action']>;
+  readonly clockPresets: Readonly<Record<string, ClockSpec>>;   // at least one
+  maxSteps(setup: { seats: readonly SeatSetup[]; options: G['options'] }): number;
+
+  // Rules. All pure; none may change its arguments.
+  setup(input: SetupInput<G['options']>): G['state'];
+  decision(state: G['state']): Decision | null;              // null: the match is over
+  view(state: G['state'], viewer: Viewer): G['view'];
+  validate(view: G['view'], seat: Seat, action: G['action']): Verdict;
+  defaultAction(view: G['view'], seat: Seat): G['action'] | null;   // null: the seat passes
+  resolve(state: G['state'], batch: readonly Move<G['action']>[], rng: Rng):
+    { state: G['state']; events: GameEvent<G['event']>[] };
+  outcome(state: G['state']): Outcome;                       // the ranking if the match stopped at this state
+  facts?(state: G['state'], outcome: Outcome): G['facts'][]; // one entry per seat, indexed by seat
+}
+
+/** A bot. Lives in the game's bots package, which imports the rules; the rules never import bots. */
+export interface BotDefinition<G extends GameTypes> {
+  readonly label: string;       // shown in the lobby
+  readonly strength: number;    // integer, higher is stronger; only for ordering in the lobby
+  decide(view: G['view'], seat: Seat, rng: Rng, budgetMs: number): G['action'] | null;   // null: pass
+}
+
+/** What the registry holds for one (id, rulesVersion). */
+export interface GameEntry<G extends GameTypes> {
+  readonly definition: GameDefinition<G>;
+  readonly bots: Readonly<Record<string, BotDefinition<G>>>;   // at least one
+  readonly standInBot: string;   // key of `bots`: plays for an absent player and takes over a seat that was left
+}
+
+/** Hooks for the property kit. Exported from the rules package next to the definition; never registered. */
+export interface GameTesting<G extends GameTypes> {
+  // A different state that `viewer` must not be able to tell from `state`, or null when the state
+  // hides nothing from that viewer. `throughNextStep` says whether the difference also stays hidden
+  // from that viewer in everything the next step sends it.
+  hiddenVariant(state: G['state'], viewer: Seat | 'spectator', rng: Rng):
+    { state: G['state']; throughNextStep: boolean } | null;
+  // The parts of a view that setup generated from public randomness.
+  publicParts?(view: G['view']): unknown;
+}
+
+/** Everything that defines a match before its first step. Stored once; server-only until the match ends. */
+export interface MatchConfig<O = unknown> {
+  v: 1;                          // engine protocol version (section 9)
+  gameId: string;
+  rulesVersion: number;
+  seats: { seat: Seat; team: number | null;
+           occupant: { kind: 'human' } | { kind: 'bot'; bot: string } }[];
+  options: O;                    // the output of optionsSchema, stored as parsed
+  clock: ClockSpec;              // a preset copied in full
+  seed: string;                  // match seed, 64 lower-case hex characters; secret until the match ends
+  standInBot: string;            // copied from the GameEntry
+  settings: HostSettings;        // host configuration, see match-state-machine.md
+}
+
+// Engine functions a game, a shell or a tool may call. All pure.
+export function createRng(seed: string): Rng;
+export function deriveSeed(seed: string, domain: number, a?: number, b?: number): string;
+export function publicSeedOf(matchSeed: string): string;
+export function checkConfig<G extends GameTypes>(entry: GameEntry<G>, config: MatchConfig): Verdict;
+export function checkOutcome(outcome: Outcome, seats: readonly SeatSetup[]): Verdict;
+export function initialState<G extends GameTypes>(def: GameDefinition<G>, config: MatchConfig<G['options']>): G['state'];
+export function applyStep<G extends GameTypes>(
+  def: GameDefinition<G>, config: MatchConfig<G['options']>, state: G['state'],
+  step: { step: number; batch: readonly Move<G['action']>[] },
+): { state: G['state']; events: GameEvent<G['event']>[] };
 ```
 
-Rules for game authors (from the draft, unchanged):
+`StandardSchemaV1` is the small Standard Schema interface, copied as types into `packages/engine/src/standard-schema.ts` so the engine keeps zero dependencies. A Zod schema satisfies it as it is. The engine calls a schema's `validate` and requires a synchronous result; a schema that returns a promise counts as a failed check.
 
-- State is plain JSON (no `Map`, `Date` or class instances), so `structuredClone` and a JSON round trip are lossless.
-- No `Date.now` and no `Math.random`. Randomness comes from the `Rng` the engine passes in.
-- Legality is a function of the acting seat's own view. This stops "illegal because of something you cannot see" leaks, and lets the client reuse `validate` for previews.
+One type parameter, a bag of six named types, replaces v0's five positional ones. A game writes `GameDefinition<{ state: MatchState; action: Orders; ... }>`, and a seventh type can be added later without reordering anything.
 
-## How one contract covers every turn style
+## 3. Rules for every game
 
-| Turn style | `decision(s)` returns | What the host does |
+These hold for every function in the definition. The property kit checks the ones marked (kit).
+
+1. **Pure.** No clock, no `Math.random`, no I/O, no globals, no module-level variables that change. The only randomness is the `Rng` passed in (kit: determinism).
+2. **Arguments are read-only.** A function returns new values and never changes what it was given. The kit freezes every argument deeply, so a write throws (kit).
+3. **Plain JSON everywhere.** State, actions, views, events, options and facts hold only `null`, booleans, finite numbers, strings, arrays and plain objects. No `undefined` inside arrays, no `NaN`, no `Infinity`, no `-0`, no `Date`, `Map`, `Set` or class instances, and integers stay within ±2^53 (kit: round trip).
+4. **No meaning in key order.** A store may return an object's keys in another order. Where order matters, use an array. The kit's round trip reorders keys before it continues a match (kit).
+5. **Numbers that agree on every runtime.** Use integers where possible. `+ - * /`, `Math.floor`, `ceil`, `round`, `trunc`, `abs`, `min`, `max`, `sqrt` and `imul` give the same result everywhere. `Math.sin`, `cos`, `tan`, `exp`, `log`, `pow` with a fractional exponent and the like may differ in the last digit between runtimes, so their results must not enter state, views or events unless snapped to a fixed grid first (for example `Math.round(x * 1e4) / 1e4`). The simulator's hash comparison between Bun and Node is the judge.
+6. **Total where players can reach it.** `validate` never throws and always returns a `Verdict`, whatever it is given (kit: fuzzing). `defaultAction`, `view`, `decision` and `outcome` never throw on a state the game itself produced.
+7. **Every match ends.** `decision` returns `null` after at most `maxSteps(setup)` steps (kit: termination).
+
+What the host promises a game in return:
+
+- `setup` is called once per match. `decision(state)` is asked after `setup` and after every `resolve`.
+- `validate` is only called for a seat listed in the open decision, with that seat's view of the current state and an action that already passed `actionSchema`. The value passed on, stored and resolved is the schema's output.
+- `resolve` gets a batch that holds only seats of the open decision, each at most once, in ascending seat order. Every action in it passed `validate` against the view of exactly this state. The state never changes between a submission and its resolution.
+- With `'all'`, a listed seat that is missing from the batch passed. With `'any'`, the batch holds one move, or none when the time ran out.
+
+`resolve` must accept every such batch without throwing, also when the actions conflict (two seats bidding the same value, two forces entering one space). Conflicts are game rules, not errors.
+
+## 4. Decisions: one shape for every turn style
+
+`decision(state)` is the only thing that drives the flow of a match. The game keeps in its state whatever it needs to know which decision comes next.
+
+| Turn style | `decision(state)` returns | What the host does |
 |---|---|---|
-| Sequential (chess-like, the reference game's sequential variant) | `{ seats: [current], resolveWhen: 'all', revisable: false }` | Waits for that one seat, then calls `resolve` with a batch of one. |
-| Simultaneous (Lanternreach, the reference game's sealed variant) | `{ seats: [all live seats], resolveWhen: 'all', revisable: true }` | Holds submissions hidden; tells others only *who* has submitted; resolves once every listed seat has submitted or the deadline passes, with a batch of up to 8. |
-| Reaction window (card games) | `{ seats: [eligible seats], resolveWhen: 'any', revisable: false, turnMs: short }` | Resolves on the first valid action; later arrivals are rejected as stale. On timeout, resolves with whatever default actions exist (usually none, so an empty batch). |
-| Mixed (one seat acts, others may interrupt) | Alternate decisions: the main move, then a short `'any'` window | The game state records which kind of decision is open; `decision(s)` simply returns the next one. |
+| One seat at a time | `{ seats: [current], resolveWhen: 'all', revisable: false }` | Waits for that seat, then resolves a batch of one. |
+| Everyone at once, hidden | `{ seats: [every seat], resolveWhen: 'all', revisable: true }` | Holds each submission unseen, tells the table only who has submitted, and resolves a batch of up to 8 when every seat has answered or run out of time. |
+| A short window in which any of several seats may act first | `{ seats: [eligible seats], resolveWhen: 'any', revisable: false, turnMs: 3000 }` | Resolves the first valid action alone. Later ones are answered `STALE_STEP`. If nobody acts, resolves an empty batch when the window closes. |
+| A turn that others may answer | The turn as a decision of one seat, then a window as the next decision | Nothing special: the game's state says which of the two is open. |
 
-**Card-game reaction windows, worked example (Mau-Mau-style "last card" call).** After seat 2 plays and is left with one card, the game's state marks an open call window. `decision(s)` returns `{ seats: [0..n-1], resolveWhen: 'any', revisable: false, turnMs: 3000 }`. Valid actions in this window are `call` (only seat 2) and `challenge` (any other seat). The first valid action to reach the host closes the window and is resolved as a batch of one; any other seat's action for that step is answered `STALE_STEP`. If the window times out, the batch is empty and the game resolves "no call, no challenge" by its own rules. Because the resolved batch is stored with the step, replays reproduce whichever action actually arrived first; determinism is over (seed, recorded batches), not over network timing.
+Rules:
 
-## Review notes (proposals for the lead; not yet adopted)
+- **A decision is public.** It is sent to every viewer, so it must depend only on what everyone may know. The kit compares it across hidden variants like a view.
+- **`'all'` puts seats on the clock.** A seat that runs out of time gets `defaultAction` and a missed decision is counted (see the host contract).
+- **`'any'` puts nobody on the clock.** Not acting in a window is never a missed decision, costs no bank time and uses no default action.
+- **`revisable`** matters only with `'all'` and more than one seat. Without it a seat's first accepted submission is final.
+- **The batch order is fixed.** The host sorts by seat, so the order in which simultaneous submissions arrive can never change a result. In a window, which action arrived first is recorded in the stored step, so a replay repeats it exactly. Determinism is over the stored steps, not over network timing.
 
-Each note is additive to the draft unless stated.
+Left out on purpose: a decision in which one seat is on the clock while others may interrupt at the same moment. It can be added later as an optional field of `Decision` without touching existing games; no planned game needs it.
 
-1. **No third-party type dependency.** The draft takes `StandardSchemaV1` from a package. The engine must have no dependencies (spec SC-008). The Standard Schema interface is small and designed to be copied; copy the type into `packages/engine/src/standard-schema.ts`. Zod (used by protocol and games) still satisfies it structurally.
-2. **Engine owns randomness.** Add `rngFor(matchSeed: string, step: number): Rng` to the engine. The match seed is a 256-bit value generated by the server from a cryptographic source, stored as hex. The generator must meet spec FR-005, which a 32-bit generator such as mulberry32 does not: a player who sees three or four revealed cards could brute-force 2^32 states and predict the rest of a shuffled deck. See research R3.
-3. **Batch order is fixed.** For `resolveWhen: 'all'` the host sorts the batch by seat before calling `resolve`, so arrival order can never change a simultaneous result. For `'any'` the batch has one entry.
-4. **Passing.** A seat whose `defaultAction` returns `null`, or who is asked in an `'any'` window and does nothing, is absent from the batch. `resolve` can compare the batch with `decision(s).seats` to see who passed.
-5. **Reaction windows never count as missed.** Decisions with `resolveWhen: 'any'` do not increase a seat's missed count and do not trigger autopilot or forfeit.
-6. **Leaving reasons.** Extend `seatLeft`'s `how` to `'resigned' | 'forfeited' | 'noShow'` (review correction: a seat that never makes a first move is replaced by a bot instead of aborting the match).
-7. **Match cap needs an adjudicator.** `ClockSpec.matchCapMs` says "the game adjudicates", but the draft has no function for it. Add `adjudicate?(s: S): Outcome`, required when any clock preset sets `matchCapMs`.
-8. **Termination bound.** The property kit needs a step limit to call a match non-terminating. Add `maxSteps(cfg): number`.
-9. **First-decision time.** Add optional `ClockSpec.firstTurnMs` so the no-show deadline can be longer than a normal turn (players are still loading the page).
-10. **`resolve` must accept any batch of individually validated actions** without throwing, including combinations that conflict (two seats bidding the same card value, two forces entering one territory). Conflicts are game rules, not errors.
-11. **Bots are synchronous with an advisory budget.** `decide` stays synchronous; the host measures the time and applies spec FR-026 when it is exceeded. Heavier bots run off the main loop in 004; the contract does not change for that.
-12. **Non-interference needs a test hook.** To build "two states that differ only in seat B's secrets", the property kit needs each game to supply `perturbSecrets(s, seat, rng): S` in its test exports (not in the runtime definition). The kit then compares every other seat's views and events byte for byte.
-13. **Rules version lookup.** The registry key is `(id, rulesVersion)`. A published version is a frozen module that is never edited; a rules change publishes a new version (constitution V).
-14. **Public and secret seeds (accepted in review; spec FR-005a).** Anything a game shows to players must never be derivable back to the match seed. The engine derives a public seed one-way from the match seed (`publicSeedFor(matchSeed)`, the same cryptographic generator under a separate domain label) and passes it to `setup` as `cfg.publicSeed` together with `publicRng = rngFor(publicSeed, 0)`. Games generate public content (maps, starting layouts) only from `publicRng`; secret draws (shuffled decks, hidden assignments) come only from the `rng` argument. Games must not derive public content from the secret source. The public seed may be shown to players. Found when 008 noticed that Lanternreach generated its public map from the match seed, so a player could recover the seed from the map.
-    - **Property kit check (concrete)**: a game whose view has publicly generated parts exports `publicParts(view): unknown` in its test exports. The kit runs `setup` twice with the same public seed and two different match seeds and asserts `publicParts(view(s, 'spectator'))` is identical. This catches public content drawn from the secret source.
-    - **Review item for game authors (not mechanically checkable)**: no public content may be computed from secret draws in a way that reveals more than the draw itself (for example showing a value that encodes the generator's state); every `seed`-like value in state must be either the public seed or absent from views.
+## 5. Randomness and the seed
 
-Proposed shape after notes 1-9 and 14 (illustrative only):
+**How a game gets randomness.** The host creates the match seed (the shell supplies 32 bytes from a cryptographic source) and keeps it in `MatchConfig`. A game never receives the seed, only `Rng` objects and the public seed:
 
-```ts
-export interface ClockSpec { turnMs: number; bankMs: number; incrementMs: number; matchCapMs?: number; firstTurnMs?: number }
-export type LeaveHow = 'resigned' | 'forfeited' | 'noShow';
-export interface GameDefinition<S, A, V, O = {}, F = {}> {
-  // ...draft v0 members, with:
-  seatLeft(s: S, seat: Seat, how: LeaveHow): { state: S; events: GameEvent[] };
-  adjudicate?(s: S): Outcome;
-  maxSteps(cfg: { seats: { seat: Seat; team: number | null }[]; options: O }): number;
-}
-export function rngFor(matchSeed: string, step: number): Rng;
-export function publicSeedFor(matchSeed: string): string;   // one-way; safe to show
-// setup(cfg: { seats; options; publicSeed: string }, rng: Rng /* secret */, publicRng: Rng): S
-```
+| Function | Gets | Built by the host as |
+|---|---|---|
+| `setup` | `secretRng` | `createRng(deriveSeed(seed, 2))` |
+| `setup` | `publicSeed`, `publicRng` | `publicSeedOf(seed)` = `deriveSeed(seed, 1)`, and `createRng(publicSeed)` |
+| `resolve` for step `n` | `rng` | `createRng(deriveSeed(seed, 3, n))` |
+| a bot deciding for `seat` in the decision after step `n` | `rng` | `createRng(deriveSeed(seed, 4, n, seat))` |
 
-## What this contract asks of the Lanternreach wrapper (spec Story 5)
+Because every step has its own stream, resuming from a snapshot draws the same values as playing straight through (spec FR-004), and a game that draws a different number of values in one step cannot shift the next.
 
-The rules core in `games/conquest/rules` predates the contract. Known fit points the prototype wrapper must handle, to be confirmed while writing it:
+**Which source for what.**
 
-- Fixed 8 seats: `seats: { min: 8, max: 8 }`; empty seats are filled with bots by the platform.
-- Numeric seed and its own `createRng`/`hashSeed` (mulberry32): the wrapper must take randomness from the engine instead. The core generates its public map from the match seed, which would let a player recover the seed from the map; under note 14 the map must come from the public seed (`publicRng`), as 008 now specifies. The base game has no hidden random draws.
-- One "tide" of simultaneous orders per decision: `{ seats: [0..7], resolveWhen: 'all', revisable: true }`, batch of up to 8 order sets passed to the core's resolution.
-- No hidden state apart from unrevealed orders, which the host holds: `view(s, viewer)` can return the full public state for every viewer.
-- Tuning parameters live in the state (`params`); they map to `options`.
+- `publicRng` is for content that every viewer sees from the first view on: a map, a starting layout, who goes first. Anyone who knows the public seed can reproduce it, so never use it for something that should surprise anyone later.
+- `secretRng` and the step `rng` are for everything else: shuffled decks, hidden assignments, dice rolled during a step. A value drawn from them may be shown once the rules reveal it. Showing drawn values is safe; see below.
+- A game must not build public setup content from `secretRng`. The kit checks this for games that export `publicParts`: with the public seed fixed and the match seed varied, the public parts are identical (spec FR-005a).
+
+This narrows the wording of spec FR-005a, which reads as if all public randomness had to come from the public seed. A die rolled in step 9 is public the moment it lands, but it must not be predictable in step 1, so it comes from the step's secret stream.
+
+**The generator (frozen).** These definitions are part of engine protocol version 1 and never change, because every stored match depends on them.
+
+- A seed is 32 bytes written as 64 lower-case hex characters.
+- `deriveSeed(seed, domain, a = 0, b = 0)`: one ChaCha20 block (RFC 8439: 20 rounds, 32-bit block counter, 96-bit nonce) with the seed as key, block counter 0 and the nonce made of `domain`, `a`, `b` as three little-endian 32-bit words. The result is the first 32 bytes of that block. It is one-way: the derived seed tells nothing about the seed it came from or about any other derived seed.
+- Domains: 1 public seed, 2 setup, 3 step (`a` = step number), 4 bot (`a` = number of resolved steps, `b` = seat). 5 to 99 are reserved for the engine, 100 and above for tools (the simulator derives match `i` of a run as `deriveSeed(runSeed, 100, i)`). Domain 0 is never used.
+- `createRng(seed)`: the ChaCha20 keystream with the seed as key and a zero nonce, block counter 0, 1, 2 and so on, read as little-endian 32-bit words in order.
+- `next()` is one word divided by 2^32. `int(n)` draws words until one is below `2^32 − (2^32 mod n)` and returns it modulo `n`, so it has no bias. `shuffle` copies the array and, for `i` from the last index down to 1, swaps element `i` with element `int(i + 1)`.
+
+A player who sees revealed draws (the first cards of a deck, a public map) cannot predict the unrevealed ones or work back to the seed faster than by guessing 256 bits (spec FR-005). The published ChaCha20 test vectors, plus vectors for `deriveSeed`, `int` and `shuffle`, are kept in the engine's tests; a port of a game to another language uses the same vectors.
+
+## 6. Hidden information
+
+Where each secret lives and who can reach it:
+
+| Secret | Lives in | Reaches |
+|---|---|---|
+| Match seed | `MatchConfig`, the host's state and snapshots | Nobody until the match ends. A game function never gets it, so no view can contain it even by mistake. Published with the result at the end. |
+| Hidden game state (hands, decks, face-down bids) | The game's state | A viewer only through `view(state, viewer)`. |
+| Submissions not yet resolved | The host's state, never the game's | Only the seat that made them. The game first sees them in `resolve`. Others learn only which seats have submitted. |
+| Bot randomness | Derived per step and seat | Only that bot call. |
+
+Rules that keep it that way:
+
+1. **Only views leave.** While a match runs, the only game data sent to anyone is `view(state, viewer)` for that viewer, the events addressed to that viewer, and the public decision. The host builds these payloads itself (see the host contract), so a shell has no reason to touch the state.
+2. **Non-interference** (kit). For every viewer and every reachable state, `view` and `decision` are identical between the state and its `hiddenVariant`. When the variant says `throughNextStep` and the next batch is legal in both, the events addressed to that viewer and that viewer's view after the step are identical too. The flag exists because a step may rightly reveal a secret: a variant that differs in the card about to be turned over is hidden now, but not through the next step.
+3. **Events name their audience.** `to: 'all'` reaches every seat and spectators. `to: [seats]` reaches only those seats. Spectators never get seat-addressed events. After the match, the omniscient replay gets all of them.
+4. **Legality cannot leak.** `validate` sees only the acting seat's own view, so a rejection can never depend on something that seat cannot see (section 7).
+5. **`'omniscient'` is for finished matches.** The host refuses it while a match runs. A game's `view(state, 'omniscient')` shows everything a replay should show.
+6. **Logs.** A shell may log an effect's type, step, seat and reply codes. It must not log states, views, batches, pending submissions, bot inputs or the seed of a running match.
+7. **Fixtures.** Recorded matches that ship in the repository (golden replays, test fixtures) come from the simulator with made-up seeds and bots, never from live matches.
+
+## 7. Legality, timeouts and bots
+
+- **Legality is judged on the acting seat's own view.** The host calls `validate(view(state, seat), seat, action)`. A client that can run TypeScript reuses the same function on the view it already has for instant feedback. A client that cannot gets the `code` and the optional `detail` from the server and loses nothing but the preview (spec FR-035). `detail` is plain JSON for the interface (for example which order failed); it is computed from the seat's own view and action, so it is safe to return.
+- **Timeout.** When a seat on the clock runs out of turn time and bank, the host uses `defaultAction(view(state, seat), seat)`. `null` means the seat passes and is simply missing from the batch. The default must be legal: the host validates it like any action and treats an illegal default as a pass.
+- **Bots see what a player in that seat sees.** `decide` gets the seat's view, the seat number, its own `Rng` and an advisory time budget, and returns an action or `null` to pass. It gets no state and no seed. The host validates a bot's action like a player's. If it is illegal or late, the default action is used and the incident is counted (spec FR-026).
+- **Bots are not part of the rules.** `GameDefinition` has no `bots` member. They are joined to the definition in the `GameEntry`, because a game's rules package may import only the engine while its bots package imports the rules. A bot may be improved at any time: stored steps record what it played, so replays do not depend on bot code.
+- **The stand-in.** `GameEntry.standInBot` names the bot that plays for a player on autopilot and takes over a seat whose player left. It replaces v0's choice between "the default action or the easiest bot".
+
+## 8. Outcome and facts
+
+- **`outcome(state)` works on every state.** It returns the ranking the match would have if it stopped now. The host uses it when `decision` returns `null`, when the match cap is reached, and when no human is left. This replaces v0's `outcome` that returned `null` until the end and the separate `adjudicate`. `decision(state) === null` is the only sign that a match is over.
+- **A valid outcome** has exactly one placement per seat. Places are 1-based and tied seats share a place: a seat's place is 1 plus the number of seats placed strictly better, which gives 1, 2, 2, 4. Teammates always share a place, so two teams of four finish 1, 1, 1, 1, 5, 5, 5, 5. `checkOutcome` tests this; the host runs it on every outcome it uses.
+- **`reason`** is a short code chosen by the game (`'complete'`, `'deck-empty'`). How the host ended the match (played to the end, cap, everyone left) is recorded separately by the host.
+- **Leavers are the host's business.** A game ranks every seat by its position in the game. The host then moves the seats whose players left below the others (host contract, "Final placements"). A game has no hook for a player leaving: the stand-in bot plays the seat on, so the game's state is the same whether or not someone left. v0's `seatLeft` is removed (section 12).
+- **Facts.** `facts(state, outcome)` returns one plain-JSON entry per seat, indexed by seat, from the final state and the final outcome (after the host's leaver rule). It is called once when the match ends. A game that wants a fact about the course of the match (a longest streak, the most spaces held at once) keeps what it needs in its state as it goes. Facts describe the seat; who controlled the seat at the end is in the host's result.
+- **Recomputable.** The final state follows from `MatchConfig` and the stored steps through `initialState` and `applyStep`, and outcome and facts follow from the final state and the stored leave records. So the same stored match always gives the same result, on any day.
+- **Settlement, the contract's side.** The host hands over a result when a match ends, and hands over the same result again if it recovers a match that had ended but was not yet settled. The result can therefore arrive more than once and is the same each time. Making it count once is settlement's job (005 keys on the match id).
+
+## 9. Versions and replays
+
+- **Identity.** A game at one rules version is `(id, rulesVersion)`. `MatchConfig` carries both, so every stored match names the exact rules it was played under.
+- **Frozen.** A published version never changes its behaviour: for the same config and steps, `setup`, `decision`, `resolve`, `view`, `outcome`, `facts` and `maxSteps` give the same results forever, and `validate` accepts and rejects the same actions. A change to a rule, a number or the shape of state, view or events is a new version. Refactoring that changes no result is allowed.
+- **How freezing is checked.** Each published version ships golden replays made by the simulator: a config, its steps, and the expected hash of the state after every step, of the events, and the expected outcome and facts. A check replays them on every change and nightly, on both runtimes. Any difference fails.
+- **A replay** is `{ config, steps }`, where a step is `{ step, batch }`. `initialState` and `applyStep` rebuild every state and every event. They are the same functions the host uses, so a replay cannot drift from live play. Stored options are passed to `setup` as stored and stored actions to `resolve` as stored; neither is parsed again.
+- **Drafts.** Before a game's first publication its rules may change freely and carry no version history. Publication makes the current rules version 1.
+- **Which version a match uses.** A new match takes the newest published version. A running match keeps its version through restarts and deploys; the host looks the definition up by `(gameId, rulesVersion)` from the config. A version stays in the registry as long as any stored match names it.
+- **Not frozen with a version.** Bots, labels and clock presets. The clock a match uses is copied into its config.
+- **Engine protocol version.** `MatchConfig.v` is 1. It freezes what replays depend on in the engine: the generator and its domains (section 5), the batch order, and what each rules function is given. A different scheme would be version 2 beside version 1, never a change to it.
+- **Changing this contract.** Additions only: new optional members, new optional fields. A game written against version 1 keeps compiling and behaving the same.
+
+## 10. What the property kit asks of a game
+
+| Property | Needs from the game |
+|---|---|
+| Determinism, round trip with reordered keys, resume from a snapshot, termination, valid outcome, robust `validate`, bots never rejected | Only the `GameEntry` |
+| Non-interference | `GameTesting.hiddenVariant` (return `null` if the state hides nothing) |
+| Public-seed independence | `GameTesting.publicParts`, when setup uses `publicRng` |
+
+That submissions stay hidden until they resolve is a property of the host, tested once on the host, for every game at the same time.
+
+## 11. Three games on this contract
+
+None of the three needs anything from the engine beyond the types above.
+
+### Lanternreach: eight seats, hidden simultaneous orders
+
+The rules core in `games/conquest/rules` predates the contract. The wrapper `games/conquest/rules/src/game.ts` maps it like this:
+
+| Member | Lanternreach |
+|---|---|
+| Types | state and view `MatchState`, action `Orders`, event `TideEvent`, options `{}`, facts as 008 defines them |
+| `seats`, `teams` | `{ min: 8, max: 8 }`, `'ffa'`; the lobby fills empty seats with bots |
+| `setup` | `createMatch(input.publicRng.int(2 ** 32))`. The map is public, so its seed comes from the public source. `secretRng` is not used: the base game has no hidden draws. |
+| `decision` | `null` when `isOver(state)`, otherwise `{ seats: [0..7], resolveWhen: 'all', revisable: true }` |
+| `view` | The state itself for every viewer. The state holds no secret: the only hidden information is the unrevealed orders, and those are in the host until `resolve`. |
+| `validate` | `validateOrders(view, seat, orders)`; its `order` and `message` go into `detail` |
+| `defaultAction` | `null`: a guild that runs out of time does nothing this Tide |
+| `resolve` | `resolveTide(state, ordersBySeat)` with a missing seat as no orders; every event `to: 'all'`; `rng` unused |
+| `outcome` | `ranking(state)`, which already works mid-match |
+| `maxSteps` | `matchTides(params)`, 16 in the base game |
+| `clockPresets` | `standard: { turnMs: 75000, firstTurnMs: 90000, bankMs: 0, incrementMs: 0 }` from RULES.md's Plan times |
+| Entry | bots `expander`, `balanced`, `cautious` calling `decideOrders(view, seat, name, rng)`; `standInBot: 'balanced'` |
+
+One Tide is one step with a batch of up to 8 order sets. "The Tide ends early when every human has locked in" needs no rule: bots answer at once, so the step resolves when the last human submits.
+
+Fit points found while writing this, for the wrapper and for 008 (no rule changes; nothing here edits the game):
+
+1. The core's `resolveTide` validates again and throws on an illegal order. It cannot throw under the host, because every order was validated against the same state.
+2. `MatchState.seed` is the map seed. Under this contract it is drawn from `publicRng`, so it is public by construction, and the match seed is nowhere in the state.
+3. `createMap` computes shard positions with `Math.cos` and `Math.sin`, which rule 5 of section 3 does not allow into state unrounded. If the Bun and Node hashes ever differ for Lanternreach, this is the first place to look. 008 should snap the positions to a grid in `createMap` or leave them out of the state before version 1 is published.
+4. The core's own bot runner seeds bots from `state.seed`. On the platform bots get the engine's `rng`; the old helper stays a simulator and demo tool.
+5. Spec Story 5's check "the same seed gives the same final scores through the wrapper and through the old runner" cannot hold as written, because the bots now draw from another generator. The check that can hold: the same map seed and the same recorded orders give the same final state.
+
+### Refbid: the reference game, two variants
+
+Options are `{ variant: 'sealed' | 'sequential'; teams: boolean }`. Each seat holds bid cards 1 to 13. Thirteen prize cards are shuffled with `secretRng` in `setup`; the first bidder of the sequential variant is drawn with `publicRng`.
+
+| | Sealed | Sequential |
+|---|---|---|
+| `decision` | `{ seats: [all], resolveWhen: 'all', revisable: true }` | `{ seats: [next bidder], resolveWhen: 'all', revisable: false }` |
+| Step | One per round: a batch of every seat's bid, revealed and scored at once | One per bid: the bid is stored face down in the state; the step of the round's last bidder reveals and scores |
+| Hidden | The prize deck below the current card | The same, plus this round's face-down bids |
+| Events | The reveal, `to: 'all'` | "Seat 3 has bid", `to: 'all'`; the card itself, `to: [3]`; the reveal, `to: 'all'` |
+| `maxSteps` | 13 | 13 × seats |
+
+`view` shows a seat its own hand and, in the sequential variant, its own face-down bid; of the others it shows hand sizes and whether they have bid. `defaultAction` is the lowest card in hand, read from the view. `outcome` ranks by score, or by summed team score with teammates sharing a place. `hiddenVariant` swaps two prize cards that the next step will not turn over (`throughNextStep: true`), or changes another seat's face-down bid to another card that seat could hold (`throughNextStep` only while the round's reveal is more than one step away).
+
+### A shedding card game with out-of-turn calls
+
+A later game; it has no name yet. Players take turns putting a card on the pile or drawing. A player left with one card must announce it, and any other player who notices first that the announcement is missing may catch them.
+
+- **A turn:** `{ seats: [current], resolveWhen: 'all', revisable: false }`. `defaultAction` draws a card. Hands and the draw pile are hidden in the state; the pile is shuffled with `secretRng` in `setup` and reshuffled with the step `rng` when it runs out.
+- **The window:** when a play leaves seat 2 with one card, `resolve` marks an open window in the state, and `decision` returns `{ seats: [every seat], resolveWhen: 'any', revisable: false, turnMs: 3000 }`. In this window `validate` accepts `announce` only from seat 2 and `catch` only from the others.
+- **The race:** the first valid action to reach the host resolves alone as a batch of one. Seat 2 announcing closes the window safely; another seat catching first gives seat 2 its penalty. Whoever was slower gets `STALE_STEP`. If three seconds pass, the batch is empty and the game closes the window by its own rule.
+- **Then** `decision` returns the next player's turn.
+
+Nobody is on the clock during the window, so nobody is marked as having missed a decision. Bots are asked too; the host applies a bot's answer in a window only after a short reaction delay, so a bot never beats every human by answering in the same millisecond. The stored step records which action won, so the replay is exact.
+
+## 12. What changed from draft v0
+
+Decisions on v0's fourteen review notes:
+
+| Note | Decision |
+|---|---|
+| 1 Standard Schema copied as types | Adopted. Added: validation must be synchronous. |
+| 2 Engine owns randomness | Adopted, with the generator written out (section 5). `rngFor(matchSeed, step)` became `createRng` and `deriveSeed`, so setup, steps and bots each get their own stream by one rule. |
+| 3 Batch sorted by seat | Adopted. |
+| 4 Passing | Adopted: a passing seat is missing from the batch. |
+| 5 Windows never count as missed | Adopted, and simplified: when a window times out the batch is empty; no default actions are collected. |
+| 6 `seatLeft` gets `'noShow'` | Superseded: `seatLeft` is removed. |
+| 7 `adjudicate` | Not adopted. `outcome` works on every state instead, which also covers the case of no human being left. |
+| 8 `maxSteps` | Adopted. |
+| 9 `firstTurnMs` | Adopted. It applies to each seat's first decision on the clock. |
+| 10 `resolve` accepts every validated batch | Adopted (section 3). |
+| 11 Synchronous bots with an advisory budget | Adopted. A bot may also return `null` to pass. |
+| 12 `perturbSecrets` test hook | Adopted as `GameTesting.hiddenVariant`, defined by what a viewer must not be able to tell apart. It also says whether the difference survives the next step, because comparing events is only sound when the step reveals none of it. |
+| 13 Registry key `(id, rulesVersion)`, frozen versions | Adopted, with the freeze made checkable by golden replays (section 9). |
+| 14 Public and secret seeds | Adopted. `setup` takes one input object with `publicRng` and `secretRng` as named fields, so the two cannot be swapped by position. The rule is narrowed to setup-time public content (section 5). |
+
+Corrections to v0 beyond the notes:
+
+1. **`seatLeft` is gone.** In v0 it changed the game state between steps, but nothing stored that change, so a replay built from config and steps would have differed from the match that was played. It also changed the state under submissions that had already been validated. No planned game needs it, since a seat that is left is always played on by a bot (constitution VIII: no player is eliminated with nothing to do).
+2. **Bots moved out of `GameDefinition`.** With `bots` inside the definition, the rules package had to import the bots package, which the import rules forbid.
+3. **`outcome` never returns `null`,** and `adjudicate` is not needed. v0 had two signs that a match was over (`decision` and `outcome`) that could disagree.
+4. **Typed events and a type bag.** Events were `unknown`; they are now the game's `event` type.
+5. **`validate` may return `detail`,** so a client without the rules can still point at the order that failed.
+6. **`decision` is declared public** and is covered by the non-interference check. v0 did not say, and a decision that listed "the seats holding a playable card" would have leaked hands.
+7. **Authoring rules added** for read-only arguments, key order and floating-point functions (section 3). Key order matters because snapshots are stored in a column type that does not keep it.
+8. **`MatchConfig` carries no user ids** and no stored public seed. The host needs to know only whether a seat is a human or which bot it is; the public seed is derived when needed.
+9. **Wording.** v0 described two turn styles by naming existing games. Those names are removed.
+
+## 13. Left for later, additively
+
+- A decision with one seat on the clock and others able to interrupt at the same moment.
+- A hook for games in which a seat really stops existing.
+- Schemas for views and events, for clients that generate types in another language.
+- Per-game checks on seat and team layout beyond the seat range and the team mode.
+- `decisionAgreement` for 007. It runs a bot, so it belongs on the `GameEntry`, not on the definition.

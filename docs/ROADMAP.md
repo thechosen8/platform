@@ -65,6 +65,11 @@ Two things set the pace more than the number of agents: the engine contract, whi
 | 007 FR-028 | Which privacy laws the operator must follow | None: blocks the privacy policy |
 | 008 | The names Lanternreach and CHOSEN8 need a trademark check before public launch | Working titles |
 | 008 | A casual mode with the Tailwind and the double final Bell switched on | Not offered |
+| 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | Leavers in the same step share a place | They share it |
+| 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | A match cancelled by an operator or stopped by a game error mid-match ends without a result | No result, no rating change |
+| 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | A connected player who never answers is forfeited after some limit | Never forfeited; the stand-in plays on |
+| 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | A returning player takes the seat back in the open decision | From the next decision |
+| 002 host, [#7](https://github.com/thechosen8/platform/issues/7) | With teams, a leaver whose teammate plays on keeps the team's place | Keeps it |
 
 ## Not planned yet
 
