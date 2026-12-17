@@ -13,6 +13,7 @@
 import type {
   BotDefinition, Decision, GameDefinition, GameEntry, GameEvent, MatchConfig, Move, Outcome, Rng, Seat, Viewer,
 } from '../src/contract.ts';
+import { DEFAULT_HOST_SETTINGS } from '../src/match-core.ts';
 import type { HostSettings } from '../src/match-core.ts';
 import type { StandardSchemaV1 } from '../src/standard-schema.ts';
 
@@ -229,15 +230,8 @@ export const tallyEntry: GameEntry<Tally> = {
   standInBot: 'standin',
 };
 
-export const DEFAULT_SETTINGS: HostSettings = {
-  countdownMs: 5000,
-  botBudgetMs: 2000,
-  resumeMinMs: 15000,
-  botReactMs: 1200,
-  forfeitMissed: 2,
-  forfeitOfflineMs: 180000,
-  snapshotEvery: 25,
-};
+/** The host's own defaults: the one copy of the numbers is the engine's. */
+export const DEFAULT_SETTINGS: Readonly<HostSettings> = DEFAULT_HOST_SETTINGS;
 
 export const SEED = '5eed00112233445566778899aabbccddeeff00112233445566778899aabbccdd';
 

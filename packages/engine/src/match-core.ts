@@ -38,6 +38,17 @@ export interface HostSettings {
   snapshotEvery: number;      // default 25
 }
 
+/** The defaults named above. A tool that builds configs copies them and does not repeat the numbers. */
+export const DEFAULT_HOST_SETTINGS: Readonly<HostSettings> = Object.freeze({
+  countdownMs: 5000,
+  botBudgetMs: 2000,
+  resumeMinMs: 15000,
+  botReactMs: 1200,
+  forfeitMissed: 2,
+  forfeitOfflineMs: 180000,
+  snapshotEvery: 25,
+});
+
 /** The durable part of a seat. Written with every step. */
 export interface SeatLedger {
   seat: Seat;
@@ -150,8 +161,14 @@ export type HostEffect<G extends GameTypes> =
   | { t: 'send'; to: Seat | 'spectator' | 'all'; msg: HostMessage<G> }
   | { t: 'runBot'; seat: Seat; step: number; bot: string; view: G['view']; rngSeed: string; budgetMs: number }
   | { t: 'finish'; result: MatchResult<G> }
-  | { t: 'abort'; reason: string; at: number }
+  | { t: 'abort'; reason: string; at: number; fault?: GameFault }   // `fault` with `game-fault` only
   | { t: 'schedule'; at: number };
+
+/** What failed in the game's code. Server-only (section 14). */
+export interface GameFault {
+  fn: 'setup' | 'decision' | 'resolve' | 'view' | 'outcome' | 'facts' | 'maxSteps';
+  message: string;   // the error's text, or what was wrong with the returned value
+}
 
 export interface HostResult<G extends GameTypes> { h: HostState<G>; effects: HostEffect<G>[] }
 
@@ -171,8 +188,18 @@ export class HostError extends Error {
 // Internals
 // ---------------------------------------------------------------------------------------------------
 
-/** A rules function threw or returned something invalid. Never leaves this file: the match is aborted. */
-class GameFault extends Error {}
+/**
+ * A rules function threw or returned something invalid. Never leaves this file: the match is aborted,
+ * and what failed goes into the `abort` effect and nowhere else (section 14).
+ */
+class RulesFault extends Error {
+  readonly fault: GameFault;
+  constructor(fn: GameFault['fn'], message: string) {
+    super(message);
+    this.name = 'RulesFault';
+    this.fault = { fn, message };
+  }
+}
 
 /** One call's working set: a private copy of the host state, the effects so far, and the time. */
 interface Work<G extends GameTypes> {
@@ -181,6 +208,7 @@ interface Work<G extends GameTypes> {
   readonly effects: HostEffect<G>[];
   readonly now: number;
   replied: boolean;
+  cap: number | null;   // the game's `maxSteps` for this match, once this call has asked for it
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -213,11 +241,46 @@ function isLive(h: HostState<GameTypes>): boolean {
   return h.phase === 'countdown' || h.phase === 'running';
 }
 
-function guard<T>(run: () => T): T {
+/** The text of whatever a rules function threw. Never throws itself. */
+function textOf(thrown: unknown): string {
+  try {
+    const message: unknown = typeof thrown === 'object' && thrown !== null ? (thrown as { message?: unknown }).message : undefined;
+    const text = typeof message === 'string' ? message : String(thrown);
+    return text === '' ? 'an error without a message' : text;
+  } catch {
+    return 'an error that could not be read';
+  }
+}
+
+function guard<T>(fn: GameFault['fn'], run: () => T): T {
   try {
     return run();
-  } catch {
-    throw new GameFault();
+  } catch (thrown) {
+    throw new RulesFault(fn, textOf(thrown));
+  }
+}
+
+/**
+ * The most steps this match may resolve: the game's `maxSteps` for the seats and options of the config
+ * (engine contract, section 3, rule 7). Anything but a whole number of at least 1 is a game fault.
+ * It is not kept in the host state: the function is pure, so every call that needs it asks again.
+ */
+function stepCap<G extends GameTypes>(w: Work<G>): number {
+  if (w.cap === null) {
+    const { config } = w.h;
+    const given: unknown = guard('maxSteps', () => w.def.maxSteps({ seats: seatSetups(config), options: config.options }));
+    if (typeof given !== 'number' || !Number.isSafeInteger(given) || given < 1) {
+      throw new RulesFault('maxSteps', `maxSteps returned ${textOf(given)}, not a whole number of at least 1`);
+    }
+    w.cap = given;
+  }
+  return w.cap;
+}
+
+/** A match cannot outrun `maxSteps` (section 14): a decision after the last allowed step is a game fault. */
+function holdToCap<G extends GameTypes>(w: Work<G>, next: Decision | null): void {
+  if (next !== null && w.h.step >= stepCap(w)) {
+    throw new RulesFault('maxSteps', `a decision is still open after ${w.h.step} steps; maxSteps is ${stepCap(w)}`);
   }
 }
 
@@ -233,7 +296,7 @@ function viewersOf(config: MatchConfig): (Seat | 'spectator')[] {
 }
 
 function viewOf<G extends GameTypes>(w: Work<G>, viewer: Viewer): G['view'] {
-  return guard(() => w.def.view(w.h.state, viewer));
+  return guard('view', () => w.def.view(w.h.state, viewer));
 }
 
 function ledgerOf(seat: SeatState): SeatLedger {
@@ -333,22 +396,23 @@ function refuse<G extends GameTypes>(w: Work<G>, seat: Seat, cmdId: string, code
 
 /** The game's next decision, checked: an invalid one is a game fault (section 1). */
 function askDecision<G extends GameTypes>(w: Work<G>): Decision | null {
-  const given: unknown = guard(() => w.def.decision(w.h.state));
+  const given: unknown = guard('decision', () => w.def.decision(w.h.state));
   if (given === null) return null;
-  if (!isRecord(given) || !Array.isArray(given['seats']) || given['seats'].length === 0) throw new GameFault();
+  const bad = (what: string): RulesFault => new RulesFault('decision', `decision returned ${what}`);
+  if (!isRecord(given) || !Array.isArray(given['seats']) || given['seats'].length === 0) throw bad('no decision with at least one seat');
   const seats: Seat[] = [];
   for (const seat of given['seats'] as unknown[]) {
-    if (typeof seat !== 'number' || !Number.isInteger(seat) || seat < 0 || seat >= w.h.seats.length) throw new GameFault();
-    if (seats.length > 0 && seat <= seats[seats.length - 1]!) throw new GameFault();
+    if (typeof seat !== 'number' || !Number.isInteger(seat) || seat < 0 || seat >= w.h.seats.length) throw bad('a seat that does not exist');
+    if (seats.length > 0 && seat <= seats[seats.length - 1]!) throw bad('seats that are not in ascending order');
     seats.push(seat);
   }
   const resolveWhen = given['resolveWhen'];
-  if (resolveWhen !== 'all' && resolveWhen !== 'any') throw new GameFault();
-  if (typeof given['revisable'] !== 'boolean') throw new GameFault();
+  if (resolveWhen !== 'all' && resolveWhen !== 'any') throw bad("a `resolveWhen` that is neither 'all' nor 'any'");
+  if (typeof given['revisable'] !== 'boolean') throw bad('a `revisable` that is no boolean');
   const decision: Decision = { seats, resolveWhen, revisable: given['revisable'] };
   const turnMs = given['turnMs'];
   if (turnMs !== undefined) {
-    if (!isTime(turnMs) || turnMs < 1) throw new GameFault();
+    if (!isTime(turnMs) || turnMs < 1) throw bad('a `turnMs` that is not a whole number of at least 1');
     decision.turnMs = turnMs;
   }
   return decision;
@@ -394,6 +458,17 @@ function abortMatch<G extends GameTypes>(w: Work<G>, reason: string): void {
 }
 
 /**
+ * The end by a failing rules function. What failed is in the effect only, for the server (section 14):
+ * a game's error text can quote hidden state, so it is not in the host state and in nothing that is sent.
+ */
+function abortOnFault<G extends GameTypes>(w: Work<G>, fault: GameFault): void {
+  w.h.phase = 'aborted';
+  w.h.open = null;
+  w.h.end = { how: 'aborted', reason: 'game-fault', at: w.now };
+  w.effects.push({ t: 'abort', reason: 'game-fault', at: w.now, fault: { fn: fault.fn, message: fault.message } });
+}
+
+/**
  * The seats of a result (section 9): each ledger as written with the last step, plus the leaves.
  * What a decision that never resolved did to a seat is not in it, so the same stored match always
  * gives the same seats.
@@ -410,15 +485,19 @@ function writtenSeats<G extends GameTypes>(h: HostState<G>): MatchResult<G>['sea
 function resultOf<G extends GameTypes>(w: Work<G>, end: EndKind): MatchResult<G> {
   const { config, state } = w.h;
   const setups = seatSetups(config);
-  const game = guard(() => w.def.outcome(state));
-  if (!checkOutcome(game, setups).ok) throw new GameFault();
+  const game = guard('outcome', () => w.def.outcome(state));
+  const verdict = checkOutcome(game, setups);
+  if (!verdict.ok) throw new RulesFault('outcome', `outcome returned an invalid outcome (${verdict.code})`);
   const leaves = w.h.seats.flatMap((seat) => (seat.left === null ? [] : [{ seat: seat.seat, step: seat.left.step }]));
   const outcome = finalPlacements(game, config.seats, leaves);
-  if (!checkOutcome(outcome, setups).ok) throw new GameFault();
+  const final = checkOutcome(outcome, setups);
+  if (!final.ok) throw new RulesFault('outcome', `the final placements made from the outcome are invalid (${final.code})`);
   let facts: G['facts'][] | null = null;
   if (w.def.facts !== undefined) {
-    const given: unknown = guard(() => w.def.facts!(state, outcome));
-    if (!Array.isArray(given) || given.length !== config.seats.length) throw new GameFault();
+    const given: unknown = guard('facts', () => w.def.facts!(state, outcome));
+    if (!Array.isArray(given) || given.length !== config.seats.length) {
+      throw new RulesFault('facts', `facts did not return one entry for each of the ${config.seats.length} seats`);
+    }
     facts = given as G['facts'][];
   }
   return {
@@ -617,7 +696,7 @@ function resolveStep<G extends GameTypes>(w: Work<G>, answered: readonly Slot<G[
   try {
     resolveOpen(w, answered);
   } catch (error) {
-    if (error instanceof GameFault) {
+    if (error instanceof RulesFault) {
       w.h = before;
       w.effects.length = mark;
     }
@@ -651,13 +730,17 @@ function resolveOpen<G extends GameTypes>(w: Work<G>, answered: readonly Slot<G[
   const timedOut = open.slots.filter((slot) => slot.timedOut).map((slot) => slot.seat);
 
   // 4. The game resolves the step with the step's own random stream.
-  const resolved: unknown = guard(() => applyStep(w.def, config, h.state, { step: n, batch }));
-  if (!isRecord(resolved) || !('state' in resolved) || !Array.isArray(resolved['events'])) throw new GameFault();
+  const resolved: unknown = guard('resolve', () => applyStep(w.def, config, h.state, { step: n, batch }));
+  if (!isRecord(resolved) || !('state' in resolved) || !Array.isArray(resolved['events'])) {
+    throw new RulesFault('resolve', 'resolve did not return a state and a list of events');
+  }
   const events = resolved['events'] as GameEvent<G['event']>[];
   for (const event of events) {
-    if (!isRecord(event) || !('data' in event)) throw new GameFault();
+    if (!isRecord(event) || !('data' in event)) throw new RulesFault('resolve', 'resolve returned an event without `data`');
     const to: unknown = event.to;
-    if (to !== 'all' && !(Array.isArray(to) && to.every((seat) => typeof seat === 'number'))) throw new GameFault();
+    if (to !== 'all' && !(Array.isArray(to) && to.every((seat) => typeof seat === 'number'))) {
+      throw new RulesFault('resolve', "resolve returned an event whose `to` is neither 'all' nor a list of seats");
+    }
   }
   h.state = resolved['state'] as G['state'];
   h.step = n;
@@ -680,8 +763,10 @@ function resolveOpen<G extends GameTypes>(w: Work<G>, answered: readonly Slot<G[
     }
   }
 
-  // 7. The end of the game, the end by leaving, or the next decision.
+  // 7. The end of the game, the end by leaving, or the next decision. A game that still has a
+  // decision after its last allowed step has failed (section 14).
   const next = askDecision(w);
+  holdToCap(w, next);
   const ending = next === null ? 'complete' : leftEnding(h);
   if (next !== null && ending === null) openDecision(w, next, false);
 
@@ -862,15 +947,16 @@ export function startHost<G extends GameTypes>(
     v: 1, config, phase: 'countdown', now, startedAt: now, runningSince: null, step: 0,
     state: null as G['state'], seats, written: seats.map(ledgerOf), open: null, replies: {}, end: null,
   };
-  const w: Work<G> = { def, h, effects: [], now, replied: false };
+  const w: Work<G> = { def, h, effects: [], now, replied: false, cap: null };
   try {
-    h.state = guard(() => initialState(def, config));
+    stepCap(w);   // asked once here: a game without a usable `maxSteps` does not start
+    h.state = guard('setup', () => initialState(def, config));
     w.effects.push({ t: 'snapshot', snapshot: snapshotOf(h) });
     if (config.settings.countdownMs === 0) beginRunning(w);
     else sendStep(w, [], [], now + config.settings.countdownMs);
   } catch (error) {
-    if (!(error instanceof GameFault)) throw error;
-    abortMatch(w, 'game-fault');
+    if (!(error instanceof RulesFault)) throw error;
+    abortOnFault(w, error.fault);
   }
   if (isLive(w.h)) schedule(w);
   return { h: w.h, effects: w.effects };
@@ -890,7 +976,7 @@ export function reduceHost<G extends GameTypes>(
 
   // Time never runs backwards: an input from the past arrives at the latest time seen.
   const now = Math.max(input.now, h.now);
-  const w: Work<G> = { def, h: draftOf(h), effects: [], now, replied: false };
+  const w: Work<G> = { def, h: draftOf(h), effects: [], now, replied: false, cap: null };
   w.h.now = now;
   try {
     settle(w);   // due things first
@@ -905,8 +991,8 @@ export function reduceHost<G extends GameTypes>(
       }
     }
   } catch (error) {
-    if (!(error instanceof GameFault)) throw error;
-    abortMatch(w, 'game-fault');
+    if (!(error instanceof RulesFault)) throw error;
+    abortOnFault(w, error.fault);
   }
   if (isCommand(input) && !w.replied) {
     // The match ended before the command was looked at.
@@ -935,7 +1021,7 @@ export function resumeHost<G extends GameTypes>(
   const { config } = h;
   let latest = Math.max(stored.now, h.now);
   for (const record of steps) latest = Math.max(latest, record.at);
-  const w: Work<G> = { def, h, effects: [], now: latest, replied: false };
+  const w: Work<G> = { def, h, effects: [], now: latest, replied: false, cap: null };
   h.now = latest;
 
   try {
@@ -944,8 +1030,8 @@ export function resumeHost<G extends GameTypes>(
       if (record.step !== h.step + 1 || !Array.isArray(record.seats) || record.seats.length !== h.seats.length) {
         throw new HostError(`resumeHost: step record ${String(record.step)} does not follow step ${h.step}.`);
       }
-      const resolved = guard(() => applyStep(def, config, h.state, { step: record.step, batch: record.batch }));
-      if (!isRecord(resolved) || !('state' in resolved)) throw new GameFault();
+      const resolved = guard('resolve', () => applyStep(def, config, h.state, { step: record.step, batch: record.batch }));
+      if (!isRecord(resolved) || !('state' in resolved)) throw new RulesFault('resolve', 'resolve did not return a state and a list of events');
       h.state = resolved.state;
       h.step = record.step;
       h.seats = h.seats.map((seat, index) => {
@@ -957,6 +1043,8 @@ export function resumeHost<G extends GameTypes>(
       // A snapshot taken at step 0 has no `runningSince`; once a step follows it, it is the planned
       // end of that snapshot's countdown.
       if (h.runningSince === null) h.runningSince = h.startedAt + config.settings.countdownMs;
+      // The cap, as in live play: no stored step may leave a decision open after the last allowed one.
+      if (h.step >= stepCap(w)) holdToCap(w, askDecision(w));
     }
 
     // 3. The leaves. A seat leaves once; a record for a bot's seat counts for nothing.
@@ -980,6 +1068,7 @@ export function resumeHost<G extends GameTypes>(
 
     // 5. The endings, in the order complete, all-left or never-started, cap.
     const decision = askDecision(w);
+    holdToCap(w, decision);
     const cap = capAt(config.clock, h.runningSince);
     const ending = decision === null ? 'complete' : leftEnding(h) ?? (cap !== null && latest >= cap ? 'cap' : null);
     if (ending !== null) {
@@ -1002,9 +1091,9 @@ export function resumeHost<G extends GameTypes>(
       runBots(w);
     }
   } catch (error) {
-    if (!(error instanceof GameFault)) throw error;
+    if (!(error instanceof RulesFault)) throw error;
     w.effects.length = 0;
-    abortMatch(w, 'game-fault');
+    abortOnFault(w, error.fault);
     return { h: w.h, effects: w.effects };
   }
   schedule(w);
@@ -1040,4 +1129,12 @@ export function hostSync<G extends GameTypes>(
     mine: slot?.answer?.by === 'player' ? slot.answer.action : null,
     end: h.end === null ? null : { how: h.end.how, reason: h.end.reason },
   };
+}
+
+/**
+ * The game state inside a host state. For a server-side tool that neither sends nor logs it (the
+ * property kit, the simulator, a replay check); a shell treats `HostState` as opaque (section 12).
+ */
+export function hostGameState<G extends GameTypes>(h: HostState<G>): G['state'] {
+  return h.state;
 }
