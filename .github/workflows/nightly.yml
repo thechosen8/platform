@@ -56,6 +56,8 @@ jobs:
             echo "BACKUP_ENCRYPTION_RECIPIENT=$RECIPIENT"
             echo 'BACKUP_OFFSITE_CMD=mkdir -p /tmp/offsite && cp "$1" /tmp/offsite/'
             echo "BACKUP_OFFSITE_TARGET=ci-offsite"
+            # The scheduler stays idle, so that only the backup step's own runs write to the volume.
+            echo "BACKUP_TIME_UTC=23:59"
           } >> "$GITHUB_ENV"
 
       - name: Bring up stack on Bun and verify health through Caddy on the internal network
