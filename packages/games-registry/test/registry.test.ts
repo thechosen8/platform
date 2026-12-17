@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AnyGameEntry } from '../src/index.ts';
 import { findGame, games, newestGame, newestOf, refbidV1 } from '../src/index.ts';
+import { testingOf } from '../src/testing.ts';
 
 describe('the registry', () => {
   it('holds refbid version 1 under (refbid, 1)', () => {
@@ -72,5 +73,21 @@ describe('the registry', () => {
     expect(() => { open(refbidV1.definition.clockPresets['standard'])['turnMs'] = 1; }).toThrow(TypeError);
     expect(games).toHaveLength(1);
     expect(refbidV1.standInBot).toBe('heuristic');
+  });
+
+  it('has the testing hooks of every entry, with tables for the tools to play', () => {
+    for (const entry of games) {
+      const testing = testingOf(entry);
+      expect(testing).toBeDefined();
+      expect(typeof testing!.hiddenVariant).toBe('function');
+      // A tool that is told no table plays the game's own; every one fits the game's seat range.
+      expect(testing!.tables!.length).toBeGreaterThan(0);
+      for (const table of testing!.tables!) {
+        expect(table.teams.length).toBeGreaterThanOrEqual(entry.definition.seats.min);
+        expect(table.teams.length).toBeLessThanOrEqual(entry.definition.seats.max);
+      }
+    }
+    // Hooks belong to the registry's own entries: a copy of one has none.
+    expect(testingOf({ ...refbidV1 })).toBeUndefined();
   });
 });

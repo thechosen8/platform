@@ -2,7 +2,7 @@
 // with the registry entry's bots, the way a shell runs them. This is a small check that the entry
 // and the host fit together; the full driver with simulated time is the property kit's.
 // The file runs unchanged under Vitest on Node and under `bun test`.
-import { checkConfig, checkOutcome, createRng, reduceHost, startHost } from '@chosen8/engine';
+import { DEFAULT_HOST_SETTINGS, checkConfig, checkOutcome, createRng, reduceHost, startHost } from '@chosen8/engine';
 import type { HostEffect, MatchConfig, MatchResult } from '@chosen8/engine';
 import type { RefbidOptions, RefbidTypes } from '@chosen8/refbid-rules';
 import { describe, expect, it } from 'vitest';
@@ -22,9 +22,8 @@ function configOf(options: RefbidOptions, teams: readonly (number | null)[]): Ma
     clock: { ...refbidV1.definition.clockPresets['standard']! },
     seed: SEED,
     standInBot: refbidV1.standInBot,
-    settings: {
-      countdownMs: 0, botBudgetMs: 2000, resumeMinMs: 15000, botReactMs: 1200, forfeitMissed: 2, forfeitOfflineMs: 180000, snapshotEvery: 25,
-    },
+    // The host's own defaults, copied, with no countdown.
+    settings: { ...DEFAULT_HOST_SETTINGS, countdownMs: 0 },
   };
 }
 

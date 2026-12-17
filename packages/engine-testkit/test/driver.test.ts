@@ -1,11 +1,11 @@
 // The match driver (tasks T029): whole matches through the real host with simulated time.
 // The file runs unchanged under Vitest on Node and under `bun test`.
-import { checkConfig, checkOutcome, hostSync } from '@chosen8/engine';
+import { DEFAULT_HOST_SETTINGS, checkConfig, checkOutcome, hostGameState, hostSync } from '@chosen8/engine';
 import type { GameEntry } from '@chosen8/engine';
 import { refbid, refbidTable } from '@chosen8/refbid-rules';
 import type { RefbidEvent, RefbidTypes, RefbidView } from '@chosen8/refbid-rules';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, DriverError, START_TIME, matchConfig, messagesFor, playMatch, resumeMatch, stateHash } from '../src/index.ts';
+import { DriverError, START_TIME, matchConfig, messagesFor, playMatch, resumeMatch, stateHash } from '../src/index.ts';
 import type { Script } from '../src/index.ts';
 import { neverEnds } from './broken-games/never-ends.ts';
 import { refbidEntry } from './tables.ts';
@@ -29,7 +29,7 @@ describe('matchConfig', () => {
     expect(config.seed).toBe(SEED);
     expect(config.standInBot).toBe('heuristic');
     expect(config.clock).toEqual(refbid.clockPresets['standard']);
-    expect(config.settings).toEqual(DEFAULT_SETTINGS);
+    expect(config.settings).toEqual(DEFAULT_HOST_SETTINGS);
 
     const free = matchConfig(refbidEntry, { table: refbidTable('sealed', 3), seed: SEED });
     expect(free.options).toEqual({ variant: 'sealed', teams: false });
@@ -73,10 +73,10 @@ describe('playMatch', () => {
       expect(run.steps.map((record) => record.step)).toEqual(Array.from({ length: steps }, (_, index) => index + 1));
       expect(run.states).toHaveLength(steps + 1);
       expect(run.events).toHaveLength(steps);
-      expect(run.states[steps]).toBe(run.host.state);
+      expect(run.states[steps]).toBe(hostGameState(run.host));
       expect(refbid.decision(run.states[steps]!)).toBeNull();
       expect(run.snapshots.map((snapshot) => snapshot.step)).toEqual(Array.from({ length: Math.floor(steps / 5) + 1 }, (_, index) => index * 5));
-      for (const snapshot of run.snapshots) expect(snapshot.host.state).toBe(run.states[snapshot.step]);
+      for (const snapshot of run.snapshots) expect(hostGameState(snapshot.host)).toBe(run.states[snapshot.step]);
       expect(run.faults).toEqual([]);
       expect(run.leaves).toEqual([]);
     }
@@ -84,7 +84,7 @@ describe('playMatch', () => {
 
   it('keeps time still while bots think: only the countdown moves the clock', () => {
     const run = playMatch(refbidEntry, { table: refbidTable('sequential', 3), seed: SEED });
-    const opened = START_TIME + DEFAULT_SETTINGS.countdownMs;
+    const opened = START_TIME + DEFAULT_HOST_SETTINGS.countdownMs;
     expect(run.steps.every((record) => record.at === opened)).toBe(true);
     expect(run.now).toBe(opened);
     expect(run.end.how === 'finished' && run.end.result.at).toBe(opened);

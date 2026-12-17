@@ -32,6 +32,8 @@ describe('the property kit', () => {
     expect(report.variants).toBeGreaterThan(1000);
     expect(report.throughNextStep).toBeGreaterThan(500);
     expect(report.throughNextStep).toBeLessThan(report.variants);
+    // Refbid gives other batches for the steps of its sequential tables: two of the three tables here.
+    expect(report.hiddenBatches).toBeGreaterThan(1000);
     expect(report.publicParts).toBeGreaterThan(0);
     expect(report.defaultActions).toBeGreaterThan(100);
     // Both bots of the entry played, in turn: 24 seats in all.
@@ -141,19 +143,34 @@ describe('the property kit', () => {
       expect(enough.failures).toEqual([]);
       expect(Object.values(enough.bots).sort()).toEqual([1, 1, 2]);
     }
+  }, LONG);
 
-    // A replayed case is one match of that run, dealt as the run dealt it: the two matches of this
-    // run, replayed one by one from their seeds, seat between them what the whole run seated.
-    const whole = await checkGameProperties(entry, refbidTesting, { ...pair, matches: 2 });
-    const seated: Record<string, number> = { random: 0, heuristic: 0, third: 0 };
-    for (const match of [0, 1]) {
-      const seed = deriveSeed(RUN_SEED, 110, 0, match);   // the kit's domain for match seeds (research R13)
-      const replayed = await checkGameProperties(entry, refbidTesting, { ...pair, matches: 2, replay: { property: 'bots', table: 0, seed } });
-      expect(replayed.failures).toEqual([]);   // one match seats two of three bots, and that is no failure of the case
-      expect(Object.values(replayed.bots).sort()).toEqual([0, 1, 1]);
-      for (const id of Object.keys(replayed.bots)) seated[id]! += replayed.bots[id]!;
+  it('deals a replayed case as the run dealt it, not from its own seed', async () => {
+    // Three bots at a table of two: which two sit in a match depends on where the run's deal had
+    // got to. A replayed case finds its place in the run from its seed, so it seats exactly the bots
+    // the run seated in that match. For eight run seeds: a replay dealt from its match seed alone
+    // would agree with the run in a match here and there, and never in all sixteen.
+    const entry: GameEntry<RefbidTypes> = { ...refbidEntry, bots: { ...refbidEntry.bots, third: { ...refbidEntry.bots['random']!, label: 'Third' } } };
+    const pair = { ...smallConfig, tables: [refbidTable('sealed', 2)], only: ['bots'] as const };
+    const starts = new Set<string>();
+    for (const digit of ['0', '1', '2', '3', '4', '5', '6', '7']) {
+      const seed = RUN_SEED.replace(/.$/, digit);
+      // What the run seats in its first match alone, and in both: the second match is the difference.
+      const first = await checkGameProperties(entry, refbidTesting, { ...pair, seed, matches: 1 });
+      const both = await checkGameProperties(entry, refbidTesting, { ...pair, seed, matches: 2 });
+      expect(both.failures).toEqual([]);
+      const dealt = [first.bots, Object.fromEntries(Object.keys(both.bots).map((id) => [id, both.bots[id]! - first.bots[id]!]))];
+      for (const match of [0, 1]) {
+        const matchSeed = deriveSeed(seed, 110, 0, match);   // the kit's domain for match seeds (research R13)
+        const replayed = await checkGameProperties(entry, refbidTesting, { ...pair, seed, matches: 2, replay: { property: 'bots', table: 0, seed: matchSeed } });
+        expect(replayed.failures).toEqual([]);   // one match seats two of three bots, and that is no failure of the case
+        expect(Object.values(replayed.bots).sort()).toEqual([0, 1, 1]);
+        expect(replayed.bots).toEqual(dealt[match]);
+      }
+      starts.add(JSON.stringify(dealt));
     }
-    expect(seated).toEqual(whole.bots);
+    // The run seeds do start the deal at different bots: the comparison above is not of one case eight times.
+    expect(starts.size).toBe(3);
   }, LONG);
 
   it('reports a match that ends by the clock, and a bot that threw although no step counted it', async () => {

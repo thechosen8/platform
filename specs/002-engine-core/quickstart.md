@@ -25,24 +25,29 @@ Expected: the kit passes on refbid, in its own tests and in refbid's run of it (
 
 ## C. Simulator on both runtimes (Story 4, acceptance check)
 
+`tools/sim/match.ts` is the generic simulator and is run by its path on either runtime. (`bun run sim` is another program: the balance simulator of one game, `tools/sim/run.ts`.) It plays the tables a game lists in its `GameTesting.tables`; `--variant` names a variant by a value of the game's options (`sealed`, or `teams=false` for the option `teams`), `--seats` picks by seat count and `--table` by index in the game's list.
+
 ```bash
-# small run, both variants, every seat count
-bun  tools/sim/match.ts --game refbid --variant sealed     --seats 2-8 --matches 100 --seed 1 --out .scratch/sim-bun
-node tools/sim/match.ts --game refbid --variant sealed     --seats 2-8 --matches 100 --seed 1 --out .scratch/sim-node
+# small run, one variant, every seat count: 100 matches at each of refbid's 13 sealed tables
+# (7 without teams and 6 with; add ",teams=false" to --variant for the 7)
+bun  tools/sim/match.ts --game refbid --variant sealed --seats 2-8 --matches 100 --seed 1 --out .scratch/sim-bun
+node tools/sim/match.ts --game refbid --variant sealed --seats 2-8 --matches 100 --seed 1 --out .scratch/sim-node
 cmp .scratch/sim-bun/hashes.txt .scratch/sim-node/hashes.txt && echo identical
 
-# acceptance check: 10,000 matches in total, spread evenly over both variants and seat counts 2-8
-# (--matches is per variant and seat count; --total is for the whole run)
+# acceptance check: 10,000 matches in total, spread evenly over every table of both variants, 2 to 8 seats
+# (--matches is per table; --total is for the whole run)
 # CI nightly does the same; locally run one runtime at a time
 bun  tools/sim/match.ts --game refbid --variant all --seats 2-8 --total 10000 --seed 1 --out .scratch/sim-bun
 node tools/sim/match.ts --game refbid --variant all --seats 2-8 --total 10000 --seed 1 --out .scratch/sim-node
-cmp .scratch/sim-bun/hashes.txt .scratch/sim-node/hashes.txt
+cmp .scratch/sim-bun/hashes.txt .scratch/sim-node/hashes.txt && echo identical
 rm -rf .scratch/sim-bun .scratch/sim-node
 ```
 
-Expected: exit code 0 on both, identical hash files, and a summary with finish rate 100%.
+Expected: exit code 0 on both, identical hash files (one line per match), and a summary with finish rate 100%. Each match is played through the match host and checked by the property kit; `--out` also writes `summary.json` with the statistics.
 
-Reproducing a failure: copy the printed `reproduce` line, for example `bun tools/sim/match.ts --game refbid --variant sealed --seats 6 --replay-seed <seed>`, and it fails the same property at the same step.
+Reproducing a failure: copy the printed `reproduce` line, for example `bun tools/sim/match.ts --game refbid --rules-version 1 --table 10 --replay-seed <seed> --properties determinism`, and it fails the same property at the same step. The line is the same in a POSIX shell and in PowerShell.
+
+Golden replays of refbid version 1 are checked with the rules package's tests (`bun run --filter @chosen8/refbid-rules test`, and `test:bun`); the command that made them is at the top of `games/refbid/rules/test/golden.test.ts`.
 
 ## D. Contract check against Lanternreach (Story 5)
 

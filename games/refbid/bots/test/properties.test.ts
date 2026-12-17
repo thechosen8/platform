@@ -18,14 +18,11 @@ const entry: GameEntry<RefbidTypes> = { definition: refbid, bots: { random: rand
 
 const TEAM_LAYOUTS = [[0, 1], [0, 1, 0, 1], [0, 0, 0, 1, 1], [0, 1, 2, 0, 1, 2], [0, 0, 0, 0, 1, 1, 1, 1], [0, 1, 2, 3, 0, 1, 2, 3]];
 
+/** Refbid's own tables (`GameTesting.tables`): the kit plays them when its config names none. */
+const tables = refbidTesting.tables!;
+
 const config: KitConfig<RefbidTypes> = {
   seed: SEED_A,
-  tables: [
-    ...[2, 3, 4, 5, 6, 7, 8].flatMap((seats) => [refbidTable('sealed', seats), refbidTable('sequential', seats)]),
-    // Teams even and uneven, two to four of them, each layout in both variants.
-    ...TEAM_LAYOUTS.flatMap((teams) => [refbidTable('sealed', teams), refbidTable('sequential', teams)]),
-    refbidTable('sequential', [0, 0, 0, 0, 0, 0, 0, 0]),   // everyone on one side
-  ],
   matches: 2,
   command: 'bun run --filter @chosen8/refbid-bots test',
 };
@@ -36,12 +33,15 @@ describe('refbid under the property kit', () => {
       const report = await runGameProperties(entry, refbidTesting, { ...config, only: [property] });
       if (report.replay !== null) return;   // a reproduce line narrowed the run to one case
       // Nothing passes by checking nothing: every match was looked at, with hidden variants to compare.
-      expect(report.checked[property]).toBe(config.tables.length * config.matches!);
+      expect(report.checked[property]).toBe(tables.length * config.matches!);
       // The hook gave hidden variants, and some of them were followed through the step after: a hook
       // that always answers null, or never says a difference stays hidden, checks nothing.
       if (property === 'nonInterference') {
         expect(report.variants).toBeGreaterThan(10_000);
         expect(report.throughNextStep).toBeGreaterThan(5000);
+        // The sequential variant lays bids face down, so the game gives other batches for its steps
+        // (`hiddenBatch`), and each was resolved and compared with the batch the match played.
+        expect(report.hiddenBatches).toBeGreaterThan(5000);
       }
       if (property === 'publicSeed') expect(report.publicParts).toBeGreaterThan(0);
       if (property === 'validate') expect(report.defaultActions).toBeGreaterThan(1000);
@@ -52,9 +52,53 @@ describe('refbid under the property kit', () => {
   }
 });
 
+describe('refbid\'s tables', () => {
+  it('are both variants at 2 to 8 seats, six team layouts in both variants, and one table of one side', () => {
+    expect(tables).toHaveLength(27);
+    expect(tables.slice(0, 14)).toEqual([2, 3, 4, 5, 6, 7, 8].flatMap((seats) => [refbidTable('sealed', seats), refbidTable('sequential', seats)]));
+    expect(tables.slice(14, 26)).toEqual(TEAM_LAYOUTS.flatMap((teams) => [refbidTable('sealed', teams), refbidTable('sequential', teams)]));
+    expect(tables[26]).toEqual(refbidTable('sequential', [0, 0, 0, 0, 0, 0, 0, 0]));
+    // A table's option and its seats cannot disagree, and the list cannot be written to.
+    for (const table of tables) expect(table.teams.every((team) => (team !== null) === table.options.teams)).toBe(true);
+    expect(Object.isFrozen(tables)).toBe(true);
+  });
+});
+
+describe('refbid\'s hiddenBatch', () => {
+  it('gives another card of the bidder\'s hand to everyone but the bidder, and nothing when the step reveals', () => {
+    const run = playMatch(entry, { table: refbidTable('sequential', 3), seed: SEED_B });
+    let given = 0;
+    run.steps.forEach((record, index) => {
+      const state = run.states[index]!;
+      const batch = record.batch.map(({ seat, action }) => ({ seat, action }));
+      const bidder = batch[0]!.seat;
+      const lastOfRound = (index + 1) % 3 === 0;
+      for (const viewer of [0, 1, 2, 'spectator'] as const) {
+        const other = refbidTesting.hiddenBatch!(state, viewer, batch, createRng(deriveSeed(SEED_A, 100, index)));
+        // The bidder knows its card, the last bid of a round is revealed with the others, and in
+        // the thirteenth round the hand holds no other card.
+        if (viewer === bidder || lastOfRound || state.hands[bidder]!.length === 1) {
+          expect(other).toBeNull();
+          continue;
+        }
+        given++;
+        expect(other).toHaveLength(1);
+        expect(other![0]!.seat).toBe(bidder);
+        expect(other![0]!.action.bid).not.toBe(batch[0]!.action.bid);
+        expect(state.hands[bidder]).toContain(other![0]!.action.bid);
+      }
+    });
+    expect(given).toBe(12 * 2 * 3);   // twelve rounds, the first two bids of each, three viewers who are not the bidder
+    // A sealed step reveals every bid it resolves: nothing of it stays hidden.
+    const sealed = playMatch(entry, { table: refbidTable('sealed', 3), seed: SEED_B });
+    const first = sealed.steps[0]!.batch.map(({ seat, action }) => ({ seat, action }));
+    for (const viewer of [0, 1, 2, 'spectator'] as const) expect(refbidTesting.hiddenBatch!(sealed.states[0]!, viewer, first, createRng(SEED_A))).toBeNull();
+  });
+});
+
 describe('what refbid adds to the kit\'s properties', () => {
   it('every table plays to the game\'s own end in exactly maxSteps steps', () => {
-    for (const table of config.tables) {
+    for (const table of tables) {
       const run = playMatch(entry, { table, seed: SEED_B });
       expect(run.end.how).toBe('finished');
       if (run.end.how !== 'finished') continue;
@@ -69,9 +113,9 @@ describe('what refbid adds to the kit\'s properties', () => {
         }
       }
     }
-    expect(config.tables.filter((table) => table.options.teams).map((table) => table.teams.join(''))).toContain('01230123');
+    expect(tables.filter((table) => table.options.teams).map((table) => table.teams.join(''))).toContain('01230123');
     for (const teams of TEAM_LAYOUTS) {
-      expect(config.tables.filter((table) => table.teams.join() === teams.join()).map((table) => table.options.variant)).toEqual(['sealed', 'sequential']);
+      expect(tables.filter((table) => table.teams.join() === teams.join()).map((table) => table.options.variant)).toEqual(['sealed', 'sequential']);
     }
   });
 

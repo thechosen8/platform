@@ -15,7 +15,7 @@ export const refbidEntry: GameEntry<RefbidTypes> = {
   standInBot: 'heuristic',
 };
 
-export const smallConfig: KitConfig<RefbidTypes> = {
+export const smallConfig: KitConfig<RefbidTypes> & Required<Pick<KitConfig<RefbidTypes>, 'tables'>> = {
   seed: RUN_SEED,
   tables: [
     refbidTable('sealed', 3),
