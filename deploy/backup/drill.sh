@@ -14,15 +14,13 @@ set -o pipefail
 # sent to a private file, and the failure line must still reach the log.
 exec 9>&2
 
-RAN_AT=$(now_iso)
-RAN_STEM=$(printf '%s' "$RAN_AT" | tr -d ':')
-# Lower-case letters, digits and underscores only, so the name needs no quoting anywhere.
-SCRATCH_DB="restore_drill_$(printf '%s' "$RAN_STEM" | tr -d 'TZ-')_$$"
-
+RAN_AT=""
+RAN_STEM=""
+RAN_EPOCH=0
+SCRATCH_DB=""
 DONE=0
 FAILING=0
 WORK_DIR=""
-LOCK_DIR=""
 BACKUP_TS=""
 CHK_SUM=false
 CHK_SCHEMA=false
@@ -52,6 +50,7 @@ write_result() {
 }
 
 drop_scratch() {
+  [ -n "$SCRATCH_DB" ] || return 0
   dropdb --maintenance-db="$(conninfo postgres)" --if-exists --force "$SCRATCH_DB" >/dev/null 2>&1 || true
 }
 
@@ -76,6 +75,7 @@ fail() {
   if ! write_result false "$_reason"; then
     log_line error drill_result_not_recorded error "$_reason" >&9 || true
   fi
+  wait_out_second "$RAN_EPOCH"
   release_lock
   exit "$_code"
 }
@@ -94,11 +94,22 @@ time_or() {
   fi
 }
 
-if ! take_lock drill drill.sh; then
+[ -d "$BACKUP_DIR" ] || mkdir -p "$BACKUP_DIR" 2>/dev/null || true
+if ! take_lock drill; then
   # Another drill is at work and writes the result; this one changes nothing.
   log_line error drill_failed error drill_already_running >&2
   exit 1
 fi
+
+# The drill's time is read with the lock held, and the lock is kept until that second is over
+# (see the end and `fail`), so two drills never share a time: each has its own history file and
+# its own scratch database.
+RAN_EPOCH=$(now_epoch)
+RAN_AT=$(date -u -d "@$RAN_EPOCH" +"%Y-%m-%dT%H:%M:%SZ")
+RAN_STEM=$(printf '%s' "$RAN_AT" | tr -d ':')
+# restore_drill_<14 digits>_<pid>: lower-case letters, digits and underscores only, so the name
+# needs no quoting anywhere, and `is_drill_scratch` knows it again.
+SCRATCH_DB="restore_drill_$(printf '%s' "$RAN_STEM" | tr -d 'TZ-')_$$"
 
 # The shell runs an EXIT trap only on a normal exit, so the signals are trapped by name.
 trap on_exit EXIT
@@ -108,9 +119,9 @@ trap 'fail interrupted 143' TERM
 use_password || fail missing_POSTGRES_PASSWORD
 start_time_limit || fail invalid_BACKUP_TIMEOUT_SECONDS
 
-# The working folder of a drill that was killed outright. Only one drill runs at a time.
-rm -rf "${TMPDIR:-/tmp}"/c8-drill.work.* 2>/dev/null || true
-WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/c8-drill.work.XXXXXX") || fail work_dir_failed
+# The working folder of a drill that was killed outright.
+remove_dead_work_dirs c8-drill.work
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/c8-drill.work.$$.XXXXXX") || fail work_dir_failed
 TOOL_ERR="$WORK_DIR/tool.err"
 TOOL_OUT="$WORK_DIR/tool.out"
 
@@ -125,13 +136,15 @@ EXPECTED_SHA=$(jq -r '.sha256' "$MANIFEST")
 EXPECTED_SCHEMA=$(jq -r '.schemaVersion' "$MANIFEST")
 DUMP_PATH="$BACKUP_DIR/$STEM.dump"
 
-# Scratch databases an earlier drill left when it was killed. Only one drill runs at a time.
+# Scratch databases an earlier drill left when it was killed. Only one drill runs at a time, and
+# only names the drill itself makes are dropped: a database an operator called `restore_drill_x`
+# for a restore by hand is not the drill's.
 rc=0
 run_limited psql "$(conninfo postgres)" -X -q -At -v ON_ERROR_STOP=1 \
   -c "SELECT datname FROM pg_database WHERE datname LIKE 'restore\\_drill\\_%' ORDER BY datname;" >"$TOOL_OUT" 2>"$TOOL_ERR" || rc=$?
 [ "$rc" = "0" ] || fail "$(time_or "$(classify_failure "$TOOL_ERR" database_unreachable)" "$rc")"
 while IFS= read -r _stale; do
-  [ -n "$_stale" ] || continue
+  is_drill_scratch "$_stale" || continue
   if dropdb --maintenance-db="$(conninfo postgres)" --if-exists --force "$_stale" >/dev/null 2>&1; then
     log_line info drill_stale_scratch_dropped database "$_stale"
   fi
@@ -140,7 +153,7 @@ done <"$TOOL_OUT"
 # --- 1. Checksum ----------------------------------------------------------------------------------
 
 [ -f "$DUMP_PATH" ] || fail dump_file_missing
-ACTUAL_SHA=$(sha256sum "$DUMP_PATH" | awk '{print $1}') || fail dump_file_unreadable
+ACTUAL_SHA=$({ sha256sum "$DUMP_PATH"; } 2>/dev/null | awk '{print $1}') || fail dump_file_unreadable
 [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || fail checksum_mismatch
 CHK_SUM=true
 
@@ -184,10 +197,12 @@ if ! write_result true ""; then
   DONE=1
   trap - EXIT INT TERM
   log_line error drill_failed error drill_result_not_recorded ranAt "$RAN_AT" backup "$BACKUP_TS" >&2
+  wait_out_second "$RAN_EPOCH"
   release_lock
   exit 1
 fi
 DONE=1
 trap - EXIT INT TERM
+wait_out_second "$RAN_EPOCH"
 release_lock
 log_line info drill_passed ranAt "$RAN_AT" backup "$BACKUP_TS"

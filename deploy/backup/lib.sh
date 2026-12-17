@@ -12,7 +12,7 @@ PGDATABASE="${PGDATABASE:-chosen8}"
 # A connection attempt gives up after this many seconds instead of waiting for the kernel.
 export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-10}"
 
-# One overall time limit, in seconds, for a backup and for a drill (default 2 hours).
+# One overall time limit, in seconds, for a backup, a drill and a restore (default 2 hours).
 BACKUP_TIMEOUT_SECONDS="${BACKUP_TIMEOUT_SECONDS:-7200}"
 
 # Days after which a file that belongs to no listed backup is removed: the 4 weekly generations.
@@ -201,6 +201,34 @@ manifest_valid() {
   ' "$BACKUP_DIR/$1.json" >/dev/null 2>&1
 }
 
+# whole_backup STEM: a manifest that can be trusted and its dump. Only this counts as a backup:
+# for the schedule, for retention and for the drill.
+whole_backup() {
+  manifest_valid "$1" && [ -f "$BACKUP_DIR/$1.dump" ]
+}
+
+# generation_for DAY (YYYY-MM-DD): `weekly` for a backup taken on a Sunday (UTC), whoever
+# started it, `daily` otherwise.
+generation_for() {
+  if [ "$(date -u -d "$1 00:00:00" +%u 2>/dev/null || true)" = "7" ]; then
+    printf 'weekly'
+  else
+    printf 'daily'
+  fi
+}
+
+# The drill's scratch databases: restore_drill_<14 digits of the start time>_<pid>. Nothing else
+# is the drill's to drop, whatever it is called.
+is_drill_scratch() {
+  case "$1" in
+    restore_drill_[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_*)
+      is_whole_number "${1#restore_drill_??????????????_}"
+      return
+      ;;
+  esac
+  return 1
+}
+
 # --- Row counts ------------------------------------------------------------------------------
 
 # SQL for psql that prints `NTABLES:<n>` and one `ROW:{"t":<table>,"c":<count>}` line per table
@@ -231,36 +259,55 @@ counts_from_output() {
 
 # --- One run at a time -----------------------------------------------------------------------
 
-# take_lock NAME SCRIPT: 0 when taken, 1 when another run of SCRIPT holds it. The lock lives in
-# the container's own /tmp, so a full or read-only backup volume is still reported as what it is.
+# take_lock NAME: 0 when taken, 1 when another run holds it. The lock is a kernel lock (flock)
+# on `.NAME.lock` in the backup volume, held on fd 8: it is taken in one step, it holds for
+# every container that mounts the volume, and it ends with the process that holds it, so there
+# is no stale lock to judge or to take over. The file itself stays.
+# On a volume where the file cannot be made (read-only, or no room for a name) the run goes on
+# without a lock, so that it fails with the volume's own reason.
+LOCK_HELD=0
 take_lock() {
-  LOCK_DIR="${TMPDIR:-/tmp}/c8-$1.lock"
-  _try=0
-  while [ "$_try" -lt 3 ]; do
-    if mkdir "$LOCK_DIR" 2>/dev/null; then
-      printf '%s\n' "$$" >"$LOCK_DIR/pid" 2>/dev/null || true
-      return 0
-    fi
-    _pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
-    if [ -z "$_pid" ]; then
-      # Just being taken by another run, or left without a pid: look again in a moment.
-      sleep 1
-      _pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
-    fi
-    if is_whole_number "$_pid" && [ -r "/proc/$_pid/cmdline" ] && tr '\0' ' ' <"/proc/$_pid/cmdline" | grep -q -F "$2"; then
-      LOCK_DIR=""
-      return 1
-    fi
-    rm -rf "$LOCK_DIR"
-    _try=$((_try + 1))
-  done
-  LOCK_DIR=""
+  _lock="$BACKUP_DIR/.$1.lock"
+  if [ ! -e "$_lock" ]; then
+    { : >>"$_lock"; } 2>/dev/null || true
+  fi
+  [ -e "$_lock" ] || return 0
+  exec 8<"$_lock"
+  if flock -n 8; then
+    LOCK_HELD=1
+    return 0
+  fi
+  exec 8<&-
   return 1
 }
 
 release_lock() {
-  if [ -n "${LOCK_DIR:-}" ]; then
-    rm -rf "$LOCK_DIR" 2>/dev/null || true
-    LOCK_DIR=""
+  if [ "$LOCK_HELD" = "1" ]; then
+    exec 8<&-
+    LOCK_HELD=0
   fi
+}
+
+# remove_dead_work_dirs PREFIX: working folders in the container's /tmp, named
+# PREFIX.<pid>.<random>, whose process is gone.
+remove_dead_work_dirs() {
+  for _dir in "${TMPDIR:-/tmp}/$1".*; do
+    [ -d "$_dir" ] || continue
+    _rest="${_dir##*/"$1".}"
+    _pid="${_rest%%.*}"
+    if is_whole_number "$_pid" && kill -0 "$_pid" 2>/dev/null; then
+      continue
+    fi
+    rm -rf "$_dir" 2>/dev/null || true
+  done
+}
+
+# wait_out_second EPOCH: returns once the clock has left that second (at most about 2 s), so
+# that the next run's files, named by the second, cannot collide with this run's.
+wait_out_second() {
+  _waited=0
+  while [ "$(now_epoch)" -le "$1" ] && [ "$_waited" -lt 10 ]; do
+    pause 0.2
+    _waited=$((_waited + 1))
+  done
 }

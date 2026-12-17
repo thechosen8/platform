@@ -27,7 +27,6 @@ WORK_DIR=""
 STAGE_DIR=""
 TMP_DUMP=""
 TMP_MANIFEST=""
-LOCK_DIR=""
 
 remove_temp_files() {
   if [ "$SNAP_FD_OPEN" = "1" ]; then
@@ -90,22 +89,27 @@ trap '' PIPE
 use_password || fail missing_POSTGRES_PASSWORD
 start_time_limit || fail invalid_BACKUP_TIMEOUT_SECONDS
 
-if ! take_lock backup backup.sh; then
-  fail backup_already_running
+[ -d "$BACKUP_DIR" ] || mkdir -p "$BACKUP_DIR" 2>/dev/null || fail backup_dir_missing
+
+if ! take_lock backup; then
+  # A refusal is not a failed backup: the run that holds the lock reports its own outcome, so
+  # nothing is recorded here.
+  FAILING=1
+  trap - EXIT INT TERM
+  log_line error backup_failed error backup_already_running >&9 || true
+  exit 1
 fi
 
-# What an earlier run that was killed left behind. Only one backup runs at a time (the lock), so
-# every hidden backup file here is stale.
-rm -rf "${TMPDIR:-/tmp}"/c8-backup.work.* 2>/dev/null || true
+# What an earlier run that was killed left behind. Only one backup runs at a time on this volume,
+# from whichever container (the lock), so every hidden backup file here is stale.
+remove_dead_work_dirs c8-backup.work
 if [ -d "$BACKUP_DIR" ]; then
   rm -rf "$BACKUP_DIR"/.snap.* "$BACKUP_DIR"/.offsite.* 2>/dev/null || true
   rm -f "$BACKUP_DIR"/.$STEM_GLOB.dump.tmp "$BACKUP_DIR"/.$STEM_GLOB.json.tmp \
     "$BACKUP_DIR"/.$STEM_GLOB.dump.age "$BACKUP_DIR"/.backup-error.json.tmp 2>/dev/null || true
-else
-  mkdir -p "$BACKUP_DIR" 2>/dev/null || fail backup_dir_missing
 fi
 
-WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/c8-backup.work.XXXXXX") || fail work_dir_failed
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/c8-backup.work.$$.XXXXXX") || fail work_dir_failed
 SNAP_FIFO="$WORK_DIR/in"
 SNAP_OUT="$WORK_DIR/out"
 SNAP_ERR="$WORK_DIR/snapshot.err"
@@ -215,25 +219,23 @@ SNAP_FD_OPEN=0
 wait "$SNAP_PID" 2>/dev/null || true
 SNAP_PID=""
 
-SIZE_BYTES=$(wc -c <"$TMP_DUMP" | tr -d ' ') || fail dump_unreadable
+SIZE_BYTES=$({ wc -c <"$TMP_DUMP"; } 2>/dev/null | tr -d ' ') || fail dump_unreadable
 if ! is_whole_number "$SIZE_BYTES" || [ "$SIZE_BYTES" -le 0 ]; then
   fail empty_dump_file
 fi
-# The dump's table of contents must read back: a truncated file does not pass.
+# The dump's header and table of contents must read back. This catches a file that is not a
+# dump or whose start is damaged; it does not notice a dump cut off in its data. That the data
+# is whole rests on pg_dump's exit status above, and is proven by the restore drill.
 rc=0
 run_limited pg_restore --list "$TMP_DUMP" >/dev/null 2>"$TOOL_ERR" || rc=$?
 [ "$rc" = "0" ] || fail "$(time_or dump_unreadable "$rc")"
-SHA256=$(sha256sum "$TMP_DUMP" | awk '{print $1}') || fail checksum_failed
+SHA256=$({ sha256sum "$TMP_DUMP"; } 2>/dev/null | awk '{print $1}') || fail checksum_failed
 case "$SHA256" in
   *[!0-9a-f]* | '') fail checksum_failed ;;
 esac
 
-# A weekly generation is the scheduled backup of a Sunday (UTC); a run by hand is always daily.
-TAKEN_DAY="${STEM%%T*}"
-GENERATION="daily"
-if [ "${BACKUP_SCHEDULED:-}" = "1" ] && [ "$(date -u -d "$TAKEN_DAY 00:00:00" +%u 2>/dev/null || true)" = "7" ]; then
-  GENERATION="weekly"
-fi
+# A backup taken on a Sunday (UTC) is the weekly generation, whoever started it.
+GENERATION=$(generation_for "${STEM%%T*}")
 
 # write_manifest OFFSITE_JSON: the manifest under its hidden name, then moved into place.
 write_manifest() {
@@ -281,11 +283,13 @@ remove_backup() {
 }
 
 prune() {
-  # One generation per day: the newest backup of each day counts, for the newest 7 days that
-  # have a daily and the newest 4 that have a weekly. The rest of the readable backups go.
+  # One generation per day: the newest whole backup of each day counts. Kept are the newest 7
+  # days that have a daily (Monday to Saturday) and the newest 4 that have a weekly (Sundays).
+  # The rest of the whole backups go. A manifest whose dump is missing is no backup: it holds
+  # no place here and goes with the unreadable files below.
   _listing=""
   for _stem in $(manifest_stems); do
-    if manifest_valid "$_stem"; then
+    if whole_backup "$_stem"; then
       _gen=$(jq -r '.generation' "$BACKUP_DIR/$_stem.json" 2>/dev/null || true)
       _listing="${_listing}${_stem} ${_gen}
 "
@@ -310,7 +314,7 @@ prune() {
     _name="${_path##*/}"
     _stem="${_name%.*}"
     is_stem "$_stem" || continue
-    if [ -f "$BACKUP_DIR/$_stem.json" ] && manifest_valid "$_stem"; then
+    if whole_backup "$_stem"; then
       continue
     fi
     rm -f "$_path" 2>/dev/null || true
@@ -392,11 +396,7 @@ rm -f "$BACKUP_DIR/backup-error.json" 2>/dev/null || true
 
 # The next backup's transaction must start in a later second, or its files would have this name.
 TAKEN_EPOCH=$(date -u -d "$(printf '%s' "$TAKEN_AT" | sed 's/T/ /; s/Z$//')" +%s 2>/dev/null || now_epoch)
-_waited=0
-while [ "$(now_epoch)" -le "$TAKEN_EPOCH" ] && [ "$_waited" -lt 10 ]; do
-  pause 0.2
-  _waited=$((_waited + 1))
-done
+wait_out_second "$TAKEN_EPOCH"
 
 DONE=1
 trap - EXIT INT TERM
