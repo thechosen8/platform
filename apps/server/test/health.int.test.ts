@@ -10,6 +10,20 @@ function selectedRuntimes(): readonly RuntimeName[] {
   return ['node', 'bun'];
 }
 
+function extractUrlSecrets(urlStr: string | undefined): string[] {
+  if (!urlStr) return [];
+  const secrets: string[] = [urlStr];
+  try {
+    const parsed = new URL(urlStr);
+    if (parsed.password) secrets.push(decodeURIComponent(parsed.password));
+  } catch {
+    // Ignore malformed URLs in test helper.
+  }
+  return secrets.filter((s) => s.length > 0);
+}
+
+const hasRealServices = Boolean(process.env.DATABASE_URL && process.env.REDIS_URL);
+
 describe('GET /api/health (subprocess integration)', () => {
   const running: SpawnedServer[] = [];
 
@@ -23,39 +37,48 @@ describe('GET /api/health (subprocess integration)', () => {
   });
 
   for (const runtime of selectedRuntimes()) {
-    it(`answers 200 with runtime="${runtime}" and leaks no secrets`, async () => {
-      const dbSecret = 'db-secret-fixture-98765';
-      const redisSecret = 'redis-secret-fixture-54321';
+    it.skipIf(!hasRealServices)(
+      `answers 200 with runtime="${runtime}", both checks ok, and leaks no secrets`,
+      async () => {
+        const secrets = [
+          ...extractUrlSecrets(process.env.DATABASE_URL),
+          ...extractUrlSecrets(process.env.REDIS_URL),
+        ];
 
-      const server = await spawnServer({
-        runtime,
-        env: {
-          DATABASE_URL: `postgres://postgres:${dbSecret}@127.0.0.1:5432/chosen8_test`,
-          REDIS_URL: `redis://:${redisSecret}@127.0.0.1:6379`,
-        },
-      });
-      running.push(server);
+        const server = await spawnServer({ runtime });
+        running.push(server);
 
-      const res = await fetch(`${server.url}/api/health`);
-      expect(res.status).toBe(200);
+        const res = await fetch(`${server.url}/api/health`);
+        expect(res.status).toBe(200);
 
-      const rawText = await res.text();
-      expect(rawText).not.toContain(dbSecret);
-      expect(rawText).not.toContain(redisSecret);
+        const rawText = await res.text();
+        const combinedOutput = `${rawText}\n${server.getStdout()}\n${server.getStderr()}`;
+        for (const secret of secrets) {
+          expect(combinedOutput).not.toContain(secret);
+        }
 
-      const body = JSON.parse(rawText) as {
-        status: string;
-        runtime: string;
-        version: string;
-      };
-      expect(body.status).toBe('ok');
-      expect(body.runtime).toBe(runtime);
-      expect(typeof body.version).toBe('string');
-      expect(body.version.length).toBeGreaterThan(0);
+        const body = JSON.parse(rawText) as {
+          status: string;
+          runtime: string;
+          version: string;
+          checks: {
+            database: { ok: boolean; latencyMs: number };
+            cache: { ok: boolean; latencyMs: number };
+          };
+        };
 
-      // Verify stop() leaves nothing listening on the port.
-      await server.stop();
-      await expect(fetch(`${server.url}/api/health`)).rejects.toThrow();
-    });
+        expect(body.status).toBe('ok');
+        expect(body.runtime).toBe(runtime);
+        expect(typeof body.version).toBe('string');
+        expect(body.version.length).toBeGreaterThan(0);
+        expect(body.checks.database.ok).toBe(true);
+        expect(body.checks.cache.ok).toBe(true);
+
+        // Verify stop() leaves nothing listening on the port.
+        await server.stop();
+        await expect(fetch(`${server.url}/api/health`)).rejects.toThrow();
+      },
+      15_000,
+    );
   }
 });
