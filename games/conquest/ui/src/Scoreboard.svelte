@@ -1,7 +1,7 @@
 <script lang="ts">
-  import Sigil from '../game/Sigil.svelte';
-  import { guild, ordinal } from '../game/guilds.ts';
-  import type { ScoreRow } from '../game/session.svelte.ts';
+  import Sigil from './Sigil.svelte';
+  import { guild, ordinal } from './guilds.ts';
+  import type { ScoreRow } from './types.ts';
 
   interface Props {
     rows: ScoreRow[];
