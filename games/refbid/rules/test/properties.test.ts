@@ -2,6 +2,7 @@
 // both variants, every seat count and a set of team tables. The kit plays whole matches through the
 // real match host with the registry's bots. This file replaces refbid's own general checks.
 // It runs unchanged under Vitest on Node and under `bun test`.
+import { createRng, deriveSeed } from '@chosen8/engine';
 import type { GameEntry } from '@chosen8/engine';
 import { PROPERTIES, messagesFor, playMatch, runGameProperties } from '@chosen8/engine-testkit';
 import type { KitConfig, Script } from '@chosen8/engine-testkit';
@@ -33,11 +34,40 @@ describe('refbid under the property kit', () => {
   for (const property of PROPERTIES) {
     it(`${property}: holds for both variants, 2 to 8 seats and teams`, async () => {
       const report = await runGameProperties(entry, refbidTesting, { ...config, only: [property] });
+      if (report.replay !== null) return;   // a reproduce line narrowed the run to one case
+      // Nothing passes by checking nothing: every match was looked at, with hidden variants to compare.
       expect(report.checked[property]).toBe(config.tables.length * config.matches!);
       if (property === 'nonInterference') expect(report.variants).toBeGreaterThan(1000);
       if (property === 'publicSeed') expect(report.publicParts).toBeGreaterThan(0);
     }, 60_000);
   }
+});
+
+describe('what refbid adds to the kit\'s properties', () => {
+  it('every table plays to the game\'s own end in exactly maxSteps steps', () => {
+    for (const table of config.tables) {
+      const run = playMatch(entry, { table, seed: SEED_B });
+      expect(run.end.how).toBe('finished');
+      if (run.end.how !== 'finished') continue;
+      expect(run.end.result.end).toBe('complete');
+      expect(run.end.result.outcome.reason).toBe('complete');
+      expect(run.end.result.step).toBe(refbid.maxSteps({ seats: run.config.seats, options: run.config.options }));
+      expect(run.end.result.facts).toHaveLength(table.teams.length);
+    }
+  });
+
+  it('draws nothing in a step: the result does not depend on the step\'s random source', () => {
+    for (const table of [refbidTable('sealed', 3), refbidTable('sequential', 3)]) {
+      const run = playMatch(entry, { table, seed: SEED_A });
+      run.steps.forEach((record, index) => {
+        const moves = record.batch.map(({ seat, action }) => ({ seat, action }));
+        const one = refbid.resolve(run.states[index]!, moves, createRng(deriveSeed(SEED_A, 3, record.step)));
+        const two = refbid.resolve(run.states[index]!, moves, createRng(deriveSeed(SEED_B, 3, record.step)));
+        expect(two).toEqual(one);
+        expect(one.state).toEqual(run.states[index + 1]);
+      });
+    }
+  });
 });
 
 describe('refbid under the match host, with a seat played by a script', () => {
