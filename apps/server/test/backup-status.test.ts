@@ -146,6 +146,36 @@ describe('readBackupStatus() (T045, data-model.md BackupStatus)', () => {
       expect(readBackupStatus(dir, () => MORNING)).toMatchObject({ state: 'failing', lastBackupAt: TAKEN_AT });
     });
 
+    it('counts an off-server copy only with the time it was made: any other copiedAt is no copy', () => {
+      for (const copiedAt of ['yes', '', 'tomorrow', true, 1766023204, null]) {
+        const dir = makeTempDir();
+        writeBackup(dir, TAKEN_AT, { manifest: { offsite: { target: 'made-up-bucket', copiedAt } } });
+        writeDrill(dir, DRILL_AT);
+        expect(readBackupStatus(dir, () => MORNING), `copiedAt ${JSON.stringify(copiedAt)}`).toMatchObject({ state: 'failing', lastBackupAt: TAKEN_AT });
+      }
+    });
+
+    it('reports a whole backup as lastBackupAt whether or not it was copied off the server', () => {
+      // The newest cannot be read, the one before it was never copied, the oldest was: the last
+      // backup there is on the volume is the one in the middle, and its age is what is shown.
+      const dir = makeTempDir();
+      const copied = '2026-12-16T02:00:11Z';
+      const notCopied = '2026-12-17T02:00:09Z';
+      writeBackup(dir, copied);
+      writeBackup(dir, notCopied, { manifest: { offsite: { target: 'made-up-bucket', copiedAt: null, error: 'offsite_copy_failed' } } });
+      writeFileSync(join(dir, `${stemOf(TAKEN_AT)}.json`), 'not json');
+      writeDrill(dir, DRILL_AT);
+      expect(readBackupStatus(dir, () => MORNING)).toMatchObject({ state: 'failing', lastBackupAt: notCopied });
+
+      // And without the unreadable one: the newest backup, without a copy and without `offsite` at all.
+      for (const offsite of [null, undefined, { target: 'made-up-bucket', copiedAt: null }]) {
+        const other = makeTempDir();
+        writeBackup(other, copied);
+        writeBackup(other, notCopied, { manifest: { offsite } });
+        expect(readBackupStatus(other, () => MORNING), `offsite ${JSON.stringify(offsite)}`).toMatchObject({ state: 'failing', lastBackupAt: notCopied });
+      }
+    });
+
     it('ignores a JSON file that is not named like a manifest, even one with a later takenAt', () => {
       const dir = makeTempDir();
       writeFileSync(join(dir, 'foo.json'), JSON.stringify({ takenAt: '2031-01-01T00:00:00Z', file: 'foo.dump', sha256: VALID_SHA, offsite: null }));
