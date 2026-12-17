@@ -65,9 +65,17 @@ Listed in `deploy/.env.example`. Missing required values stop the service at sta
 | `ROOM_TOOL_GAMES` | server | no | Only the exact value `1` lets a room be made for a game registered for tools, such as the reference game (004 research R15); any other value is off. The development overlay and the tests set it; `deploy/compose.yaml` does not pass it on, so the production stack cannot switch it on. |
 | `NODE_ID` | server | no | This process among the servers: a segment of the match socket's path and the value of the room directory (004). `a` by default; 1 to 16 lower-case letters and digits. |
 | `TERMS_VERSION`, `PRIVACY_VERSION` | server | no | Version labels recorded with each acceptance; `draft-1` by default. Change one whenever its text changes. |
-| `BACKUP_TIME_UTC` | backup | no | `02:00` by default. |
-| `BACKUP_OFFSITE_CMD` | backup | no | Command that copies a file off the server; empty means no off-server copy and `backup.state` reports `failing` once a backup exists (FR-027). |
-| `BACKUP_ENCRYPTION_RECIPIENT` | backup | when `BACKUP_OFFSITE_CMD` is set | Public key used to encrypt off-server copies. |
+| `BACKUP_TIME_UTC` | backup | no | `02:00` by default; `HH:MM` with two digits each, anything else and the service refuses to start. The scheduled backup runs once this time has passed and the day (UTC) has no whole backup taken at or after it. |
+| `BACKUP_TIMEOUT_SECONDS` | backup | no | `7200` by default. The longest one backup, one drill or one restore by hand may take; past it the run ends with `time_limit_exceeded`. |
+| `BACKUP_RETRY_SECONDS` | backup | no | `3600` by default. Wait before a failed scheduled backup, or a drill that did not pass, is tried again. Not in `compose.yaml` or `.env.example`. |
+| `BACKUP_OFFSITE_CMD` | backup | no | Command that copies a file off the server, called once per file as `sh -c "$BACKUP_OFFSITE_CMD" backup-offsite <path>` (the path is `$1`; its file name, `<stem>.dump.age` then `<stem>.json.age`, is the one to keep). Exit 0 means copied; output is discarded; it runs in the backup container as `postgres`. Empty means no off-server copy and `backup.state` reports `failing` once a backup exists (FR-027). |
+| `BACKUP_OFFSITE_TARGET` | backup | no | `offsite` by default. A label written to the manifest's `offsite.target`: 1 to 64 letters, digits, `.`, `-` or `_`. Never an address. |
+| `BACKUP_ENCRYPTION_RECIPIENT` | backup | when `BACKUP_OFFSITE_CMD` is set | An `age` recipient (public key) used to encrypt off-server copies. |
+| `BACKUP_DIR` | backup, server | no | `/backups` by default; mounted read-only in the server, which reads the backup status from it. |
+| `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGCONNECT_TIMEOUT` | backup | no | `postgres`, `5432`, `postgres`, `chosen8`, `10` seconds. |
+| `HEARTBEAT_FILE` | backup | no | `/tmp/backup-heartbeat` by default; written at least every 30 s while idle and every 5 s during a backup or drill. The container's health check reads it. |
+
+Test-only settings read by `deploy/backup/schedule.sh`, never in `compose.yaml`: `SCHEDULE_TICK_SECONDS` (the nightly stack sets 86400 so its scheduler stays idle), `BACKUP_SCRIPT_DIR` and `SCHEDULE_RULES_ONLY`.
 
 ## 3. Runtime adapter (server code)
 
@@ -109,3 +117,12 @@ Deployment (operator, from `deploy/`):
 | `docker compose exec backup /backup/list.sh` | List backups with date, size and checksum status. |
 | `docker compose exec backup /backup/restore.sh <takenAt> <target-db> [--force]` | Restore a backup; refuses a non-empty target without `--force`. |
 | `docker compose exec backup /backup/drill.sh` | Run the restore drill now. |
+
+Backup commands (as built in wave 6, PR #29):
+
+- Every script prints JSON lines. A failure prints `backup_failed`, `drill_failed` or `restore_failed` with an `error` reason: `database_auth_failed`, `database_unreachable`, `database_connection_lost`, `no_space_left`, `read_only_volume`, `time_limit_exceeded`, `interrupted` (exit 130 or 143), `target_not_empty` (with `objects`), `target_unreachable`, `manifest_invalid`, `checksum_mismatch`, `row_count_mismatch`, `offsite_copy_failed`.
+- One run of each kind at a time, held by a kernel lock (`flock`) on `.backup.lock`, `.drill.lock` or `.restore.lock` in the volume; the lock ends with its process, so there is never a stale lock. A refused run prints `backup_already_running`, `drill_already_running` or `restore_already_running`, exits 1 and records nothing.
+- `restore.sh` counts a target as not empty when it holds any relation, function, type or further schema outside the system schemas, and then refuses without `--force`.
+- `list.sh` shows each backup's status (`OK`, `UNREADABLE`, `NO_MANIFEST`) and off-server state (`none`, `failed`, or the copy's time).
+- The drill restores into a scratch database named `restore_drill_<14 digits of its start>_<pid>` and drops only databases so named.
+- The scheduler takes the daily backup by the rule of `BACKUP_TIME_UTC`; a pending retry runs once its wait is over, whatever the time of day. A drill is due whenever a whole backup exists and the latest drill result is missing, unreadable, failed or older than 7 days, and on a Sunday once that day's backup exists; after a drill that did not pass, the next waits `BACKUP_RETRY_SECONDS` (`drill_retry_scheduled`). Its reasons are in [research.md](../research.md) R8.
