@@ -32,11 +32,10 @@ export interface AuthRoutesOptions {
   readonly signUp: SignUpRules;
   readonly log: (line: string) => void;
   /**
-   * Told after a request has ended sessions: the account's (its id), or any account's (null, a
-   * password reset, whose account is not known here). Live play closes the match sockets of the
-   * sessions that ended (004, review of PR #48, finding 2).
+   * Told after a request has ended sessions of an account. Live play closes the match sockets of
+   * the sessions that ended (004, review of PR #48, finding 2).
    */
-  readonly sessionsEnded?: ((userId: string | null) => void) | undefined;
+  readonly sessionsEnded?: ((userId: string) => void) | undefined;
 }
 
 /** The library's routes this file puts a limit in front of, below the base path. */
@@ -129,7 +128,7 @@ const OWN_ADDRESS_REFUSALS: Readonly<Record<OwnAddressRefusal, ErrorCode>> = {
 export function authRoutes(options: AuthRoutesOptions) {
   const { auth, db, rateLimiter, signUp, log } = options;
   /** Tells live play that sessions ended; a hook that throws changes no answer. */
-  const ended = (userId: string | null): void => {
+  const ended = (userId: string): void => {
     try {
       options.sessionsEnded?.(userId);
     } catch {
@@ -298,8 +297,11 @@ export function authRoutes(options: AuthRoutesOptions) {
         // where it would stand in an address.
         const body = await jsonObject(request);
         if (body === null) return errorResponse(c, 'BAD_REQUEST');
+        // The link names its account; read before the library uses it up, so that only that
+        // account's match sockets are looked at afterwards (review of PR #48, round 2, finding 2).
+        const account = await auth.resetLinkAccount(body['token']);
         const response = await auth.handler(rebuilt(request, { token: body['token'], newPassword: body['newPassword'] }));
-        if (response.status === 200) ended(null);
+        if (response.status === 200 && account !== null) ended(account);
         return withErrorBody(response);
       }
 

@@ -55,6 +55,7 @@ function fakeQueries(persistence: FakePersistence, counts: { basics: number }, n
     access: () => Promise.reject(new Error('not used')),
     handleOf: () => Promise.reject(new Error('not used')),
     sessionEndsAt: () => Promise.reject(new Error('not used')),
+    sessionsEndAt: () => Promise.reject(new Error('not used')),
     async basics(matchId) {
       counts.basics += 1;
       await new Promise((resolve) => setImmediate(resolve));

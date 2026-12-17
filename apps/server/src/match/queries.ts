@@ -56,6 +56,17 @@ export interface RoomQueries {
    * session no longer exists (signed out, revoked, its account gone).
    */
   sessionEndsAt(sessionId: string): Promise<number | null>;
+  /**
+   * `sessionEndsAt` for several sessions in one query: the sessions that still exist, by id. One
+   * that is not in the map no longer exists (review of PR #48, round 2, finding 2).
+   */
+  sessionsEndAt(sessionIds: readonly string[]): Promise<Map<string, number>>;
+}
+
+/** When a session row stops signing anyone in: its expiry, and for an account 30 days after its last use. */
+function endOf(row: { expiresAt: Date; updatedAt: Date; isAnonymous: boolean | null }): number {
+  const expires = row.expiresAt.getTime();
+  return row.isAnonymous === true ? expires : Math.min(expires, row.updatedAt.getTime() + ACCOUNT_SESSION_IDLE_MS);
 }
 
 export function createRoomQueries(db: Database): RoomQueries {
@@ -192,9 +203,19 @@ export function createRoomQueries(db: Database): RoomQueries {
         .from(sessionTable)
         .innerJoin(userTable, eq(userTable.id, sessionTable.userId))
         .where(eq(sessionTable.id, sessionId));
-      if (row === undefined) return null;
-      const expires = row.expiresAt.getTime();
-      return row.isAnonymous === true ? expires : Math.min(expires, row.updatedAt.getTime() + ACCOUNT_SESSION_IDLE_MS);
+      return row === undefined ? null : endOf(row);
+    },
+
+    async sessionsEndAt(sessionIds) {
+      const ends = new Map<string, number>();
+      if (sessionIds.length === 0) return ends;
+      const rows = await db
+        .select({ id: sessionTable.id, expiresAt: sessionTable.expiresAt, updatedAt: sessionTable.updatedAt, isAnonymous: userTable.isAnonymous })
+        .from(sessionTable)
+        .innerJoin(userTable, eq(userTable.id, sessionTable.userId))
+        .where(inArray(sessionTable.id, [...sessionIds]));
+      for (const row of rows) ends.set(row.id, endOf(row));
+      return ends;
     },
   };
 }

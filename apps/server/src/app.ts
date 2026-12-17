@@ -52,8 +52,13 @@ export function createApp(options: AppOptions) {
   const lastSeen = createLastSeenTracker({ db, now: options.accounts.now });
   const live = options.live;
   // The match sockets of this process: 003's routes tell it when sessions end (004, review of PR #48, finding 2).
-  const open = live === undefined ? undefined : new OpenSockets({ lookup: (sessionId) => live.queries.sessionEndsAt(sessionId), now: live.now, log });
-  const sessionsEnded = open === undefined ? undefined : (userId: string | null) => void open.sessionsEnded(userId);
+  const open = live === undefined ? undefined : new OpenSockets({
+          lookup: (sessionId) => live.queries.sessionEndsAt(sessionId),
+          lookupMany: (sessionIds) => live.queries.sessionsEndAt(sessionIds),
+          now: live.now,
+          log,
+        });
+  const sessionsEnded = open === undefined ? undefined : (userId: string) => void open.sessionsEnded(userId);
 
   const app = new Hono<AppEnv>();
 
@@ -95,7 +100,7 @@ export function createApp(options: AppOptions) {
     .use('/api/*', originGuard(allowedOrigins))
     .use('/api/*', sessionMiddleware({ auth, db, libraryPathPrefix: `${AUTH_BASE_PATH}/`, lastSeen, log }))
     .route(AUTH_BASE_PATH, authRoutes({ auth, db, rateLimiter, signUp, log, sessionsEnded }))
-    .route('/api/me', meRoutes({ db, auth, rateLimiter, signUp, log }))
+    .route('/api/me', meRoutes({ db, auth, rateLimiter, signUp, log, sessionsEnded }))
     .route('/api', publicRoutes({ db, rateLimiter, log }))
     .route('/api/rooms', roomRoutes(options.live, log))
     .route('/api/matches', matchRoutes(options.live, log, open))

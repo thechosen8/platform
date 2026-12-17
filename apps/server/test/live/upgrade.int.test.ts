@@ -4,7 +4,7 @@ import { MAX_FRAME_BYTES, SUBPROTOCOL, TICKET_SUBPROTOCOL_PREFIX, type ConnectRe
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ticketKey } from '../../src/match/tickets.ts';
 import { ScriptedClient } from './client.ts';
-import { freshAddress } from '../helpers/accounts-server.ts';
+import { freshAddress, freshEmail, freshHandle, PASSWORD, SESSION_COOKIE, TERMS } from '../helpers/accounts-server.ts';
 import { OTHER_CLIENT_ORIGIN, selectedRuntimes, skipLiveTests, startLiveServer, type LiveServer, type Player } from './server.ts';
 
 // T012: the socket's upgrade and its frame rules (contracts/realtime-protocol.md section 2;
@@ -305,6 +305,49 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('the match socket on %s 
     expect(kept.closeCode).toBeNull();
     kept.close();
     await kept.closed;
+  });
+
+  it('closes a guest\'s socket with 1008 when the guest upgrades, and the new session connects again', async () => {
+    // Review of PR #48, round 2, finding 1.
+    const guest = await server.player();
+    const client = await ScriptedClient.open(server, guest, matchId);
+    issued.push(client.ticket);
+    await client.waitFor('lobby.state');
+    const upgraded = await server.accounts.request('/api/me/upgrade', {
+      method: 'POST',
+      headers: { origin: server.webOrigin, cookie: guest.cookie, 'x-forwarded-for': guest.address },
+      body: { email: freshEmail('upgraded'), password: PASSWORD, handle: freshHandle(), ...TERMS, ageConfirmed: true },
+    });
+    expect(upgraded.status, await upgraded.clone().text()).toBe(200);
+    expect((await client.closed).code).toBe(1008);
+    // A request with the cookie gets the new session as a cookie only.
+    const cookie = upgraded.headers.getSetCookie().find((line) => line.startsWith(`${SESSION_COOKIE}=`))?.split(';')[0] ?? '';
+    expect(cookie.length).toBeGreaterThan(SESSION_COOKIE.length + 1);
+    expect(cookie).not.toBe(guest.cookie);
+    const account: Player = { ...guest, cookie };
+    const back = await ScriptedClient.open(server, account, matchId);
+    issued.push(back.ticket);
+    expect((await back.waitFor('lobby.state')).d.you.userId).toBe(guest.userId);
+    back.close();
+    await back.closed;
+  });
+
+  it('closes the sockets of the account whose password was reset with 1008, and only those', async () => {
+    // Review of PR #48, round 2, finding 2.
+    const [reset, bystander] = [await accountPlayer(), await accountPlayer()];
+    const resetClient = await ScriptedClient.open(server, reset, matchId);
+    const bystanderClient = await ScriptedClient.open(server, bystander, matchId);
+    issued.push(resetClient.ticket, bystanderClient.ticket);
+    await Promise.all([resetClient.waitFor('lobby.state'), bystanderClient.waitFor('lobby.state')]);
+    expect((await server.accounts.askReset(reset.email)).status).toBe(200);
+    const token = await server.accounts.resetToken(reset.email);
+    const done = await server.accounts.post('/api/auth/reset-password', { token, newPassword: 'fixture-password-2' }, undefined, { 'x-forwarded-for': freshAddress() });
+    expect(done.status).toBe(200);
+    expect((await resetClient.closed).code).toBe(1008);
+    expect((await bystanderClient.request('ping', { t0: 1 })).t).toBe('pong');
+    expect(bystanderClient.closeCode).toBeNull();
+    bystanderClient.close();
+    await bystanderClient.closed;
   });
 
   it('never writes a ticket to its output', () => {

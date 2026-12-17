@@ -24,9 +24,10 @@
 // - The room's messages are sent as they come. A spectator's socket whose unsent data passes 1 MB
 //   is closed with 1013 (FR-020); a player's is T037's.
 // - A socket lives no longer than the session its ticket was issued to (review of PR #48, finding
-//   2). When 003's routes end sessions (sign-out, signing other devices out, a password change or
-//   reset) they tell `OpenSockets`, which closes the sockets of every session that is gone with
-//   1008. A command that comes after the session's end, as it stood at `connect`, has the session
+//   2). When 003's routes end sessions of an account (sign-out, signing other devices out, a
+//   password change or reset, a guest's upgrade) they tell `OpenSockets`, which reads that
+//   account's sessions with a socket again in one query and closes those of the sessions that are
+//   gone with 1008. A command that comes after the session's end, as it stood at `connect`, has the session
 //   read again first: still there, it goes on; gone or expired, the socket is closed with 1008.
 //   Ending sessions on other nodes is T048's.
 
@@ -63,6 +64,8 @@ const LOGGED_MATCH_ID_MAX = 64;
 
 /** When a session stops signing anyone in, in epoch milliseconds, or null when it is gone. */
 export type SessionLookup = (sessionId: string) => Promise<number | null>;
+/** The same for several sessions in one read: the ones that still exist, by id. */
+export type SessionsLookup = (sessionIds: readonly string[]) => Promise<Map<string, number>>;
 
 /** What a session needs of its socket. The adapter's `WSContext` gives it; tests give a fake. */
 export interface SocketLike {
@@ -378,11 +381,18 @@ interface Slot {
 export class OpenSockets {
   readonly #slots = new Set<Slot>();
   readonly #lookup: SessionLookup;
+  readonly #lookupMany: SessionsLookup;
   readonly #now: () => number;
   readonly #log: (line: string) => void;
 
-  constructor(options: { readonly lookup: SessionLookup; readonly now?: (() => number) | undefined; readonly log: (line: string) => void }) {
+  constructor(options: {
+    readonly lookup: SessionLookup;
+    readonly lookupMany: SessionsLookup;
+    readonly now?: (() => number) | undefined;
+    readonly log: (line: string) => void;
+  }) {
     this.#lookup = options.lookup;
+    this.#lookupMany = options.lookupMany;
     this.#now = options.now ?? Date.now;
     this.#log = options.log;
   }
@@ -428,42 +438,42 @@ export class OpenSockets {
   }
 
   /**
-   * Sessions of the account ended (null: of any account). Each of its sessions with a socket is
-   * read again, and the sockets of those that are gone or expired are closed with 1008. A session
-   * that cannot be read is left to its sockets' own check at their next command.
+   * Sessions of the account ended. Its sessions with a socket here are read again, all in one
+   * read, and the sockets of those that are gone or expired are closed with 1008. When they cannot
+   * be read, the sockets are left to their own check at their next command.
    */
-  async sessionsEnded(userId: string | null): Promise<void> {
+  async sessionsEnded(userId: string): Promise<void> {
     const bySession = new Map<string, Slot[]>();
     for (const slot of this.#slots) {
-      if (userId !== null && slot.userId !== userId) continue;
+      if (slot.userId !== userId) continue;
       const list = bySession.get(slot.sessionId) ?? [];
       list.push(slot);
       bySession.set(slot.sessionId, list);
     }
-    await Promise.all(
-      [...bySession].map(async ([sessionId, slots]) => {
-        let endsAt: number | null;
-        try {
-          endsAt = await this.#lookup(sessionId);
-        } catch {
-          try {
-            this.#log(JSON.stringify({ level: 'warn', msg: 'session_unreadable' }));
-          } catch {
-            // Nothing more to do: the sockets check again at their next command.
-          }
-          return;
+    if (bySession.size === 0) return;
+    let ends: Map<string, number>;
+    try {
+      ends = await this.#lookupMany([...bySession.keys()]);
+    } catch {
+      try {
+        this.#log(JSON.stringify({ level: 'warn', msg: 'session_unreadable' }));
+      } catch {
+        // Nothing more to do: the sockets check again at their next command.
+      }
+      return;
+    }
+    const now = this.#now();
+    for (const [sessionId, slots] of bySession) {
+      const endsAt = ends.get(sessionId);
+      for (const slot of slots) {
+        if (endsAt === undefined || endsAt <= now) {
+          slot.ended = true;
+          slot.session?.sessionEnded();
+        } else {
+          slot.session?.sessionStands(endsAt);
         }
-        const gone = endsAt === null || endsAt <= this.#now();
-        for (const slot of slots) {
-          if (gone) {
-            slot.ended = true;
-            slot.session?.sessionEnded();
-          } else if (endsAt !== null) {
-            slot.session?.sessionStands(endsAt);
-          }
-        }
-      }),
-    );
+      }
+    }
   }
 }
 

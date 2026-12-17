@@ -378,10 +378,18 @@ describe('a gateway session (T022)', () => {
 
 const GOOD = 'A'.repeat(43);
 
-function upgradeApp(options: { redeem?: (ticket: string, matchId: string) => Promise<TicketHolder | null>; obtain?: ObtainResult; lookup?: SessionLookup } = {}) {
+function upgradeApp(options: { redeem?: (ticket: string, matchId: string) => Promise<TicketHolder | null>; obtain?: ObtainResult; gone?: ReadonlySet<string> } = {}) {
   const redeemed: string[] = [];
   const lines: string[] = [];
-  const open = new OpenSockets({ lookup: options.lookup ?? (async () => SESSION_ENDS), now: () => T0, log: (line) => lines.push(line) });
+  const gone = options.gone ?? new Set<string>();
+  /** Every session read: one entry per single read, one array per batched read. */
+  const reads: Array<string | string[]> = [];
+  const lookup: SessionLookup = async (sessionId) => (reads.push(sessionId), gone.has(sessionId) ? null : SESSION_ENDS);
+  const lookupMany = async (sessionIds: readonly string[]) => {
+    reads.push([...sessionIds].sort());
+    return new Map(sessionIds.filter((id) => !gone.has(id)).map((id) => [id, SESSION_ENDS] as const));
+  };
+  const open = new OpenSockets({ lookup, lookupMany, now: () => T0, log: (line) => lines.push(line) });
   const upgrades: { events: WSEvents; protocol: string | undefined }[] = [];
   const room = new FakeRoom();
   const tickets: TicketStore = {
@@ -412,7 +420,7 @@ function upgradeApp(options: { redeem?: (ticket: string, matchId: string) => Pro
   const app = new Hono().get('/ws/m/:node/:matchId', handler);
   const ask = (headers: Record<string, string>, path = `/ws/m/a/${HOLDER.matchId}`) =>
     app.request(path, { headers: { upgrade: 'websocket', connection: 'Upgrade', ...headers } });
-  return { app, ask, redeemed, lines, upgrades, room, open };
+  return { app, ask, redeemed, lines, upgrades, room, open, reads };
 }
 
 /** A fake socket for an upgrade's events. */
@@ -494,34 +502,40 @@ describe('the upgrade (T022)', () => {
     expect((await ask()).status).toBe(200);
   });
 
-  it('closes the sockets of a session that ended with 1008 when told, and only those', async () => {
-    // Review of PR #48, finding 2.
+  it('closes the sockets of a session that ended with 1008 when told, reading the account\'s sessions in one query', async () => {
+    // Review of PR #48, finding 2, and round 2, finding 2.
     const gone = new Set<string>();
+    const SECOND = 'B'.repeat(43);
+    const OTHER = 'C'.repeat(43);
     const t = upgradeApp({
-      lookup: async (sessionId) => (gone.has(sessionId) ? null : SESSION_ENDS),
-      redeem: async (ticket) => ({ ...HOLDER, ...(ticket === GOOD ? {} : { sessionId: 'session-fixture-2' }) }),
+      gone,
+      redeem: async (ticket) =>
+        ticket === GOOD
+          ? HOLDER
+          : ticket === SECOND
+            ? { ...HOLDER, sessionId: 'session-fixture-2' }
+            : { ...HOLDER, userId: 'user-fixture-2', sessionId: 'session-fixture-3' },
     });
-    await t.ask(offer(SUBPROTOCOL, `${TICKET_SUBPROTOCOL_PREFIX}${GOOD}`));
-    await t.ask(offer(SUBPROTOCOL, `${TICKET_SUBPROTOCOL_PREFIX}${'B'.repeat(43)}`));
-    await t.ask(offer(SUBPROTOCOL, `${TICKET_SUBPROTOCOL_PREFIX}${GOOD}`));
-    const [first, second, third] = [fakeWs(), fakeWs(), fakeWs()];
-    t.upgrades[0]!.events.onOpen!(new Event('open'), first.ws);
-    t.upgrades[1]!.events.onOpen!(new Event('open'), second.ws);
+    for (const ticket of [GOOD, GOOD, SECOND, OTHER, GOOD]) await t.ask(offer(SUBPROTOCOL, `${TICKET_SUBPROTOCOL_PREFIX}${ticket}`));
+    const [first, again, second, other, late] = [fakeWs(), fakeWs(), fakeWs(), fakeWs(), fakeWs()];
+    for (const [index, ws] of [first, again, second, other].entries()) t.upgrades[index]!.events.onOpen!(new Event('open'), ws.ws);
     gone.add('session-fixture-1');
-    // Told about another account: nothing is read or closed.
+    // Told about another account: only its session is read, and it still stands.
     await t.open.sessionsEnded('user-fixture-2');
-    expect([first.state.closed, second.state.closed]).toEqual([undefined, undefined]);
+    expect(t.reads).toEqual([['session-fixture-3']]);
+    expect([first, again, second, other].map((ws) => ws.state.closed)).toEqual([undefined, undefined, undefined, undefined]);
+    // The account's two sessions are read in one query; the sockets of the gone one close.
     await t.open.sessionsEnded(HOLDER.userId);
-    expect([first.state.closed, second.state.closed]).toEqual([1008, undefined]);
-    // The third socket was not open yet when its session ended: it closes as it opens, without joining.
-    t.upgrades[2]!.events.onOpen!(new Event('open'), third.ws);
-    expect(third.state.closed).toBe(1008);
+    expect(t.reads).toEqual([['session-fixture-3'], ['session-fixture-1', 'session-fixture-2']]);
+    expect([first, again, second, other].map((ws) => ws.state.closed)).toEqual([1008, 1008, undefined, undefined]);
+    // The last socket was not open yet when its session ended: it closes as it opens, without joining.
+    t.upgrades[4]!.events.onOpen!(new Event('open'), late.ws);
+    expect(late.state.closed).toBe(1008);
     await flush();
-    expect(t.room.joined).toHaveLength(2);
-    // Told about any account (a password reset): every session with a socket is read again.
-    gone.add('session-fixture-2');
-    await t.open.sessionsEnded(null);
-    expect(second.state.closed).toBe(1008);
+    expect(t.room.joined).toHaveLength(4);
+    // An account with no socket here costs no query.
+    await t.open.sessionsEnded('user-fixture-9');
+    expect(t.reads).toHaveLength(2);
   });
 
   it('never logs a ticket', async () => {

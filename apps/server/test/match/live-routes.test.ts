@@ -180,7 +180,7 @@ describe('connect (findings 2 and 3)', () => {
   });
 
   it(`answers 429 with Retry-After to an identity that already has ${MAX_SOCKETS_PER_MATCH} sockets to the match`, async () => {
-    const open = new OpenSockets({ lookup: async () => T0 + 3_600_000, now: () => T0, log: () => undefined });
+    const open = new OpenSockets({ lookup: async () => T0 + 3_600_000, lookupMany: async () => new Map(), now: () => T0, log: () => undefined });
     const holder: TicketHolder = { userId: SESSION.userId, handle: 'fixture-one', matchId: MATCH, sessionId: SESSION.sessionId, sessionEndsAt: T0 + 3_600_000 };
     const t = setup({ open });
     for (let i = 0; i < MAX_SOCKETS_PER_MATCH - 1; i += 1) open.reserve(holder);
