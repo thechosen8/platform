@@ -24,7 +24,7 @@ jobs:
           docker build -t chosen8-web:0.1.0 -f apps/web/Dockerfile .
           docker build -t chosen8-worker:0.1.0 -f apps/worker/Dockerfile .
 
-      - name: Bring up stack on Bun and verify health through Caddy
+      - name: Bring up stack on Bun and verify health through Caddy on the internal network
         working-directory: deploy
         env:
           DOMAIN: ":80"
@@ -35,16 +35,21 @@ jobs:
           REDIS_URL: "redis://redis:6379"
         run: |
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          docker compose up -d --no-build --wait
-          docker compose ps
-          BODY=$(curl -fsS http://127.0.0.1/api/health)
+          cat > compose.ci-override.yaml <<'EOF'
+          services:
+            caddy:
+              ports: !reset []
+          EOF
+          docker compose -f compose.yaml -f compose.ci-override.yaml up -d --no-build --wait
+          docker compose -f compose.yaml -f compose.ci-override.yaml ps
+          BODY=$(docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy wget -qO- http://127.0.0.1/api/health)
           echo "Bun health: $BODY"
           echo "$BODY" | grep -q '"status":"ok"'
           echo "$BODY" | grep -q '"runtime":"bun"'
           echo "$BODY" | grep -q "\"version\":\"0.1.0+${SHORT_SHA}\""
-          curl -fsS http://127.0.0.1/ | grep -q 'CHOSEN8'
+          docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy wget -qO- http://127.0.0.1/ | grep -q 'CHOSEN8'
 
-      - name: Switch server runtime to Node and verify health through Caddy
+      - name: Switch server runtime to Node and verify health through Caddy on the internal network
         working-directory: deploy
         env:
           DOMAIN: ":80"
@@ -55,8 +60,8 @@ jobs:
           REDIS_URL: "redis://redis:6379"
         run: |
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          docker compose up -d --no-build --wait server
-          BODY=$(curl -fsS http://127.0.0.1/api/health)
+          docker compose -f compose.yaml -f compose.ci-override.yaml up -d --no-build --wait server
+          BODY=$(docker compose -f compose.yaml -f compose.ci-override.yaml exec -T caddy wget -qO- http://127.0.0.1/api/health)
           echo "Node health: $BODY"
           echo "$BODY" | grep -q '"status":"ok"'
           echo "$BODY" | grep -q '"runtime":"node"'
@@ -72,4 +77,6 @@ jobs:
           POSTGRES_PASSWORD: "ci_smoke_password_fixture"
           DATABASE_URL: "postgres://postgres:ci_smoke_password_fixture@postgres:5432/chosen8"
           REDIS_URL: "redis://redis:6379"
-        run: docker compose down -v --remove-orphans
+        run: |
+          docker compose -f compose.yaml -f compose.ci-override.yaml down -v --remove-orphans
+          rm -f compose.ci-override.yaml
