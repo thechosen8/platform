@@ -3,14 +3,13 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import { createApiClient } from '../src/index.ts';
 
 function recordingFetch(answer: () => Response) {
-  const calls: Array<{ url: string; method: string; headers: Headers; credentials: RequestCredentials | undefined }> = [];
+  const calls: Array<{ url: string; method: string; headers: Headers }> = [];
   const fetchLike = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const request = input instanceof Request ? input : undefined;
     calls.push({
       url: request?.url ?? String(input),
       method: init?.method ?? request?.method ?? 'GET',
       headers: new Headers(init?.headers ?? request?.headers),
-      credentials: init?.credentials,
     });
     return answer();
   };

@@ -114,6 +114,12 @@
     "packages/api-client": {
       "name": "@chosen8/api-client",
       "version": "0.1.0",
+      "dependencies": {
+        "hono": "4.13.27",
+      },
+      "devDependencies": {
+        "@types/node": "26.6.12",
+      },
     },
     "packages/config": {
       "name": "@chosen8/config",
