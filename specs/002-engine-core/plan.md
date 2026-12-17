@@ -14,7 +14,7 @@ Build `packages/engine` (game contract, cryptographic seeded random source, pure
 
 **Primary Dependencies**: None in `packages/engine`. `fast-check` and Vitest in `packages/engine-testkit` and tests (versions confirmed at install). No schema library in `games/refbid/rules`: a game's rules may import only the engine contract (constitution III), so a game writes its option and action schemas by hand as objects that satisfy the Standard Schema interface the engine declares.
 
-**Storage**: N/A (in-memory shapes; 004 persists them). Simulator writes hash and report files to a temp folder that is removed after the run unless kept with a flag.
+**Storage**: N/A (in-memory shapes; 004 persists them). The simulator writes nothing unless asked: `--out <dir>` for the hash file and the summary, `--golden <dir>` for golden replays (as built in wave 5; the first plan had a temp folder removed after the run).
 
 **Testing**: Vitest on Node (two workers) for unit and scripted state-machine tests; the property kit through Vitest and through the simulator; the simulator run on both Bun and Node in CI with byte comparison of hash files.
 
