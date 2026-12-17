@@ -182,7 +182,11 @@ export function sessionMiddleware(options: SessionMiddlewareOptions) {
     c.set('session', resolved.identity);
     if (resolved.identity !== null) noteSeen(options, resolved.identity);
     await next();
-    if (resolved.responseHeaders !== null) {
+    // A route that started a session of its own (the guest upgrade replaces the guest's) has the
+    // last word: the refreshed cookie of the session it replaced would otherwise follow its own
+    // and overwrite it in the browser.
+    const routeStartedSession = c.res.headers.has('set-auth-token') || c.res.headers.getSetCookie().length > 0;
+    if (resolved.responseHeaders !== null && !routeStartedSession) {
       for (const cookie of resolved.responseHeaders.getSetCookie()) c.res.headers.append('set-cookie', cookie);
       const token = resolved.responseHeaders.get('set-auth-token');
       if (token !== null) c.res.headers.set('set-auth-token', token);

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { freshAddress, freshHandle, OTHER_CLIENT_ORIGIN, selectedRuntimes, skipAccountsTests, startAccountsServer, type AccountsServer, type SignedIn } from '../helpers/accounts-server.ts';
+import { relayTo } from '../helpers/redis-relay.ts';
 
 // T046 and T049 (spec FR-020, FR-021, FR-022; contracts/http-api.md section 2,
 // `PATCH /api/me/profile`): an account changes its own handle at most once every 30 days and its
@@ -184,6 +185,17 @@ for (const runtime of selectedRuntimes()) {
         expect(await row(owner.userId)).toMatchObject({ display_name: null, handle_changed_at: null });
       });
 
+      it('refuses names that show as blank, and stores the composed form (review of PR #47, finding 3)', async () => {
+        const owner = await app.newAccount();
+        // A Hangul filler, a braille blank, a lone accent, a letter under 31 strike-throughs.
+        for (const bad of ['\u3164\u3164', '\u2800', '\u0301', `Z${'\u0336'.repeat(31)}`]) {
+          const response = await patch(owner, { displayName: bad });
+          expect([response.status, await code(response)], JSON.stringify(bad)).toEqual([422, 'DISPLAY_NAME_INVALID']);
+        }
+        const composed = await patch(owner, { displayName: 'Rene\u0301' });
+        expect(((await composed.json()) as Me).displayName).toBe('Ren\u00e9');
+      });
+
       it('is shown on the public profile', async () => {
         const owner = await app.newAccount();
         expect((await patch(owner, { displayName: 'Shown Name' })).status).toBe(200);
@@ -196,6 +208,28 @@ for (const runtime of selectedRuntimes()) {
         const response = await patch(owner, { displayName: 'Fine Name', handle: 'admin' });
         expect(response.status).toBe(422);
         expect(await row(owner.userId)).toEqual(before);
+      });
+    });
+
+    describe('the limit: 10 changes a minute per account (review of PR #47, finding 4)', () => {
+      it('refuses the 11th change of one account within a minute, from whatever address, and holds up no other account', async () => {
+        const owner = await app.newAccount();
+        for (let change = 1; change <= 10; change += 1) {
+          expect((await patch(owner, { displayName: `Name ${change}` }, { 'x-forwarded-for': freshAddress() })).status, `change ${change}`).toBe(200);
+        }
+        const over = await patch(owner, { displayName: 'Eleventh' }, { 'x-forwarded-for': freshAddress() });
+        expect([over.status, await code(over)]).toEqual([429, 'RATE_LIMITED']);
+        expect(Number(over.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
+        expect((await row(owner.userId))?.display_name).toBe('Name 10');
+        const other = await app.newAccount();
+        expect((await patch(other, { displayName: 'Not held up' })).status).toBe(200);
+      });
+
+      it('counts refused changes too', async () => {
+        const owner = await app.newAccount();
+        for (let change = 1; change <= 10; change += 1) expect((await patch(owner, { handle: 'admin' })).status, `change ${change}`).toBe(422);
+        const over = await patch(owner, { displayName: 'Fine Name' });
+        expect([over.status, await code(over)]).toEqual([429, 'RATE_LIMITED']);
       });
     });
 
@@ -254,6 +288,38 @@ for (const runtime of selectedRuntimes()) {
         expect([empty.status, await code(empty)]).toEqual([400, 'BAD_REQUEST']);
         expect(await row(owner.userId)).toEqual(before);
       });
+    });
+  });
+
+  describe.skipIf(skipAccountsTests)(`profile changes while Redis is away on ${runtime} (review of PR #47, finding 4)`, () => {
+    let app: AccountsServer;
+    let redis: Awaited<ReturnType<typeof relayTo>>;
+
+    beforeAll(async () => {
+      redis = await relayTo(process.env['REDIS_URL'] ?? '');
+      app = await startAccountsServer(runtime, { REDIS_URL: redis.url });
+      // Until its first connection through the relay is up the server cannot count; wait for it.
+      const until = Date.now() + 15_000;
+      for (;;) {
+        const probe = await app.request('/api/handles/warm-up/available', { headers: { 'x-forwarded-for': freshAddress() } });
+        if (probe.status === 200) break;
+        if (Date.now() > until) throw new Error(`the server could not reach Redis through the relay: ${probe.status}`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }, 60_000);
+
+    afterAll(async () => {
+      await app?.stop();
+      await redis?.close();
+    }, 30_000);
+
+    it('refuses a change it cannot count: 503 UNAVAILABLE, and nothing changes', async () => {
+      const owner = await app.newAccount();
+      await redis.close();
+      const response = await app.request('/api/me/profile', { method: 'PATCH', headers: { origin: app.webOrigin, cookie: owner.cookie }, body: { displayName: 'No Redis' } });
+      expect(response.status).toBe(503);
+      expect(((await response.json()) as { code: string }).code).toBe('UNAVAILABLE');
+      expect(await app.sql`select display_name from profiles where user_id = ${owner.userId}`).toEqual([{ display_name: null }]);
     });
   });
 }

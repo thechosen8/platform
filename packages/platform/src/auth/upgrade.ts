@@ -1,6 +1,6 @@
 import type { Database } from '@chosen8/db/client';
-import { profiles, user } from '@chosen8/db/schema';
-import { eq, sql } from 'drizzle-orm';
+import { profiles, session as sessionTable, user } from '@chosen8/db/schema';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import * as z from 'zod';
 import type { AccountMail } from './account-mail.ts';
 import { storableAddress } from './email-flows.ts';
@@ -25,6 +25,11 @@ import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, type SignUpRules } from './si
 //    the `profiles` row gets the chosen handle, the terms fields and `is_guest = false`.
 //    `handle_changed_at` stays unset: a handle chosen at the upgrade is a first choice (spec edge
 //    case). The verification link is written in the same transaction.
+//    Last, the session is replaced (review of PR #47, finding 2): the library's own sign-in, with
+//    the new address and password, makes a new session for the same user id, and every other
+//    session of that user, the guest's among them, is ended. A guest cookie planted in someone's
+//    browser, or a guest token that leaked, never becomes an account's session. All of it is one
+//    transaction: an upgrade that commits has no guest session left.
 // 3. The verification mail is started after the commit, and not waited for (review of PR #33,
 //    L14): the library's own after-hooks would run before the outer commit.
 //
@@ -58,7 +63,22 @@ export type UpgradeRefusal =
   | 'HANDLE_TAKEN'
   | 'UPGRADE_CONFLICT';
 
-export type UpgradeOutcome = { readonly ok: true; readonly identity: SessionIdentity } | { readonly ok: false; readonly code: UpgradeRefusal };
+/** A session the library started: its token, to find its row, and the library's answer headers. */
+export interface StartedSession {
+  readonly token: string;
+  /** The signed session cookie (`set-cookie`) and the signed bearer token (`set-auth-token`). */
+  readonly headers: Headers;
+}
+
+export type UpgradeOutcome =
+  | {
+      readonly ok: true;
+      /** The account, on its new session. */
+      readonly identity: SessionIdentity;
+      /** Hands the new session to the client: a cookie or a token, as the request carried. */
+      readonly session: StartedSession;
+    }
+  | { readonly ok: false; readonly code: UpgradeRefusal };
 
 export interface UpgradeDeps {
   readonly db: Database;
@@ -70,6 +90,11 @@ export interface UpgradeDeps {
    * database handle the library was given (research.md, the spike on D1).
    */
   readonly setPassword: (newPassword: string) => Promise<void>;
+  /**
+   * Signs in with the new address and password through the library (`auth.startSession`), inside
+   * the upgrade's transaction, so the new session is written with the rest or not at all.
+   */
+  readonly startSession: (email: string, password: string) => Promise<StartedSession>;
 }
 
 /** A refusal carried out of the transaction, so that it rolls back. */
@@ -94,8 +119,8 @@ function isEmailCollision(error: unknown): boolean {
 
 /**
  * Turns the guest of `session` into an account with the address, password and handle of `raw`
- * (see the top of this file). The session stays the same and keeps working; it is an account's
- * from now on.
+ * (see the top of this file). The identity stays the same; its session is replaced by a new one,
+ * and the guest's ends.
  */
 export async function upgradeGuest(deps: UpgradeDeps, session: SessionIdentity, raw: unknown): Promise<UpgradeOutcome> {
   const { db, rules } = deps;
@@ -113,9 +138,9 @@ export async function upgradeGuest(deps: UpgradeDeps, session: SessionIdentity, 
   const claim = await checkHandleClaim(db, body.handle, session.userId);
   if (!claim.ok) return { ok: false, code: claim.reason === 'invalid' || claim.reason === 'reserved' ? 'HANDLE_INVALID' : 'HANDLE_TAKEN' };
 
-  let verificationToken: string;
+  let done: { verificationToken: string; started: StartedSession; sessionId: string; sessionCreatedAt: Date };
   try {
-    verificationToken = await db.transaction(async () => {
+    done = await db.transaction(async () => {
       const [guest] = await db
         .select({ isAnonymous: user.isAnonymous, deletedAt: user.deletedAt })
         .from(user)
@@ -158,13 +183,23 @@ export async function upgradeGuest(deps: UpgradeDeps, session: SessionIdentity, 
         throw error;
       }
 
-      return issueEmailLink(db, { userId: session.userId, kind: 'verify', email });
+      const verificationToken = await issueEmailLink(db, { userId: session.userId, kind: 'verify', email });
+
+      const started = await deps.startSession(email, body.password);
+      const [fresh] = await db.select({ id: sessionTable.id, createdAt: sessionTable.createdAt }).from(sessionTable).where(eq(sessionTable.token, started.token));
+      if (fresh === undefined) throw new Error('the new session was not written');
+      await db.delete(sessionTable).where(and(eq(sessionTable.userId, session.userId), ne(sessionTable.id, fresh.id)));
+      return { verificationToken, started, sessionId: fresh.id, sessionCreatedAt: fresh.createdAt };
     });
   } catch (error) {
     if (error instanceof Refused) return { ok: false, code: error.code };
     throw error;
   }
 
-  deps.mail.verification({ userId: session.userId, to: email, token: verificationToken });
-  return { ok: true, identity: { ...session, isGuest: false, email, emailVerified: false } };
+  deps.mail.verification({ userId: session.userId, to: email, token: done.verificationToken });
+  return {
+    ok: true,
+    identity: { ...session, sessionId: done.sessionId, sessionCreatedAt: done.sessionCreatedAt, isGuest: false, email, emailVerified: false },
+    session: done.started,
+  };
 }

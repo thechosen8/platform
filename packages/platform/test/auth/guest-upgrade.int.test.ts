@@ -40,6 +40,7 @@ describe.skipIf(skipDatabaseTests)('a guest upgrades in place (T041, SC-001)', (
       rules: FIXTURE_SIGN_UP,
       mail: fixture.auth.mail,
       setPassword: (password) => fixture.auth.setOwnPassword(new Headers({ cookie: browser.header() }), password),
+      startSession: (email, password) => fixture.auth.startSession(new Headers({ 'user-agent': 'made-up-agent/1.0' }), email, password),
       ...overrides,
     };
   }
@@ -60,9 +61,13 @@ describe.skipIf(skipDatabaseTests)('a guest upgrades in place (T041, SC-001)', (
     accounts: await db().select().from(account).where(eq(account.userId, userId)),
   });
 
-  it('keeps the user id, the profile row, the session and every record attached to the guest', async () => {
+  it('keeps the user id, the profile row and every record attached to the guest, and replaces its session', async () => {
     const guest = await fixture.newGuest();
     const [guestSession] = await db().select({ id: session.id }).from(session).where(eq(session.userId, guest.id));
+    // A second session of the same guest, standing in for a copy of its token kept elsewhere.
+    await db().execute(
+      sql`insert into session (id, token, user_id, expires_at, created_at, updated_at) values (${`copy-${guest.id}`}, ${`made-up-token-${guest.id}`}, ${guest.id}, now() + interval '1 day', now(), now())`,
+    );
     await db().execute(sql`insert into test_owned_records (user_id, note) values (${guest.id}, 'first'), (${guest.id}, 'second')`);
     const before = await snapshot(guest.id);
     expect(before.user?.isAnonymous).toBe(true);
@@ -93,10 +98,22 @@ describe.skipIf(skipDatabaseTests)('a guest upgrades in place (T041, SC-001)', (
     expect(Array.from(records, (row) => row['note'])).toEqual(['first', 'second']);
     expect((await db().select({ id: user.id }).from(user).where(eq(user.email, email.toLowerCase()))).map((row) => row.id)).toEqual([guest.id]);
 
-    // The guest's session goes on, now an account's.
-    const [stillThere] = await db().select({ id: session.id }).from(session).where(eq(session.userId, guest.id));
-    expect(stillThere?.id).toBe(guestSession?.id);
-    expect(await sessionOf(guest.browser)).toMatchObject({ userId: guest.id, isGuest: false, email: email.toLowerCase() });
+    // The session is replaced (review of PR #47, finding 2): every session the guest had has
+    // ended, its cookie finds nobody, and the one new session is the account's, as a cookie and
+    // as a signed bearer token.
+    if (!outcome.ok) throw new Error('not upgraded');
+    const left = await db().select({ id: session.id, userAgent: session.userAgent }).from(session).where(eq(session.userId, guest.id));
+    expect(left).toEqual([{ id: outcome.identity.sessionId, userAgent: 'made-up-agent/1.0' }]);
+    expect(outcome.identity.sessionId).not.toBe(guestSession?.id);
+    const old = await resolveSession(fixture.auth, db(), new Headers({ cookie: guest.browser.header() }), { refreshAfterMs: Number.POSITIVE_INFINITY });
+    expect(old.identity).toBeNull();
+    const renewed = new Browser();
+    renewed.take(new Response(null, { headers: outcome.session.headers }));
+    expect(await sessionOf(renewed)).toMatchObject({ userId: guest.id, sessionId: outcome.identity.sessionId, isGuest: false, email: email.toLowerCase() });
+    const bearerToken = outcome.session.headers.get('set-auth-token');
+    expect(bearerToken).toMatch(/^[^.]+\.[^.]+$/);
+    const byToken = await resolveSession(fixture.auth, db(), new Headers({ authorization: `Bearer ${bearerToken}` }), { refreshAfterMs: Number.POSITIVE_INFINITY });
+    expect(byToken.identity).toMatchObject({ userId: guest.id, sessionId: outcome.identity.sessionId });
 
     // A verification link went to the new address, after the commit, and it confirms that address.
     const text = await fixture.mailTo(email.toLowerCase(), mailsBefore);
@@ -180,7 +197,37 @@ describe.skipIf(skipDatabaseTests)('a guest upgrades in place (T041, SC-001)', (
     const outcomes = [first, second].map((outcome) => (outcome.ok ? 'ok' : outcome.code)).sort();
     expect(outcomes).toEqual(['NOT_A_GUEST', 'ok']);
     expect((await snapshot(guest.id)).accounts).toHaveLength(1);
-    // And from the session as it now is.
-    expect(await upgradeGuest(deps(guest.browser), await sessionOf(guest.browser), body(address('again')))).toEqual({ ok: false, code: 'NOT_A_GUEST' });
+    // And from the account's new session.
+    const upgraded = first.ok ? first : second;
+    if (!upgraded.ok) throw new Error('not upgraded');
+    expect(await upgradeGuest(deps(guest.browser), upgraded.identity, body(address('again')))).toEqual({ ok: false, code: 'NOT_A_GUEST' });
+  });
+
+  it('refuses a guest deleted since its session was read, on the locked row: nothing changes', async () => {
+    const guest = await fixture.newGuest();
+    const session = await sessionOf(guest.browser);
+    // Deleted between the request's session lookup and the upgrade (the tombstone keeps the row).
+    await db().update(user).set({ deletedAt: new Date() }).where(eq(user.id, guest.id));
+    const before = await snapshot(guest.id);
+    const mailsBefore = fixture.mailer.sent.length;
+    expect(await upgradeGuest(deps(guest.browser), session, body(address('tombstone')))).toEqual({ ok: false, code: 'NOT_A_GUEST' });
+    expect(await snapshot(guest.id)).toEqual(before);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fixture.mailer.sent.length).toBe(mailsBefore);
+  });
+
+  it('sends the verification mail after the commit, never from inside the transaction', async () => {
+    const guest = await fixture.newGuest();
+    const calls: boolean[] = [];
+    const mail = {
+      ...fixture.auth.mail,
+      verification: (message: Parameters<typeof fixture.auth.mail.verification>[0]) => {
+        calls.push(fixture.database.inTransaction());
+        fixture.auth.mail.verification(message);
+      },
+    };
+    const outcome = await upgradeGuest(deps(guest.browser, { mail }), await sessionOf(guest.browser), body(address('after-commit')));
+    expect(outcome.ok).toBe(true);
+    expect(calls).toEqual([false]);
   });
 });

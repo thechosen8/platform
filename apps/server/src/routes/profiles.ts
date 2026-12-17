@@ -22,9 +22,10 @@ export interface PublicRoutesOptions {
  *   shared `404 NOT_FOUND`. Not stored by any cache, so a deleted profile is gone at once
  *   (FR-028).
  * - `GET /api/handles/:handle/available`: whether a handle could be taken now, and why not.
- *   Limited per client address (`handleAvailability`), so the list of taken handles cannot be
- *   read off in bulk; a request without one address is refused, as everywhere a limit counts by
- *   address.
+ *   Handles are public by design (every profile has one), so the answer gives nothing away; the
+ *   limit per client address (`handleAvailability`), signed in or not, protects the server's load
+ *   (review of PR #47, finding 4). A request without one address is refused, as everywhere a
+ *   limit counts by address.
  */
 export function publicRoutes(options: PublicRoutesOptions) {
   const { db, rateLimiter, log } = options;

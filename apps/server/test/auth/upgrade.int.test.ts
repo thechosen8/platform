@@ -1,11 +1,16 @@
+import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { normaliseAddress } from '../../src/middleware/session.ts';
+import { createServerRateLimiter } from '../../src/ratelimit.ts';
 import {
+  AUTH_SECRET,
   freshAddress,
   freshEmail,
   freshHandle,
   OTHER_CLIENT_ORIGIN,
   PASSWORD,
   selectedRuntimes,
+  SESSION_COOKIE,
   skipAccountsTests,
   skipMailTests,
   startAccountsServer,
@@ -30,6 +35,13 @@ interface Me {
   emailVerified: boolean;
   verified: boolean;
   handleChangeAllowedAt: string | null;
+}
+
+/** The session cookie an answer sets, as `name=value`, or null. */
+function sessionCookieOf(response: Response): string | null {
+  const lines = response.headers.getSetCookie().filter((line) => line.startsWith(`${SESSION_COOKIE}=`));
+  expect(lines.length).toBeLessThanOrEqual(1);
+  return lines[0]?.split(';')[0] ?? null;
 }
 
 const upgradeBody = (email: string, overrides: Record<string, unknown> = {}) => ({
@@ -81,9 +93,18 @@ for (const runtime of selectedRuntimes()) {
       expect(text).not.toContain(email);
       expect(text).not.toContain(PASSWORD);
 
-      // The same answer from `GET /api/me`, with the same cookie: the session goes on.
-      const me = (await (await app.request('/api/me', { headers: { cookie: guest.cookie } })).json()) as Me;
+      // The session is replaced (review of PR #47, finding 2): a new cookie for the same identity,
+      // no token to a request that carried a cookie, and every session of the guest has ended.
+      expect(response.headers.get('set-auth-token')).toBeNull();
+      const renewed = sessionCookieOf(response);
+      expect(renewed).not.toBeNull();
+      expect(renewed).not.toBe(guest.cookie);
+      app.secrets.push(renewed ?? '');
+      expect((await app.request('/api/me', { headers: { cookie: guest.cookie } })).status).toBe(401);
+      expect((await app.request('/api/me', { headers: { authorization: `Bearer ${guest.bearer}` } })).status).toBe(401);
+      const me = (await (await app.request('/api/me', { headers: { cookie: renewed ?? '' } })).json()) as Me;
       expect(me).toEqual(body);
+      expect(await app.sql`select count(*)::int as n from session where user_id = ${guest.userId}`).toEqual([{ n: 1 }]);
       expect(await app.sql`select note from test_owned_records where user_id = ${guest.userId} order by id`).toEqual([{ note: 'a finished match' }, { note: 'a setting' }]);
       expect(await app.sql`select count(*)::int as n from "user" where email = ${email}`).toEqual([{ n: 1 }]);
       const rows = await rowsOf(guest.userId);
@@ -102,11 +123,14 @@ for (const runtime of selectedRuntimes()) {
     it.skipIf(skipMailTests)('mails the new address a verification link, and the link confirms it', async () => {
       const guest = await app.newGuest();
       const email = freshEmail('upgrade-mail');
-      expect((await upgrade(guest, upgradeBody(email))).status).toBe(200);
+      const upgraded = await upgrade(guest, upgradeBody(email));
+      expect(upgraded.status).toBe(200);
+      const cookie = sessionCookieOf(upgraded) ?? '';
+      app.secrets.push(cookie);
       const token = await app.verifyToken(email);
-      const verified = await app.post('/api/auth/verify-email', { token }, guest.cookie);
+      const verified = await app.post('/api/auth/verify-email', { token }, cookie);
       expect(verified.status).toBe(200);
-      const me = (await (await app.request('/api/me', { headers: { cookie: guest.cookie } })).json()) as Me;
+      const me = (await (await app.request('/api/me', { headers: { cookie } })).json()) as Me;
       expect(me).toMatchObject({ userId: guest.userId, emailVerified: true, verified: true });
     });
 
@@ -119,6 +143,31 @@ for (const runtime of selectedRuntimes()) {
       });
       expect(response.status).toBe(200);
       expect(((await response.json()) as Me).userId).toBe(guest.userId);
+      // A new signed token for the same identity, and no cookie; the guest's token has ended.
+      expect(sessionCookieOf(response)).toBeNull();
+      const token = response.headers.get('set-auth-token') ?? '';
+      expect(token).toContain('.');
+      expect(token).not.toBe(guest.bearer);
+      app.secrets.push(token);
+      const asked = (bearer: string) => app.request('/api/me', { headers: { origin: OTHER_CLIENT_ORIGIN, authorization: `Bearer ${bearer}` } });
+      expect((await asked(guest.bearer)).status).toBe(401);
+      const me = await asked(token);
+      expect(me.status).toBe(200);
+      expect(((await me.json()) as Me)).toMatchObject({ userId: guest.userId, isGuest: false });
+    });
+
+    it('answers only the new session when the guest\'s was due for its daily refresh', async () => {
+      const guest = await app.newGuest();
+      // Last refreshed two days ago: the server would renew it on this request.
+      await app.sql`update session set updated_at = now() - interval '2 days' where user_id = ${guest.userId}`;
+      const response = await upgrade(guest, upgradeBody(freshEmail('refresh-due')));
+      expect(response.status).toBe(200);
+      const renewed = sessionCookieOf(response) ?? '';
+      app.secrets.push(renewed);
+      const me = await app.request('/api/me', { headers: { cookie: renewed } });
+      expect(me.status).toBe(200);
+      expect(((await me.json()) as Me).userId).toBe(guest.userId);
+      expect((await app.request('/api/me', { headers: { cookie: guest.cookie } })).status).toBe(401);
     });
 
     describe('an address that belongs to another identity (FR-019)', () => {
@@ -219,6 +268,57 @@ for (const runtime of selectedRuntimes()) {
         // From another address the same guest goes through.
         expect((await upgrade(guest, upgradeBody(freshEmail('elsewhere')))).status).toBe(200);
       });
+    });
+  });
+
+  describe.skipIf(skipAccountsTests)(`refused upgrades by the hour on ${runtime} (review of PR #47, finding 5)`, () => {
+    let app: AccountsServer;
+    let redis: Redis;
+    // The server's own limiter over the same Redis: the test spends tokens as the server would.
+    let limiter: ReturnType<typeof createServerRateLimiter>;
+
+    beforeAll(async () => {
+      app = await startAccountsServer(runtime);
+      redis = new Redis(process.env['REDIS_URL'] ?? '', { lazyConnect: true });
+      await redis.connect();
+      limiter = createServerRateLimiter(redis, AUTH_SECRET);
+    }, 60_000);
+
+    afterAll(async () => {
+      await app?.stop();
+      redis?.disconnect();
+    }, 30_000);
+
+    const upgrade = (who: Pick<SignedIn, 'cookie'>, body: unknown, address: string) =>
+      app.request('/api/me/upgrade', { method: 'POST', headers: { origin: app.webOrigin, cookie: who.cookie, 'x-forwarded-for': address }, body });
+    /** 19 of the hour's 20 refused attempts from `address`, as if made earlier in the hour. */
+    const spendNineteen = async (address: string) => {
+      // Counted as the server counts it: an IPv6 address by its /64.
+      const subject = normaliseAddress(address) ?? '';
+      for (let taken = 0; taken < 19; taken += 1) expect((await limiter.take('upgradeRefusedHourly', subject)).allowed).toBe(true);
+    };
+
+    it('refuses with 429 RATE_LIMITED past 20 refused attempts an hour from one address, and never gives a refusal back', async () => {
+      const address = freshAddress();
+      await spendNineteen(address);
+      // The 20th, refused: it stays counted.
+      const refused = await upgrade(await app.newGuest(), upgradeBody(freshEmail('twentieth'), { password: 'short' }), address);
+      expect(refused.status).toBe(400);
+      // The next one, from another guest and with a right body, is over the hour's limit.
+      const guest = await app.newGuest();
+      const over = await upgrade(guest, upgradeBody(freshEmail('over')), address);
+      expect(over.status).toBe(429);
+      expect(((await over.json()) as { code: string }).code).toBe('RATE_LIMITED');
+      // A minute's bucket would answer within a minute; this one answers in the hour.
+      expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(60);
+      expect(await app.sql`select is_anonymous from "user" where id = ${guest.userId}`).toEqual([{ is_anonymous: true }]);
+    });
+
+    it('gives a successful upgrade back, so it does not count toward the 20', async () => {
+      const address = freshAddress();
+      await spendNineteen(address);
+      expect((await upgrade(await app.newGuest(), upgradeBody(freshEmail('saved-a')), address)).status).toBe(200);
+      expect((await upgrade(await app.newGuest(), upgradeBody(freshEmail('saved-b')), address)).status).toBe(200);
     });
   });
 

@@ -76,9 +76,14 @@ export function meRoutes(options: MeRoutesOptions) {
     .post('/upgrade', async (c) => {
       // A guest becomes an account with email and password, keeping its identity (spec FR-018,
       // FR-019; tasks T043; packages/platform/src/auth/upgrade.ts). Attempts are limited like
-      // sign-in, 5 a minute per guest and per client address (research.md D8): every attempt
-      // that gets past the request's own shape counts, and only one that succeeds is given back,
-      // because a refusal can say that an address has an account.
+      // sign-in, 5 a minute per guest and per client address (research.md D8), and to 20 refused
+      // ones an hour per client address (review of PR #47, finding 5): every attempt that gets
+      // past the request's own shape counts, and only one that succeeds is given back, because a
+      // refusal can say that an address has an account.
+      //
+      // A success answers with a new session for the same identity, the guest's having ended
+      // (finding 2): as a cookie to a request that carried one, as a signed token
+      // (`set-auth-token`) to one that carried a bearer token.
       c.header('Cache-Control', 'no-store');
       const session = c.get('session');
       if (session === null) return errorResponse(c, 'UNAUTHENTICATED');
@@ -95,14 +100,31 @@ export function meRoutes(options: MeRoutesOptions) {
           rateLimiter.takeRefundable([
             ['upgrade', `user:${session.userId}`],
             ['upgrade', address],
+            ['upgradeRefusedHourly', address],
           ]),
-        'Too many attempts. Wait a minute, then try again.',
+        'Too many attempts. Try again later.',
       );
       if (attempt instanceof Response) return attempt;
       const headers = c.req.raw.headers;
-      const outcome = await upgradeGuest({ db, rules: signUp, mail: auth.mail, setPassword: (password) => auth.setOwnPassword(headers, password) }, session, body);
+      const outcome = await upgradeGuest(
+        {
+          db,
+          rules: signUp,
+          mail: auth.mail,
+          setPassword: (password) => auth.setOwnPassword(headers, password),
+          startSession: (email, password) => auth.startSession(headers, email, password),
+        },
+        session,
+        body,
+      );
       if (!outcome.ok) return errorResponse(c, outcome.code);
       await attempt.giveBack();
+      if (/^bearer /i.test(c.req.header('authorization') ?? '')) {
+        const token = outcome.session.headers.get('set-auth-token');
+        if (token !== null) c.header('set-auth-token', token);
+      } else {
+        for (const line of outcome.session.headers.getSetCookie()) c.header('set-cookie', line, { append: true });
+      }
       return c.json(identityBody(await readOwnIdentity(db, outcome.identity)), 200);
     })
     .patch('/profile', async (c) => {
@@ -113,6 +135,10 @@ export function meRoutes(options: MeRoutesOptions) {
       const session = c.get('session');
       if (session === null) return errorResponse(c, 'UNAUTHENTICATED');
       if (session.isGuest) return errorResponse(c, 'GUEST_USE_UPGRADE');
+      // 10 a minute per account, whatever the answer (review of PR #47, finding 4); refused with
+      // 503 while Redis cannot count.
+      const take = await takeOrRefuse(c, log, 'profileChange', () => rateLimiter.take('profileChange', `user:${session.userId}`));
+      if (take instanceof Response) return take;
       const body = await jsonObject(c.req.raw);
       if (body === null || (body['handle'] === undefined && body['displayName'] === undefined)) return errorResponse(c, 'BAD_REQUEST');
       const outcome = await changeOwnProfile(db, session.userId, { handle: body['handle'], displayName: body['displayName'] });

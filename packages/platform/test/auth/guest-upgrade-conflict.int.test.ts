@@ -35,6 +35,7 @@ describe.skipIf(skipDatabaseTests)('an upgrade never takes or merges another ide
     rules: FIXTURE_SIGN_UP,
     mail: fixture.auth.mail,
     setPassword: (password) => fixture.auth.setOwnPassword(new Headers({ cookie: browser.header() }), password),
+    startSession: (email, password) => fixture.auth.startSession(new Headers(), email, password),
   });
 
   const body = (email: string) => ({

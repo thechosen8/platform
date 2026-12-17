@@ -27,7 +27,9 @@ export type LimitName =
   | 'resetRequestAccount'
   | 'verificationResend'
   | 'upgrade'
-  | 'handleAvailability';
+  | 'upgradeRefusedHourly'
+  | 'handleAvailability'
+  | 'profileChange';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -64,8 +66,19 @@ export const DEFAULT_LIMITS: Readonly<Record<LimitName, RateLimit>> = {
    * refused upgrade says that the address has an account (FR-019).
    */
   upgrade: { name: 'upgrade', limit: 5, windowMs: MINUTE_MS },
-  /** Questions to `GET /api/handles/:handle/available`, per client address (T048). */
+  /**
+   * Refused upgrade attempts per client address in an hour (review of PR #47, finding 5): taken
+   * with `upgrade` and given back with it on success only, so a refusal is never given back. It
+   * keeps a client from asking about more than 20 addresses an hour while D8 is open.
+   */
+  upgradeRefusedHourly: { name: 'upgrade-refused-hourly', limit: 20, windowMs: HOUR_MS },
+  /**
+   * Questions to `GET /api/handles/:handle/available`, per client address (T048). Handles are
+   * public by design; the limit protects the server's load (review of PR #47, finding 4).
+   */
   handleAvailability: { name: 'handle-availability', limit: 30, windowMs: MINUTE_MS },
+  /** `PATCH /api/me/profile` per account, whatever its answer (review of PR #47, finding 4). */
+  profileChange: { name: 'profile-change', limit: 10, windowMs: MINUTE_MS },
 };
 
 export interface TakeResult {
