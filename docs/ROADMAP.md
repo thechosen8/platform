@@ -21,6 +21,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 | Engine package: contract types, the frozen random source with its vectors, placements | Built: 002 wave 1 |
 | The game's interface as its own package (`games/conquest/ui`) | Built: 008 wave A1 |
 | The pure match host: clocks, absence and leaving, restart, replay functions | Built: 002 wave 3 |
+| Packages for accounts (`packages/platform`, `packages/api-client`, `packages/ui-kit`), the auth and mail libraries pinned and read against the plan | Built: 003 wave 1, first part |
 | Reference game, property kit, simulator on the engine | Reference game in review (002 wave 2); the kit and the simulator follow |
 | Everything else (the site's pages, the database schema, accounts, live play) | Not started |
 
@@ -30,7 +31,7 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 |---|---|---|---|
 | M0 | [001 Foundation](../specs/001-foundation/spec.md): workspaces, CI, import rules, Compose with Caddy, migrations, Bun and Node adapters, backups | `docker compose up` serves healthy HTTPS; CI green on both runtimes; a backup restores | **In progress**: waves 1 to 5 of 6 merged, wave 6 (backups, polish) ready: [#1](https://github.com/thechosen8/platform/issues/1), [tasks](../specs/001-foundation/tasks.md) (58) |
 | M1 | [002 Engine core](../specs/002-engine-core/spec.md): game contract, match state machine, reference game, bots, simulator | 10,000 simulated matches pass the determinism, round-trip, no-leak and termination tests on Bun and Node | Contract version 1 published; waves 1 and 3 of 6 merged (engine package, match host), wave 2 (reference game) in review: [#7](https://github.com/thechosen8/platform/issues/7), [tasks](../specs/002-engine-core/tasks.md) (50) |
-| M2 | [003 Accounts and profiles](../specs/003-accounts-profiles/spec.md) | A guest upgrades keeping the same user id; a profile renders with JavaScript off | Tasked; wave 1 being built, the rest waits for M0's database: [#8](https://github.com/thechosen8/platform/issues/8), [tasks](../specs/003-accounts-profiles/tasks.md) (73) |
+| M2 | [003 Accounts and profiles](../specs/003-accounts-profiles/spec.md) | A guest upgrades keeping the same user id; a profile renders with JavaScript off | Tasked; wave 1: packages merged, the rest in review; wave 2 opens when it merges: [#8](https://github.com/thechosen8/platform/issues/8), [tasks](../specs/003-accounts-profiles/tasks.md) (73) |
 | M3 | [004 Live play](../specs/004-live-play/spec.md): rooms, clocks, reconnect, spectators | 8 browsers finish a match; a reopened tab resumes within 2 s; a server restart mid-match resumes it | Needs tasks; after M1 and M2 |
 | M4 | [005 Competitive play](../specs/005-competitive-play/spec.md): queue, settlement, ratings, history, replays, leaderboards | Crashing and retrying settlement gives exactly one rating event per player; every finished match replays | Needs tasks; after M3 |
 | M5 | [006 Social](../specs/006-social/spec.md): friends, blocks, chat, presence, notifications, badges | A block applies everywhere; badge backfill equals live awards | Needs tasks; after M4 |
@@ -60,7 +61,7 @@ Two things set the pace more than the number of agents: the engine contract, whi
 ## What waits
 
 - **002 Engine core.** The lead's side writes the engine contract (`GameDefinition` and its types) and the pure match state machine; version 1 of both was published in `specs/002-engine-core/contracts/` on 2026-12-17, and later changes are additive. The contract code is merged (wave 1). The match host (wave 3) is merged and the reference game (wave 2) is in review; the property kit (wave 4) opens when wave 2 merges, then the simulator.
-- **003 Accounts and profiles** ([#8](https://github.com/thechosen8/platform/issues/8)) is tasked. Its wave 1 (packages, development mail, configuration) is being built; from wave 2 on it needs 001's waves 4 and 5 (the database and migrations).
+- **003 Accounts and profiles** ([#8](https://github.com/thechosen8/platform/issues/8)) is tasked. Wave 1: the packages and pinned dependencies are merged, and development mail, configuration, handle rules, the avatar and the mail templates are in review. Wave 2 (auth core, schema, sessions) opens when that merges; 001's waves 4 and 5, which it needs, are merged. The installed auth library changed how several tasks are built; `specs/003-accounts-profiles/research.md` ("Decisions from the install-time answers") says how.
 - **004 to 007** get their task lists and issues when their turn comes.
 - **008's platform parts** (porting the rules to the engine contract, the board as a platform game) wait for M1 and M3.
 
@@ -70,6 +71,9 @@ Two things set the pace more than the number of agents: the engine contract, whi
 |---|---|---|
 | 001 FR-027 | Where off-server backup copies go | None: blocks only the backup story |
 | 003 FR-030 | Minimum age for an account | At least 16 |
+| 003, [#8](https://github.com/thechosen8/platform/issues/8) | May a player take back their own handle inside the 90-day hold | Held for everyone. Recommended: the previous owner may take it back |
+| 003, [#8](https://github.com/thechosen8/platform/issues/8) | Does the notice to the old address on an email change show the new address in full | In full. Recommended: masked |
+| 003, [#8](https://github.com/thechosen8/platform/issues/8) | A guest saving progress with an address that already has an account is told so, though sign-up must not reveal it (FR-010) | Told, with attempts limited like sign-in. Recommended: keep it so |
 | 004 Story 7 | Free-text chat in private rooms before moderation exists | Quick phrases only |
 | 005 FR-031 | Leaderboard order: shown rating, or a cautious estimate | Cautious estimate |
 | 007 FR-028 | Which privacy laws the operator must follow | None: blocks the privacy policy |
