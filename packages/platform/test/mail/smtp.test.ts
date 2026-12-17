@@ -123,7 +123,7 @@ describe('createSmtpMailer', () => {
       response: `550 no such user ${MESSAGE.to}`,
     });
     const mailer = createSmtpMailer({ ...BASE, user: 'mailer', password: FIXTURE_PASSWORD, log: (line) => lines.push(line) }, fakeTransport(failure).factory);
-    const err = await mailer.send(MESSAGE).catch((caught: unknown) => caught as Error);
+    const err = (await mailer.send(MESSAGE).then(() => new Error('was delivered'), (caught: unknown) => caught)) as Error;
     const text = `${lines.join('\n')}\n${String(err)}\n${err.stack ?? ''}\n${JSON.stringify(err)}`;
     for (const secret of [FIXTURE_PASSWORD, MESSAGE.to, MESSAGE.text, 'Fixture HTML']) expect(text).not.toContain(secret);
     expect((err as { cause?: unknown }).cause).toBeUndefined();

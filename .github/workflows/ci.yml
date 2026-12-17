@@ -97,7 +97,8 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: bun install --frozen-lockfile
 
-      - name: Server and DB integration tests (${{ matrix.runtime }})
+      # The platform's tests are here as well: with DATABASE_URL set, its auth tests run against PostgreSQL.
+      - name: Server, DB and platform integration tests (${{ matrix.runtime }})
         env:
           TEST_RUNTIME: ${{ matrix.runtime }}
           REQUIRE_DB_TESTS: "1"
@@ -106,6 +107,7 @@ jobs:
         run: |
           bun run --filter @chosen8/server test:int
           bun run --filter @chosen8/db test
+          bun run --filter @chosen8/platform test
 
       # The engine's unit tests run on Node in `checks` (Vitest). The server runs on Bun, and the
       # random source is frozen, so the same test files also run under Bun's own runner here.
