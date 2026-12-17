@@ -5,7 +5,7 @@ import { createScratchDatabase, type ScratchDatabase } from '@chosen8/db/testing
 import { betterAuth } from 'better-auth';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { buildAuthOptions } from '../../src/auth/index.ts';
+import { AUTH_BASE_PATH, buildAuthOptions, guestSignInInOneTransaction } from '../../src/auth/index.ts';
 
 // T007, the spike for research.md D1: does the installed library (Better Auth 1.7.30) let a guest
 // be upgraded on its own `user` row? Everything here goes through the library's real request
@@ -69,7 +69,7 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('T007 spike: a guest is upgraded on i
       log: () => {},
     });
     const gate = options.user.validateUserInfo;
-    return betterAuth({
+    const spike = betterAuth({
       ...options,
       user: {
         ...options.user,
@@ -79,6 +79,9 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('T007 spike: a guest is upgraded on i
         },
       },
     });
+    // As `createAuth` does: a guest sign-in is one transaction with its profile (T023).
+    spike.handler = guestSignInInOneTransaction(spike.handler, db, AUTH_BASE_PATH);
+    return spike;
   }
 
   async function post(browser: Browser, path: string, body: unknown): Promise<Response> {

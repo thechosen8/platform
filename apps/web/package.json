@@ -12,6 +12,8 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
   },
   "devDependencies": {
+    "@chosen8/api-client": "0.1.0",
+    "@chosen8/ui-kit": "0.1.0",
     "@playwright/test": "1.66.0",
     "@sveltejs/adapter-node": "6.0.7",
     "@sveltejs/kit": "3.5.3",

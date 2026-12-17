@@ -16,7 +16,17 @@ function recordingFetch(answer: () => Response) {
   return { calls, fetchLike };
 }
 
-const ME = { userId: 'fixture-user', isGuest: true, emailVerified: false, createdAt: '2026-12-17T00:00:00.000Z' };
+const ME = {
+  userId: 'fixture-user',
+  handle: 'guest-abc123',
+  displayName: null,
+  isGuest: true,
+  emailVerified: false,
+  verified: false,
+  avatarSeed: 'fixture-user',
+  createdAt: '2026-12-17T00:00:00.000Z',
+  handleChangeAllowedAt: null,
+};
 
 describe('createApiClient (T011)', () => {
   it('calls the server route by its path and gives the answer the route declares', async () => {
@@ -31,7 +41,18 @@ describe('createApiClient (T011)', () => {
 
     if (response.status === 200) {
       const body = await response.json();
-      expectTypeOf(body).toEqualTypeOf<{ userId: string; isGuest: boolean; emailVerified: boolean; createdAt: string }>();
+      // The body of contracts/http-api.md section 2.
+      expectTypeOf(body).toEqualTypeOf<{
+        userId: string;
+        handle: string | null;
+        displayName: string | null;
+        isGuest: boolean;
+        emailVerified: boolean;
+        verified: boolean;
+        avatarSeed: string;
+        createdAt: string;
+        handleChangeAllowedAt: string | null;
+      }>();
       expect(body).toEqual(ME);
     } else {
       expect.unreachable('the fixture answers 200');
