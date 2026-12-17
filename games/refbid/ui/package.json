@@ -1,0 +1,28 @@
+{
+  "name": "@chosen8/refbid-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Refbid, the reference game: its board for the match shell (Svelte 5). Imports its rules and the UI kit, never the server.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./bots": "./src/bots.ts"
+  },
+  "scripts": {
+    "test": "vitest run --config ./vitest.config.ts",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
+  },
+  "dependencies": {
+    "@chosen8/refbid-rules": "0.1.0",
+    "@chosen8/ui-kit": "0.1.0"
+  },
+  "peerDependencies": {
+    "svelte": "^5.20.0"
+  },
+  "devDependencies": {
+    "@chosen8/engine": "0.1.0",
+    "svelte": "5.61.1",
+    "svelte-check": "4.8.1",
+    "typescript": "6.0.3"
+  }
+}

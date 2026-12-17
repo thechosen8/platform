@@ -190,6 +190,36 @@ describe('FR-009 import boundary rules (dependency-cruiser)', () => {
       expect(violations.filter((v) => v.rule.name === hooks)).toHaveLength(3);
       expect(violations.filter((v) => v.from.endsWith('good-registry-testing.ts'))).toEqual([]);
 
+      // 4f. The registry's interface entry point (004 T025, research R17): for the web app and the
+      // demo, and for nothing else. A server, a tool or a package that imported it would load a
+      // game's Svelte interface
+      const ui = 'registry-ui-only-web-and-demo';
+      expect(findViolation('apps/server/src/bad-registry-ui.ts', '@chosen8/games-registry/ui', ui)).toBeDefined();
+      expect(findViolation('tools/sim/bad-registry-ui.ts', 'packages/games-registry/src/ui.ts', ui)).toBeDefined();
+      expect(findViolation('packages/platform/src/bad-registry-ui.ts', 'packages/games-registry/src/ui.ts', ui)).toBeDefined();
+      expect(violations.filter((v) => v.rule.name === ui)).toHaveLength(3);
+      expect(violations.filter((v) => v.from.endsWith('good-registry-ui.ts'))).toEqual([]);
+
+      // 4g. The registry's server-side source loads no interface code (review of PR #45): only its
+      // `src/ui.ts` may import a game's interface; nothing else in its source may import one, the
+      // interface kit or svelte, by name or by path
+      const serverSide = 'registry-source-no-interface-code';
+      expect(findViolation('packages/games-registry/src/bad-interface-by-name.ts', '@chosen8/refbid-ui', serverSide)).toBeDefined();
+      expect(findViolation('packages/games-registry/src/bad-interface-kit.ts', '@chosen8/ui-kit/match', serverSide)).toBeDefined();
+      expect(findViolation('packages/games-registry/src/bad-interface-svelte.ts', 'svelte', serverSide)).toBeDefined();
+      expect(findViolation('packages/games-registry/src/bad-interface-by-path.ts', 'games/refbid/ui/src/index.ts', serverSide)).toBeDefined();
+      expect(findViolation('packages/games-registry/src/bad-interface-by-path.ts', 'packages/ui-kit/src/testing/html.ts', serverSide)).toBeDefined();
+      expect(violations.filter((v) => v.rule.name === serverSide)).toHaveLength(5);
+      expect(violations.filter((v) => v.from.endsWith('packages/games-registry/src/ui.ts'))).toEqual([]);
+
+      // 4h. The kit's test helpers are for tests (review of PR #45)
+      const helpers = 'uikit-testing-only-tests';
+      expect(findViolation('apps/web/src/bad-uikit-testing.ts', '@chosen8/ui-kit/testing', helpers)).toBeDefined();
+      expect(findViolation('packages/platform/src/bad-uikit-testing.ts', 'packages/ui-kit/src/testing/html.ts', helpers)).toBeDefined();
+      expect(findViolation('packages/games-registry/src/bad-interface-by-path.ts', 'packages/ui-kit/src/testing/html.ts', helpers)).toBeDefined();
+      expect(violations.filter((v) => v.rule.name === helpers)).toHaveLength(3);
+      expect(violations.filter((v) => v.from.endsWith('good-uikit-testing.ts'))).toEqual([]);
+
       // 4d. The engine imports nothing but itself (SC-008): no npm package, no built-in, no workspace package
       const alone = 'engine-imports-nothing';
       expect(findViolation('packages/engine/src/bad-npm.ts', 'zod', alone)).toBeDefined();

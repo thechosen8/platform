@@ -6,10 +6,24 @@
   "description": "Shared interface pieces for the web app and game interfaces. Runs in the browser and on the server; imports no game, no app and no server-side package.",
   "exports": {
     ".": "./src/index.ts",
-    "./avatar": "./src/avatar/index.ts"
+    "./avatar": "./src/avatar/index.ts",
+    "./match": "./src/match/index.ts",
+    "./testing": "./src/testing/html.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --config ../../packages/config/vitest.config.ts"
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "test": "vitest run --config ./vitest.config.ts"
+  },
+  "dependencies": {
+    "@chosen8/protocol": "0.1.0"
+  },
+  "peerDependencies": {
+    "svelte": "^5.20.0"
+  },
+  "devDependencies": {
+    "svelte": "5.61.1",
+    "svelte-check": "4.8.1",
+    "typescript": "6.0.3"
   }
 }
