@@ -60,6 +60,11 @@ export interface Personality {
    * on a shard instead of stripping it bare. Ignored when unlit scoring is off.
    */
   wLit: number;
+  /**
+   * Simulator only (the forced-Adrift scenario): a guild this bot hunts. The value of every shard
+   * that guild owns, and of every shard of its home Reach, is multiplied by `weight`.
+   */
+  prey?: { seat: Seat; weight: number };
 }
 
 /** Built-in personalities. */
@@ -129,6 +134,15 @@ export const PERSONALITIES: Readonly<Record<PersonalityName, Personality>> = {
     wLit: 1,
   },
 };
+
+/**
+ * Simulator only: an expander that hunts one guild, used to force guilds Adrift so that Rekindle
+ * and re-entry get exercised (standard bots almost never lose their last shard). It does not
+ * spend income on relighting Dim shards, which leaves more for the hunt.
+ */
+export function hunterOf(prey: Seat): Personality {
+  return { ...PERSONALITIES.expander, name: 'hunter', wLit: 0, prey: { seat: prey, weight: 50 } };
+}
 
 /** Personalities used for normal bot seats (turtle excluded). */
 export const MIXED_PERSONALITIES: readonly PersonalityName[] = ['expander', 'balanced', 'cautious'];
@@ -281,7 +295,8 @@ export function planOrders(state: LanternreachView, seat: Seat, personality: Per
     if (!links.some((j) => owner(j) === seat)) continue;
     const def = defenderStrength(state.shards[t]?.sparks ?? 0, false);
     const need = def + 1 + (o === null ? p.neutralMargin : p.playerMargin);
-    const v = (value[t] ?? 0) * (o === null ? 1 : p.wAggression);
+    const hunted = p.prey !== undefined && (o === p.prey.seat || reachOf(t) === p.prey.seat);
+    const v = (value[t] ?? 0) * (o === null ? 1 : p.wAggression) * (hunted ? (p.prey?.weight ?? 1) : 1);
     targets.push({ id: t, need, score: v / need + jitter() });
   }
   targets.sort((a, b) => b.score - a.score);
