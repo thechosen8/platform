@@ -149,6 +149,9 @@ export function deriveSeed(seed: string, domain: number, a?: number, b?: number)
 export function publicSeedOf(matchSeed: string): string;
 export function checkConfig<G extends GameTypes>(entry: GameEntry<G>, config: MatchConfig): Verdict;
 export function checkOutcome(outcome: Outcome, seats: readonly SeatSetup[]): Verdict;
+export function finalPlacements(                    // host contract, section 9, rules 2 to 5
+  outcome: Outcome, seats: MatchConfig['seats'], leaves: readonly { seat: Seat; step: number }[],
+): Outcome;
 export function initialState<G extends GameTypes>(def: GameDefinition<G>, config: MatchConfig<G['options']>): G['state'];
 export function applyStep<G extends GameTypes>(
   def: GameDefinition<G>, config: MatchConfig<G['options']>, state: G['state'],
@@ -227,9 +230,10 @@ This narrows the wording of spec FR-005a, which reads as if all public randomnes
 
 - A seed is 32 bytes written as 64 lower-case hex characters.
 - `deriveSeed(seed, domain, a = 0, b = 0)`: one ChaCha20 block (RFC 8439: 20 rounds, 32-bit block counter, 96-bit nonce) with the seed as key, block counter 0 and the nonce made of `domain`, `a`, `b` as three little-endian 32-bit words. The result is the first 32 bytes of that block. It is one-way: the derived seed tells nothing about the seed it came from or about any other derived seed.
-- Domains: 1 public seed, 2 setup, 3 step (`a` = step number), 4 bot (`a` = number of resolved steps, `b` = seat). 5 to 99 are reserved for the engine, 100 and above for tools (the simulator derives match `i` of a run as `deriveSeed(runSeed, 100, i)`). Domain 0 is never used.
+- Domains: 1 public seed, 2 setup, 3 step (`a` = step number), 4 bot (`a` = number of resolved steps, `b` = seat). 5 to 99 are reserved for the engine, 100 and above for tools (the simulator derives match `i` of a run as `deriveSeed(runSeed, 100, i)`). Domain 0 is never used: `deriveSeed` refuses it, because with `a` and `b` at 0 it would return the first words of `createRng(seed)`.
 - `createRng(seed)`: the ChaCha20 keystream with the seed as key and a zero nonce, block counter 0, 1, 2 and so on, read as little-endian 32-bit words in order.
 - `next()` is one word divided by 2^32. `int(n)` draws words until one is below `2^32 − (2^32 mod n)` and returns it modulo `n`, so it has no bias. `shuffle` copies the array and, for `i` from the last index down to 1, swaps element `i` with element `int(i + 1)`.
+- Arguments outside these definitions throw and never give a value: a seed in any other form (upper case included) is a `TypeError`; a `domain` outside 1 to 2^32 − 1, an `a` or `b` outside 0 to 2^32 − 1, and an `n` outside 1 to 2^32 or not whole, are a `RangeError`. A stream ends after 2^32 blocks with a `RangeError` and never repeats.
 
 A player who sees revealed draws (the first cards of a deck, a public map) cannot predict the unrevealed ones or work back to the seed faster than by guessing 256 bits (spec FR-005). The published ChaCha20 test vectors, plus vectors for `deriveSeed`, `int` and `shuffle`, are kept in the engine's tests; a port of a game to another language uses the same vectors.
 
@@ -265,7 +269,7 @@ Rules that keep it that way:
 ## 8. Outcome and facts
 
 - **`outcome(state)` works on every state.** It returns the ranking the match would have if it stopped now. The host uses it when `decision` returns `null`, when the match cap is reached, and when no human is left. This replaces v0's `outcome` that returned `null` until the end and the separate `adjudicate`. `decision(state) === null` is the only sign that a match is over.
-- **A valid outcome** has exactly one placement per seat. Places are 1-based and tied seats share a place: a seat's place is 1 plus the number of seats placed strictly better, which gives 1, 2, 2, 4. Teammates always share a place, so two teams of four finish 1, 1, 1, 1, 5, 5, 5, 5. `checkOutcome` tests this; the host runs it on every outcome it uses.
+- **A valid outcome** has exactly one placement per seat. Places are 1-based and tied seats share a place: a seat's place is 1 plus the number of seats placed strictly better, which gives 1, 2, 2, 4. Teammates always share a place, so two teams of four finish 1, 1, 1, 1, 5, 5, 5, 5. `checkOutcome` tests this; the host runs it on every outcome it uses. It never throws, accepts the placements in any order, and refuses with one of four codes, checked in this order: `OUTCOME_SHAPE` (not `{ placements, reason }` with whole-number places from 1), `OUTCOME_SEATS` (a seat missing, repeated or unknown), `OUTCOME_TEAMS` (teammates with different places), `OUTCOME_PLACES` (a place that is not 1 plus the number of seats placed strictly better).
 - **`reason`** is a short code chosen by the game (`'complete'`, `'deck-empty'`). How the host ended the match (played to the end, cap, everyone left) is recorded separately by the host.
 - **Leavers are the host's business.** A game ranks every seat by its position in the game. The host then moves the seats whose players left below the others (host contract, "Final placements"). A game has no hook for a player leaving: the stand-in bot plays the seat on, so the game's state is the same whether or not someone left. v0's `seatLeft` is removed (section 12).
 - **Facts.** `facts(state, outcome)` returns one plain-JSON entry per seat, indexed by seat, from the final state and the final outcome (after the host's leaver rule). It is called once when the match ends. A game that wants a fact about the course of the match (a longest streak, the most spaces held at once) keeps what it needs in its state as it goes. Facts describe the seat; who controlled the seat at the end is in the host's result.
@@ -386,6 +390,7 @@ Corrections to v0 beyond the notes:
 9. **Wording.** v0 described two turn styles by naming existing games. Those names are removed.
 
 Changed on the day of publication (2026-12-17, lead), before anything was built against version 1: a player who runs out of time is played by the stand-in in that same decision, and `defaultAction` is only the fallback for a failing bot (sections 4 and 7). The specs disagreed on this (002 and 004: default action; 008 FR-007: stand-in), so it is owner question 6 on issue #7.
+Clarified when the first engine code was reviewed (2026-12-17, lead, additive): `deriveSeed` refuses domain 0, and arguments outside the definitions throw (section 5); `checkOutcome` has four refusal codes (section 8); `finalPlacements` is listed among the engine functions (section 2).
 
 ## 13. Left for later, additively
 
