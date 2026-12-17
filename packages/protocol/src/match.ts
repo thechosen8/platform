@@ -33,6 +33,8 @@ export const ID_MAX = 64;
 export const TEXT_MAX = 1024;
 /** Seats are 0 to 7 (002 engine contract). No list of seats is longer. */
 export const MAX_SEATS = 8;
+/** A table has at least two seats (002 engine contract; the lobby refuses fewer). */
+export const MIN_SEATS = 2;
 /** Longest room code a schema accepts. Codes are 6 characters today (research R12). */
 export const ROOM_CODE_MAX = 16;
 
@@ -89,7 +91,7 @@ export const LobbyState = named('LobbyState', z.object({
   code: z.string().min(1).max(ROOM_CODE_MAX),
   gameId: id(),
   rulesVersion: z.int().min(1),
-  seatCount: z.int().min(1).max(MAX_SEATS),
+  seatCount: z.int().min(MIN_SEATS).max(MAX_SEATS),
   seats: z.array(z.object({ seat: Seat, occupant: Occupant.nullable(), team: team() })).max(MAX_SEATS),
   options: z.unknown(),
   clockPreset: id(),

@@ -62,6 +62,8 @@ Listed in `deploy/.env.example`. Missing required values stop the service at sta
 | `MAIL_FROM` | server | yes | Sender of every message: an address, or `Name <address>`. |
 | `NODE_ENV` | server | no | The images set `production`. Only `development` or `test`, with no mail login and without `SMTP_SECURE`, lets the server use the development mailer, which sends without TLS to the local Mailpit. |
 | `MIN_ACCOUNT_AGE` | server | no | Age in years a person confirms at sign-up; 16 by default (003 FR-030, the owner's decision). |
+| `ROOM_TOOL_GAMES` | server | no | Only the exact value `1` lets a room be made for a game registered for tools, such as the reference game (004 research R15); any other value is off. The development overlay and the tests set it; `deploy/compose.yaml` does not pass it on, so the production stack cannot switch it on. |
+| `NODE_ID` | server | no | This process among the servers: a segment of the match socket's path and the value of the room directory (004). `a` by default; 1 to 16 lower-case letters and digits. |
 | `TERMS_VERSION`, `PRIVACY_VERSION` | server | no | Version labels recorded with each acceptance; `draft-1` by default. Change one whenever its text changes. |
 | `BACKUP_TIME_UTC` | backup | no | `02:00` by default. |
 | `BACKUP_OFFSITE_CMD` | backup | no | Command that copies a file off the server; empty means no off-server copy and `backup.state` reports `failing` once a backup exists (FR-027). |

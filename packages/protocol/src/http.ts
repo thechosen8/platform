@@ -6,7 +6,7 @@
 // them against the engine's types.
 import { z } from 'zod';
 import { named } from './names.ts';
-import { Controller, ID_MAX, LeaveHow, MAX_SEATS, MatchEnd, ROOM_CODE_MAX, Seat, Seed, Step, TEXT_MAX, Time } from './match.ts';
+import { Controller, ID_MAX, LeaveHow, MAX_SEATS, MIN_SEATS, MatchEnd, ROOM_CODE_MAX, Seat, Seed, Step, TEXT_MAX, Time } from './match.ts';
 
 /** Longest address a schema accepts (a link to a room, a socket URL). */
 export const URL_MAX = 2048;
@@ -22,7 +22,7 @@ const count = () => z.int().min(0);
 export const CreateRoomRequest = named('CreateRoomRequest', z.object({
   gameId: id(),
   options: z.unknown(),
-  seatCount: z.int().min(1).max(MAX_SEATS),   // the game's own range is checked by the route
+  seatCount: z.int().min(MIN_SEATS).max(MAX_SEATS),   // the game's own range is checked by the route
   clockPreset: id(),
   spectatorsAllowed: z.boolean().exactOptional(),
 }));

@@ -107,6 +107,7 @@ jobs:
         env:
           TEST_RUNTIME: ${{ matrix.runtime }}
           REQUIRE_DB_TESTS: "1"
+          ROOM_TOOL_GAMES: "1"
           DATABASE_URL: postgres://postgres:postgres_ci_fixture@127.0.0.1:5432/chosen8_test
           REDIS_URL: redis://127.0.0.1:6379
         run: |
@@ -120,6 +121,7 @@ jobs:
       - name: Web page-flow tests (server on ${{ matrix.runtime }})
         env:
           TEST_RUNTIME: ${{ matrix.runtime }}
+          ROOM_TOOL_GAMES: "1"
           DATABASE_URL: postgres://postgres:postgres_ci_fixture@127.0.0.1:5432/chosen8_test
           REDIS_URL: redis://127.0.0.1:6379
         run: bun run --filter @chosen8/web test:e2e

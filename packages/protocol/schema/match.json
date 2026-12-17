@@ -577,7 +577,7 @@
         },
         "seatCount": {
           "maximum": 8,
-          "minimum": 1,
+          "minimum": 2,
           "type": "integer"
         },
         "seats": {

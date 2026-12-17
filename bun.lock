@@ -191,6 +191,8 @@
       "version": "0.1.0",
       "dependencies": {
         "@chosen8/db": "0.1.0",
+        "@chosen8/engine": "0.1.0",
+        "@chosen8/games-registry": "0.1.0",
         "better-auth": "1.7.30",
         "drizzle-orm": "0.45.4",
         "nodemailer": "10.6.7",
@@ -198,6 +200,7 @@
       },
       "devDependencies": {
         "@types/node": "26.6.12",
+        "fast-check": "5.0.0",
       },
     },
     "packages/protocol": {

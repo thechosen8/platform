@@ -76,10 +76,10 @@ describe('the HTTP payloads', () => {
   });
 
   it('a room request: refuses a seat count that no game can have and values of the wrong type', () => {
-    for (const seatCount of [0, 9, 2.5, '4', null]) {
+    for (const seatCount of [0, 1, 9, 2.5, '4', null]) {
       expect(CreateRoomRequest.safeParse({ ...example('CreateRoomRequest'), seatCount }).success, String(seatCount)).toBe(false);
     }
-    for (const seatCount of [1, 8]) {
+    for (const seatCount of [2, 8]) {
       expect(CreateRoomRequest.safeParse({ ...example('CreateRoomRequest'), seatCount }).success).toBe(true);
     }
     expect(CreateRoomRequest.safeParse({ ...example('CreateRoomRequest'), gameId: '' }).success).toBe(false);

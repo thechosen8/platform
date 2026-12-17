@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CLIENT_MESSAGE_TYPES, ChatChannel, ClientEnvelope, ClientMessage, Controller, DecisionInfo, HOST_REPLY_CODES, ID_MAX, LOBBY_ERROR_CODES,
-  LeaveHow, MAX_FRAME_BYTES, MAX_SEATS, MatchEnd, MatchSync, PROTOCOL_VERSION, Phase, QUICK_PHRASES, ROOM_CODE_MAX, Role,
+  LeaveHow, MAX_FRAME_BYTES, MAX_SEATS, MIN_SEATS, MatchEnd, MatchSync, PROTOCOL_VERSION, Phase, QUICK_PHRASES, ROOM_CODE_MAX, Role,
   SERVER_MESSAGE_TYPES, SOCKET_ERROR_CODES, SUBPROTOCOL, ServerEnvelope, ServerLobbyClosed, ServerMessage, TEXT_MAX,
   TICKET_SUBPROTOCOL_PREFIX, readClientFrame,
 } from '../src/index.ts';
@@ -47,6 +47,7 @@ describe('the protocol version and the message lists', () => {
     expect(MAX_FRAME_BYTES).toBe(16_384);
     expect(ID_MAX).toBe(64);
     expect(TEXT_MAX).toBe(1024);
+    expect(MIN_SEATS).toBe(2);
     expect(MAX_SEATS).toBe(8);
     expect(ROOM_CODE_MAX).toBe(16);
   });
@@ -322,6 +323,10 @@ describe('what is refused', () => {
     const nine = Array.from({ length: MAX_SEATS + 1 }, (_, seat) => ({ seat: seat % MAX_SEATS, occupant: null, team: null }));
     expect(accepts(ServerMessage, withD(server('lobby.state'), (d) => { d['seats'] = nine; }))).toBe(false);
     expect(accepts(ServerMessage, withD(server('lobby.state'), (d) => { d['seatCount'] = 9; }))).toBe(false);
+    // a table has 2 to 8 seats
+    for (const [seatCount, ok] of [[0, false], [1, false], [2, true], [8, true], [2.5, false]] as const) {
+      expect(accepts(ServerMessage, withD(server('lobby.state'), (d) => { d['seatCount'] = seatCount; })), String(seatCount)).toBe(ok);
+    }
     expect(accepts(ServerMessage, withD(server('match.locked'), (d) => { d['seats'] = [0, 1, 2, 3, 4, 5, 6, 7, 0]; }))).toBe(false);
     expect(accepts(ServerMessage, withD(server('match.locked'), (d) => { d['seats'] = [0, 1, 2, 3, 4, 5, 6, 7]; }))).toBe(true);
   });
