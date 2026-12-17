@@ -23,7 +23,8 @@ How work is claimed, reviewed and merged is in [AGENTS.md](../AGENTS.md). The pr
 | The pure match host: clocks, absence and leaving, restart, replay functions | Built: 002 wave 3. Since #34 (T051) it also ends a match that outruns the game's `maxSteps`, and an `abort` for a game fault says which rules function failed |
 | Packages for accounts (`packages/platform`, `packages/api-client`, `packages/ui-kit`), the auth and mail libraries pinned and read against the plan; development mail, the accounts configuration, handle rules, the generated avatar, the mailer and its three templates | Built: 003 wave 1 |
 | The reference game (`games/refbid`): rules in two variants with teams, two bots, the registry with its first entry, whole matches under the host | Built: 002 wave 2 |
-| Property kit, simulator on the engine | The kit (002 wave 4) is built and in review: #32, changes requested in round 1. The simulator (wave 5) follows its merge |
+| Property kit (`packages/engine-testkit`): ten properties checked on whole matches under the real host, 31 broken copies of the reference game that each fail their property, a reproduce line for every failure | Built: 002 wave 4 (#32) |
+| Simulator on the engine | Not started: 002 wave 5 is ready, with T052 (the kit using the engine additions of #34) |
 | The accounts tables (the auth library's four, `profiles`, `handle_holds`) and their migration | Built: 003 wave 2, first part |
 | The auth core: the library configured as decided, guest upgrade in place proven, sessions by cookie and by signed token, the origin rule, Redis rate-limit buckets, the SMTP mailer, the typed client | Built: 003 wave 2 (#33). The limits are not yet connected to a route, and no page exists |
 | Everything else (the site's pages, guest play, sign-up and sign-in flows, live play) | Not started: 003 waves 3, 4, 6 and 7 are ready |
