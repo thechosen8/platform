@@ -13,6 +13,21 @@ module.exports = {
       },
     },
     {
+      name: 'protocol-imports-only-zod',
+      comment: '004 T001: the protocol is the language-neutral contract a client in another language is generated from. Its source imports only zod and its own modules: no other npm package, no Node or Bun built-in, no other workspace package.',
+      severity: 'error',
+      from: {
+        path: '^packages/protocol/src/',
+      },
+      to: {
+        pathNot: [
+          '^packages/protocol/src/',
+          '^zod($|/)',
+          '(^|/)node_modules/zod/',
+        ],
+      },
+    },
+    {
       name: 'game-rules-only-engine',
       comment: 'FR-009: game rules may import only the engine contract package and their own internal modules.',
       severity: 'error',

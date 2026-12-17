@@ -1,0 +1,1404 @@
+{
+  "$defs": {
+    "BotOccupant": {
+      "properties": {
+        "botId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "const": "bot",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 1024,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "botId",
+        "label"
+      ],
+      "type": "object"
+    },
+    "ChatChannel": {
+      "enum": [
+        "players",
+        "spectators"
+      ],
+      "type": "string"
+    },
+    "ClientAct": {
+      "properties": {
+        "d": {
+          "properties": {
+            "action": {},
+            "step": {
+              "$ref": "#/$defs/Step"
+            }
+          },
+          "required": [
+            "step",
+            "action"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "act",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ClientChatSend": {
+      "properties": {
+        "d": {
+          "properties": {
+            "channel": {
+              "$ref": "#/$defs/ChatChannel"
+            },
+            "phrase": {
+              "$ref": "#/$defs/QuickPhrase"
+            }
+          },
+          "required": [
+            "channel",
+            "phrase"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "chat.send",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ClientEnvelope": {
+      "properties": {
+        "d": {
+          "additionalProperties": {},
+          "properties": {},
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ClientLobbyBot": {
+      "properties": {
+        "d": {
+          "properties": {
+            "botId": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "seat": {
+              "$ref": "#/$defs/Seat"
+            }
+          },
+          "required": [
+            "seat",
+            "botId"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "lobby.bot",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ClientLobbyLeave": {
+      "properties": {
+        "d": {
+          "properties": {},
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "lobby.leave",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ClientLobbyRemove": {
+      "properties": {
+        "d": {
+          "properties": {
+            "userId": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "userId"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "lobby.remove",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ClientLobbySeat": {
+      "properties": {
+        "d": {
+          "properties": {
+            "seat": {
+              "$ref": "#/$defs/Seat"
+            }
+          },
+          "required": [
+            "seat"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "lobby.seat",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ClientLobbySettings": {
+      "properties": {
+        "d": {
+          "properties": {
+            "clockPreset": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "options": {},
+            "spectatorsAllowed": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "lobby.settings",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ClientMessage": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ClientSync"
+        },
+        {
+          "$ref": "#/$defs/ClientLobbySeat"
+        },
+        {
+          "$ref": "#/$defs/ClientLobbyLeave"
+        },
+        {
+          "$ref": "#/$defs/ClientLobbyBot"
+        },
+        {
+          "$ref": "#/$defs/ClientLobbyRemove"
+        },
+        {
+          "$ref": "#/$defs/ClientLobbySettings"
+        },
+        {
+          "$ref": "#/$defs/ClientStart"
+        },
+        {
+          "$ref": "#/$defs/ClientAct"
+        },
+        {
+          "$ref": "#/$defs/ClientResign"
+        },
+        {
+          "$ref": "#/$defs/ClientReclaim"
+        },
+        {
+          "$ref": "#/$defs/ClientChatSend"
+        },
+        {
+          "$ref": "#/$defs/ClientPing"
+        }
+      ]
+    },
+    "ClientPing": {
+      "properties": {
+        "d": {
+          "properties": {
+            "t0": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "t0"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "ping",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ClientReclaim": {
+      "properties": {
+        "d": {
+          "properties": {},
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "reclaim",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ClientResign": {
+      "properties": {
+        "d": {
+          "properties": {},
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "resign",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ClientStart": {
+      "properties": {
+        "d": {
+          "properties": {},
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "start",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ClientSync": {
+      "properties": {
+        "d": {
+          "properties": {},
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "sync",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "d"
+      ],
+      "type": "object"
+    },
+    "CommandId": {
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    },
+    "Controller": {
+      "enum": [
+        "human",
+        "autopilot",
+        "bot"
+      ],
+      "type": "string"
+    },
+    "DecisionInfo": {
+      "properties": {
+        "clocks": {
+          "items": {
+            "properties": {
+              "dueAt": {
+                "$ref": "#/$defs/Time"
+              },
+              "seat": {
+                "$ref": "#/$defs/Seat"
+              },
+              "turnEndsAt": {
+                "$ref": "#/$defs/Time"
+              }
+            },
+            "required": [
+              "seat",
+              "turnEndsAt",
+              "dueAt"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "openedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "resolveWhen": {
+          "enum": [
+            "all",
+            "any"
+          ],
+          "type": "string"
+        },
+        "revisable": {
+          "type": "boolean"
+        },
+        "seats": {
+          "items": {
+            "$ref": "#/$defs/Seat"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array"
+        },
+        "step": {
+          "$ref": "#/$defs/Step"
+        },
+        "turnMs": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seats",
+        "resolveWhen",
+        "revisable",
+        "step",
+        "openedAt",
+        "clocks"
+      ],
+      "type": "object"
+    },
+    "ErrorInfo": {
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/SocketErrorCode"
+        },
+        "detail": {},
+        "message": {
+          "maxLength": 1024,
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 1024,
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "HumanOccupant": {
+      "properties": {
+        "handle": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "const": "human",
+          "type": "string"
+        },
+        "userId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "userId",
+        "handle"
+      ],
+      "type": "object"
+    },
+    "LeaveHow": {
+      "enum": [
+        "resigned",
+        "forfeited",
+        "noShow"
+      ],
+      "type": "string"
+    },
+    "LobbyState": {
+      "properties": {
+        "clockPreset": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "closesAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "code": {
+          "maxLength": 16,
+          "minLength": 1,
+          "type": "string"
+        },
+        "gameId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "options": {},
+        "rulesVersion": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "seatCount": {
+          "maximum": 8,
+          "minimum": 2,
+          "type": "integer"
+        },
+        "seats": {
+          "items": {
+            "properties": {
+              "occupant": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Occupant"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "seat": {
+                "$ref": "#/$defs/Seat"
+              },
+              "team": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "seat",
+              "occupant",
+              "team"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "spectatorsAllowed": {
+          "type": "boolean"
+        },
+        "you": {
+          "$ref": "#/$defs/You"
+        }
+      },
+      "required": [
+        "you",
+        "code",
+        "gameId",
+        "rulesVersion",
+        "seatCount",
+        "seats",
+        "options",
+        "clockPreset",
+        "spectatorsAllowed",
+        "closesAt"
+      ],
+      "type": "object"
+    },
+    "MatchEnd": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/MatchEndRanked"
+        },
+        {
+          "$ref": "#/$defs/MatchEndAborted"
+        }
+      ]
+    },
+    "MatchEndAborted": {
+      "properties": {
+        "end": {
+          "const": "aborted",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 1024,
+          "type": "string"
+        }
+      },
+      "required": [
+        "end",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "MatchEndRanked": {
+      "properties": {
+        "end": {
+          "enum": [
+            "complete",
+            "cap",
+            "all-left"
+          ],
+          "type": "string"
+        },
+        "outcome": {},
+        "seed": {
+          "$ref": "#/$defs/Seed"
+        },
+        "step": {
+          "$ref": "#/$defs/Step"
+        }
+      },
+      "required": [
+        "end",
+        "step",
+        "outcome",
+        "seed"
+      ],
+      "type": "object"
+    },
+    "MatchLocked": {
+      "properties": {
+        "seats": {
+          "items": {
+            "$ref": "#/$defs/Seat"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "step": {
+          "$ref": "#/$defs/Step"
+        }
+      },
+      "required": [
+        "step",
+        "seats"
+      ],
+      "type": "object"
+    },
+    "MatchStep": {
+      "properties": {
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecisionInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "events": {
+          "items": {},
+          "type": "array"
+        },
+        "startsAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "step": {
+          "$ref": "#/$defs/Step"
+        },
+        "timedOut": {
+          "items": {
+            "$ref": "#/$defs/Seat"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "view": {}
+      },
+      "required": [
+        "step",
+        "events",
+        "view",
+        "decision",
+        "timedOut"
+      ],
+      "type": "object"
+    },
+    "MatchSync": {
+      "properties": {
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecisionInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "end": {
+          "anyOf": [
+            {
+              "properties": {
+                "how": {
+                  "enum": [
+                    "complete",
+                    "cap",
+                    "all-left",
+                    "aborted"
+                  ],
+                  "type": "string"
+                },
+                "reason": {
+                  "maxLength": 1024,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "how",
+                "reason"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gameId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "locked": {
+          "items": {
+            "$ref": "#/$defs/Seat"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "mine": {},
+        "phase": {
+          "$ref": "#/$defs/Phase"
+        },
+        "players": {
+          "items": {
+            "properties": {
+              "occupant": {
+                "$ref": "#/$defs/Occupant"
+              },
+              "seat": {
+                "$ref": "#/$defs/Seat"
+              },
+              "team": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "seat",
+              "occupant",
+              "team"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "rulesVersion": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "seats": {
+          "items": {
+            "$ref": "#/$defs/SeatInfo"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "startsAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step": {
+          "$ref": "#/$defs/Step"
+        },
+        "view": {},
+        "you": {
+          "$ref": "#/$defs/You"
+        }
+      },
+      "required": [
+        "you",
+        "gameId",
+        "rulesVersion",
+        "players",
+        "phase",
+        "step",
+        "view",
+        "decision",
+        "startsAt",
+        "seats",
+        "locked",
+        "mine",
+        "end"
+      ],
+      "type": "object"
+    },
+    "Occupant": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/HumanOccupant"
+        },
+        {
+          "$ref": "#/$defs/BotOccupant"
+        }
+      ]
+    },
+    "Phase": {
+      "enum": [
+        "countdown",
+        "running",
+        "finished",
+        "aborted"
+      ],
+      "type": "string"
+    },
+    "QuickPhrase": {
+      "enum": [
+        "gl",
+        "wp",
+        "moment",
+        "thanks",
+        "oops"
+      ],
+      "type": "string"
+    },
+    "Role": {
+      "enum": [
+        "player",
+        "visitor",
+        "spectator"
+      ],
+      "type": "string"
+    },
+    "Seat": {
+      "maximum": 7,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "SeatInfo": {
+      "properties": {
+        "connected": {
+          "type": "boolean"
+        },
+        "controller": {
+          "$ref": "#/$defs/Controller"
+        },
+        "left": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LeaveHow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seat": {
+          "$ref": "#/$defs/Seat"
+        }
+      },
+      "required": [
+        "seat",
+        "controller",
+        "connected",
+        "left"
+      ],
+      "type": "object"
+    },
+    "Seed": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "ServerAck": {
+      "properties": {
+        "d": {
+          "properties": {},
+          "type": "object"
+        },
+        "now": {
+          "$ref": "#/$defs/Time"
+        },
+        "re": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "ack",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "re",
+        "now",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ServerChatMsg": {
+      "properties": {
+        "d": {
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Time"
+            },
+            "channel": {
+              "$ref": "#/$defs/ChatChannel"
+            },
+            "from": {
+              "properties": {
+                "handle": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "seat": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Seat"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "seat",
+                "handle"
+              ],
+              "type": "object"
+            },
+            "phrase": {
+              "$ref": "#/$defs/QuickPhrase"
+            }
+          },
+          "required": [
+            "channel",
+            "from",
+            "phrase",
+            "at"
+          ],
+          "type": "object"
+        },
+        "now": {
+          "$ref": "#/$defs/Time"
+        },
+        "t": {
+          "const": "chat.msg",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "now",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ServerEnvelope": {
+      "properties": {
+        "d": {
+          "additionalProperties": {},
+          "properties": {},
+          "type": "object"
+        },
+        "now": {
+          "$ref": "#/$defs/Time"
+        },
+        "re": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "now",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ServerErr": {
+      "properties": {
+        "d": {
+          "$ref": "#/$defs/ErrorInfo"
+        },
+        "now": {
+          "$ref": "#/$defs/Time"
+        },
+        "re": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "err",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "now",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ServerLobbyClosed": {
+      "properties": {
+        "d": {
+          "properties": {
+            "reason": {
+              "enum": [
+                "empty",
+                "idle"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        "now": {
+          "$ref": "#/$defs/Time"
+        },
+        "t": {
+          "const": "lobby.closed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "now",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ServerLobbyState": {
+      "properties": {
+        "d": {
+          "$ref": "#/$defs/LobbyState"
+        },
+        "now": {
+          "$ref": "#/$defs/Time"
+        },
+        "t": {
+          "const": "lobby.state",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "now",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ServerMatchEnd": {
+      "properties": {
+        "d": {
+          "$ref": "#/$defs/MatchEnd"
+        },
+        "now": {
+          "$ref": "#/$defs/Time"
+        },
+        "t": {
+          "const": "match.end",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "now",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ServerMatchLocked": {
+      "properties": {
+        "d": {
+          "$ref": "#/$defs/MatchLocked"
+        },
+        "now": {
+          "$ref": "#/$defs/Time"
+        },
+        "t": {
+          "const": "match.locked",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "now",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ServerMatchSeat": {
+      "properties": {
+        "d": {
+          "$ref": "#/$defs/SeatInfo"
+        },
+        "now": {
+          "$ref": "#/$defs/Time"
+        },
+        "t": {
+          "const": "match.seat",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "now",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ServerMatchStep": {
+      "properties": {
+        "d": {
+          "$ref": "#/$defs/MatchStep"
+        },
+        "now": {
+          "$ref": "#/$defs/Time"
+        },
+        "t": {
+          "const": "match.step",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "now",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ServerMatchSync": {
+      "properties": {
+        "d": {
+          "$ref": "#/$defs/MatchSync"
+        },
+        "now": {
+          "$ref": "#/$defs/Time"
+        },
+        "t": {
+          "const": "match.sync",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "now",
+        "d"
+      ],
+      "type": "object"
+    },
+    "ServerMessage": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ServerAck"
+        },
+        {
+          "$ref": "#/$defs/ServerErr"
+        },
+        {
+          "$ref": "#/$defs/ServerLobbyState"
+        },
+        {
+          "$ref": "#/$defs/ServerLobbyClosed"
+        },
+        {
+          "$ref": "#/$defs/ServerMatchSync"
+        },
+        {
+          "$ref": "#/$defs/ServerMatchStep"
+        },
+        {
+          "$ref": "#/$defs/ServerMatchLocked"
+        },
+        {
+          "$ref": "#/$defs/ServerMatchSeat"
+        },
+        {
+          "$ref": "#/$defs/ServerMatchEnd"
+        },
+        {
+          "$ref": "#/$defs/ServerChatMsg"
+        },
+        {
+          "$ref": "#/$defs/ServerPong"
+        }
+      ]
+    },
+    "ServerPong": {
+      "properties": {
+        "d": {
+          "properties": {
+            "t0": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "t0"
+          ],
+          "type": "object"
+        },
+        "now": {
+          "$ref": "#/$defs/Time"
+        },
+        "re": {
+          "$ref": "#/$defs/CommandId"
+        },
+        "t": {
+          "const": "pong",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "re",
+        "now",
+        "d"
+      ],
+      "type": "object"
+    },
+    "SocketErrorCode": {
+      "enum": [
+        "NOT_RUNNING",
+        "STALE_STEP",
+        "NOT_YOUR_TURN",
+        "SEAT_NOT_CONTROLLED",
+        "ALREADY_SUBMITTED",
+        "INVALID_ACTION",
+        "ILLEGAL",
+        "NOT_HOST",
+        "NOT_SEATED",
+        "SEAT_TAKEN",
+        "SEAT_INVALID",
+        "REMOVED",
+        "MATCH_STARTED",
+        "SEATS_EMPTY",
+        "ROOM_INVALID",
+        "BOT_UNKNOWN",
+        "SPECTATORS_OFF",
+        "RATE_LIMITED",
+        "BAD_MESSAGE"
+      ],
+      "type": "string"
+    },
+    "Step": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "Time": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "You": {
+      "properties": {
+        "handle": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "host": {
+          "type": "boolean"
+        },
+        "removed": {
+          "type": "boolean"
+        },
+        "role": {
+          "$ref": "#/$defs/Role"
+        },
+        "seat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Seat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "userId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "userId",
+        "handle",
+        "role",
+        "seat",
+        "host",
+        "removed"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Protocol version 1. A client sends ClientMessage and receives ServerMessage, one JSON text frame each; both are told apart by `t`. Unknown keys are to be ignored. Values without a schema are the game's own.",
+  "protocol": 1,
+  "title": "CHOSEN8 match realtime protocol"
+}

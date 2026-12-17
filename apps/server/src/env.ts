@@ -107,6 +107,21 @@ export const envSchema = z
      */
     NODE_ENV: optionalText,
 
+    // Live play (feature 004).
+    /**
+     * Only `1` lets a room be made for a game registered for tools (the reference game). Set in
+     * development and in tests; never on the real site (004 research R15).
+     */
+    ROOM_TOOL_GAMES: z.preprocess(emptyAsUnset, z.string().optional()).transform((value) => value === '1'),
+    /** This process among the servers: a segment of the match socket's path and the room directory's value. */
+    NODE_ID: z.preprocess(
+      emptyAsUnset,
+      z
+        .string()
+        .regex(/^[a-z0-9]{1,16}$/)
+        .default('a'),
+    ),
+
     // Accounts (feature 003).
     /** Signs session cookies and tokens. At least 32 characters; a random value. */
     AUTH_SECRET: z.string().min(32).refine(isRealSecret),

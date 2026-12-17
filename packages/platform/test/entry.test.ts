@@ -30,8 +30,15 @@ function packagesReachedFrom(entry: string): Set<string> {
 }
 
 describe('package entries', () => {
-  it('has the entries: root, auth, handles, mail, ratelimit, testing', () => {
-    expect(Object.keys(manifest.exports).sort()).toEqual(['.', './auth', './handles', './mail', './ratelimit', './testing']);
+  it('has the entries: root, auth, handles, ids, lobby, mail, ratelimit, room-codes, testing', () => {
+    expect(Object.keys(manifest.exports).sort()).toEqual(['.', './auth', './handles', './ids', './lobby', './mail', './ratelimit', './room-codes', './testing']);
+  });
+
+  it('keeps the pure parts of live play free of every library: ids and room codes import nothing, the lobby only the engine and the registry', () => {
+    for (const entry of ['./ids', './room-codes']) {
+      expect([...packagesReachedFrom(manifest.exports[entry] ?? 'missing')], entry).toEqual([]);
+    }
+    expect([...packagesReachedFrom(manifest.exports['./lobby'] ?? 'missing')].sort()).toEqual(['@chosen8/engine', '@chosen8/games-registry']);
   });
 
   it('keeps the mail and auth libraries out of the root entry and out of handles, so a page can import them', () => {

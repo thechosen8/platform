@@ -44,6 +44,11 @@ jobs:
       - name: Originality scan
         run: bun run originality
 
+      # The protocol's committed JSON Schema documents (spec 004, FR-014b) must be what its definitions
+      # generate, byte for byte, under Node and under Bun.
+      - name: Protocol schema documents are current
+        run: bun run schema:check
+
       - name: Unit and workspace tests
         run: bun run test
 
@@ -114,6 +119,7 @@ jobs:
         env:
           TEST_RUNTIME: ${{ matrix.runtime }}
           REQUIRE_DB_TESTS: "1"
+          ROOM_TOOL_GAMES: "1"
           DATABASE_URL: postgres://postgres:postgres_ci_fixture@127.0.0.1:5432/chosen8_test
           REDIS_URL: redis://127.0.0.1:6379
           MAILPIT_SMTP_PORT: "1025"
@@ -129,6 +135,7 @@ jobs:
       - name: Web page-flow tests (server on ${{ matrix.runtime }})
         env:
           TEST_RUNTIME: ${{ matrix.runtime }}
+          ROOM_TOOL_GAMES: "1"
           DATABASE_URL: postgres://postgres:postgres_ci_fixture@127.0.0.1:5432/chosen8_test
           REDIS_URL: redis://127.0.0.1:6379
           MAILPIT_SMTP_PORT: "1025"
@@ -153,6 +160,11 @@ jobs:
       - name: Games registry tests on Bun
         if: matrix.runtime == 'bun'
         run: bun run --filter @chosen8/games-registry test:bun
+
+      # The protocol's schemas and its generated documents: the server parses frames with them under Bun.
+      - name: Protocol tests on Bun
+        if: matrix.runtime == 'bun'
+        run: bun run --filter @chosen8/protocol test:bun
 
       # The property kit: its pinned state hashes must be the same under Bun as on Node.
       - name: Property kit tests on Bun

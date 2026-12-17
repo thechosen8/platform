@@ -3,13 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Platform domain logic: accounts, handles, mail, privacy and rate limits. Imports no game and no app.",
+  "description": "Platform domain logic: accounts, handles, mail, privacy, rate limits, match ids, room codes and the lobby. Imports no game and no app.",
   "exports": {
     ".": "./src/index.ts",
     "./auth": "./src/auth/index.ts",
     "./handles": "./src/handles/index.ts",
+    "./ids": "./src/ids.ts",
+    "./lobby": "./src/lobby.ts",
     "./mail": "./src/mail/index.ts",
     "./ratelimit": "./src/ratelimit.ts",
+    "./room-codes": "./src/room-codes.ts",
     "./testing": "./src/testing/index.ts"
   },
   "scripts": {
@@ -18,12 +21,15 @@
   },
   "dependencies": {
     "@chosen8/db": "0.1.0",
+    "@chosen8/engine": "0.1.0",
+    "@chosen8/games-registry": "0.1.0",
     "better-auth": "1.7.30",
     "drizzle-orm": "0.45.4",
     "nodemailer": "10.6.7",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "26.6.12"
+    "@types/node": "26.6.12",
+    "fast-check": "5.0.0"
   }
 }
