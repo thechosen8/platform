@@ -34,6 +34,7 @@ Version numbers below are not verified. Every version is confirmed at install ti
 - **Rationale**: Both named in the architecture draft. dependency-cruiser reports file, import and rule name (FR-011).
 - **Alternatives considered**: TypeScript project references (enforce direction but not "only the engine"); ESLint `import/no-restricted-paths` alone (harder to express "may import only X").
 - **Check at install time**: dependency-cruiser's support for TypeScript `.ts` import specifiers and workspace package names.
+- **Confirmed at install time (2026-12-17)**: Pinned `dependency-cruiser@18.9.1`, `eslint@10.17.0`, and `@typescript-eslint/parser@8.76.0` in `packages/config` alongside `typescript@6.0.3` (matching `apps/demo`), because neither `dependency-cruiser@18.9.1` nor `@typescript-eslint/parser@8.76.0` supports root's `typescript@7.0.2`. `packages/config/ts6-hook.mjs` uses Node's `module.registerHooks` to point `dependency-cruiser` at `packages/config`'s TypeScript 6.0.3 so `.ts` files and `tsPreCompilationDeps` (type-only imports) are cruised without downgrading root `typescript@7.0.2`.
 
 ## R5. Runtime adapters
 
