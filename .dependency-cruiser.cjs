@@ -123,6 +123,21 @@ module.exports = {
       },
     },
     {
+      name: 'registry-ui-only-web-and-demo',
+      comment: '004 T025 (research R17): the registry\'s interface entry point (@chosen8/games-registry/ui) loads a game\'s Svelte interface. Only the web app and the demo may import it, so no server, worker, tool or package loads interface code. The registry\'s own tests may.',
+      severity: 'error',
+      from: {
+        pathNot: [
+          '^apps/(web|demo)/',
+          '^packages/games-registry/src/ui\\.ts$',
+          '^packages/games-registry/test/',
+        ],
+      },
+      to: {
+        path: '^(packages/games-registry/src/ui(\\.ts)?$|@chosen8/games-registry/ui($|/))',
+      },
+    },
+    {
       name: 'packages-no-app-imports',
       comment: 'FR-009: no package may import from an app (except a type-only import of server route types by packages/api-client).',
       severity: 'error',

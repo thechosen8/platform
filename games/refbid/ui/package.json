@@ -16,6 +16,7 @@
     "@chosen8/ui-kit": "0.1.0"
   },
   "devDependencies": {
+    "@chosen8/engine": "0.1.0",
     "svelte": "5.61.1",
     "svelte-check": "4.8.1",
     "typescript": "6.0.3"

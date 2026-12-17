@@ -7,7 +7,7 @@ import type { MatchConnection } from '../../src/match/socket.ts';
 import type { GameBoardProps } from '../../src/match/types.ts';
 import StubBoard from './StubBoard.svelte';
 import { MATCH_ID, SERVER_NOW, SPECTATOR, harness, lobbyState, matchStep, matchSync, refusal } from './fakes.ts';
-import { attrs, elements, html, openingTag, text } from './html.ts';
+import { attrs, elements, html, openingTag, text } from '../../src/testing/html.ts';
 
 beforeEach(() => {
   vi.useFakeTimers();

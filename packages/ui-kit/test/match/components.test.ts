@@ -17,7 +17,7 @@ import type { ChatLine } from '../../src/match/socket.ts';
 import { PHRASE_TEXT, refusalText } from '../../src/match/text.ts';
 import { SOCKET_ERROR_CODES } from '@chosen8/protocol';
 import { HOST, SERVER_NOW, SPECTATOR, lobbyState, matchSync } from './fakes.ts';
-import { attrs, elements, html, keyboardFaults, openingTag, text } from './html.ts';
+import { attrs, elements, html, keyboardFaults, openingTag, text } from '../../src/testing/html.ts';
 
 const NOW = SERVER_NOW;
 const noop = (): void => undefined;
@@ -366,7 +366,7 @@ describe('Lobby (T026)', () => {
     expect(actions(seatOf(markup, 1))).toEqual(['clear-bot']);
     expect(actions(seatOf(markup, 2))).toEqual(['sit', 'add-bot', 'add-bot']);
     expect(elements(seatOf(markup, 2), 'button').map((button) => text(button))).toEqual([
-      'Move here , Seat 3', 'Add bot: Random bidder on Seat 3', 'Add bot: Careful bidder on Seat 3',
+      'Move here, Seat 3', 'Add bot: Random bidder on Seat 3', 'Add bot: Careful bidder on Seat 3',
     ]);
     const [start] = elements(markup, 'button', /data-action="start"/);
     expect(keyboardFaults(start!)).toEqual(['disabled']);

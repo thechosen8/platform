@@ -9,9 +9,9 @@ export default mergeConfig(shared, defineConfig({
   plugins: [{
     name: 'svelte-for-tests',
     transform(code: string, id: string) {
-      const file = id.split('?')[0] ?? id;
-      if (!file.endsWith('.svelte')) return null;
-      const { js } = compile(code, { generate: 'server', filename: file, dev: false });
+      // A component by its plain path; `?raw` and other queries are left to Vite.
+      if (!id.endsWith('.svelte')) return null;
+      const { js } = compile(code, { generate: 'server', filename: id, dev: false });
       return { code: js.code, map: js.map };
     },
   }],

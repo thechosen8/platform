@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./avatar": "./src/avatar/index.ts",
-    "./match": "./src/match/index.ts"
+    "./match": "./src/match/index.ts",
+    "./testing": "./src/testing/html.ts"
   },
   "scripts": {
     "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",

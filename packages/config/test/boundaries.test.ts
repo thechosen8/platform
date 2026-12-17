@@ -190,6 +190,16 @@ describe('FR-009 import boundary rules (dependency-cruiser)', () => {
       expect(violations.filter((v) => v.rule.name === hooks)).toHaveLength(3);
       expect(violations.filter((v) => v.from.endsWith('good-registry-testing.ts'))).toEqual([]);
 
+      // 4f. The registry's interface entry point (004 T025, research R17): for the web app and the
+      // demo, and for nothing else. A server, a tool or a package that imported it would load a
+      // game's Svelte interface
+      const ui = 'registry-ui-only-web-and-demo';
+      expect(findViolation('apps/server/src/bad-registry-ui.ts', '@chosen8/games-registry/ui', ui)).toBeDefined();
+      expect(findViolation('tools/sim/bad-registry-ui.ts', 'packages/games-registry/src/ui.ts', ui)).toBeDefined();
+      expect(findViolation('packages/platform/src/bad-registry-ui.ts', 'packages/games-registry/src/ui.ts', ui)).toBeDefined();
+      expect(violations.filter((v) => v.rule.name === ui)).toHaveLength(3);
+      expect(violations.filter((v) => v.from.endsWith('good-registry-ui.ts'))).toEqual([]);
+
       // 4d. The engine imports nothing but itself (SC-008): no npm package, no built-in, no workspace package
       const alone = 'engine-imports-nothing';
       expect(findViolation('packages/engine/src/bad-npm.ts', 'zod', alone)).toBeDefined();

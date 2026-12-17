@@ -1,9 +1,12 @@
-// Reading the markup a component renders on the server: the tests have no browser and no DOM.
+// @chosen8/ui-kit/testing: reading the markup a component renders on the server. The component tests
+// of the kit and of a game's interface have no browser and no DOM; they render with `svelte/server`
+// and read names, words, roles and controls from the markup. Nothing but tests imports this.
 import type { Component } from 'svelte';
 import { render } from 'svelte/server';
 
 /** Renders a component to HTML with these props. */
-export function html<Props extends Record<string, unknown>>(component: Component<Props>, props: Props): string {
+// `any`, so that a props interface (which has no index signature) fits.
+export function html<Props extends Record<string, any>>(component: Component<Props>, props: Props): string {
   return render(component, { props }).body;
 }
 
@@ -11,15 +14,22 @@ function decode(text: string): string {
   return text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 }
 
-/** The text a reader gets: tags, comments and styles removed, entities decoded, white space collapsed. */
+/**
+ * The text a reader gets: tags, comments and styles removed, entities decoded, white space collapsed.
+ * Every tag counts as a gap between words, except before a punctuation mark.
+ */
 export function text(markup: string): string {
-  return decode(markup.replace(/<!--[\s\S]*?-->/g, '').replace(/<(style|title)\b[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+  const plain = decode(markup.replace(/<!--[\s\S]*?-->/g, '').replace(/<(style|title)\b[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]+>/g, ' '));
+  return plain.replace(/\s+/g, ' ').replace(/ ([,.;:!?])/g, '$1').trim();
 }
 
 /** The values of one attribute, in document order. */
 export function attrs(markup: string, name: string): string[] {
   return [...markup.matchAll(new RegExp(`\\s${name}="([^"]*)"`, 'g'))].map((found) => decode(found[1] ?? ''));
 }
+
+/** Elements that have no content and no closing tag. */
+const VOID = new Set(['input', 'img', 'br', 'hr', 'meta', 'link']);
 
 /**
  * Every element with this tag name whose opening tag matches `having`, as its whole markup, nested
@@ -30,6 +40,10 @@ export function elements(markup: string, tag: string, having: RegExp = /.*/): st
   const open = new RegExp(`<${tag}\\b[^>]*>`, 'g');
   for (let start = open.exec(markup); start !== null; start = open.exec(markup)) {
     if (!having.test(start[0])) continue;
+    if (VOID.has(tag)) {
+      found.push(start[0]);
+      continue;
+    }
     const walk = new RegExp(`<${tag}\\b[^>]*>|</${tag}>`, 'g');
     walk.lastIndex = start.index;
     let depth = 0;
