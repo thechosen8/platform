@@ -98,7 +98,7 @@ describe('initialState and applyStep', () => {
     expect(input.seats).toEqual([{ seat: 0, team: null }, { seat: 1, team: null }, { seat: 2, team: null }]);
     expect(input.options).toBe(config.options);
     expect(input.publicSeed).toBe(publicSeedOf(config.seed));
-    expect(Object.keys(input).sort()).toEqual(['options', 'publicRng', 'publicSeed', 'secretRng', 'seats']);
+    expect(Object.keys(input).sort()).toEqual(['options', 'publicRng', 'publicSeed', 'seats', 'secretRng']);
     // The streams are the ones section 5 names: the state setup built from them says so.
     const expected = tally.setup({
       seats: input.seats, options: config.options, publicSeed: publicSeedOf(config.seed),

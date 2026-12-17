@@ -18,9 +18,10 @@ function placesBySeat(placements: { seat: number; place: number }[]): number[] {
 describe('host contract section 13, cases 1 to 28', () => {
   it('1 in time: a submission within the turn time costs no bank and gains the increment', () => {
     const table = new Table();
+    table.bot(2, 100);   // the bot answers within its budget
     const effects = table.submit(0, 10_000, 2, { cmdId: 'a1' });
     expect(of(effects, 'reply')).toEqual([{ t: 'reply', seat: 0, cmdId: 'a1', reply: { ok: true } }]);
-    expect(sent(effects, 'locked')).toEqual([{ to: 'all', msg: { t: 'locked', step: 0, seats: [0] } }]);
+    expect(sent(effects, 'locked')).toEqual([{ to: 'all', msg: { t: 'locked', step: 0, seats: [0, 2] } }]);
     expect(of(effects, 'persistStep')).toEqual([]);
     table.finishStep(10_000);
     expect(table.h.step).toBe(1);
@@ -84,9 +85,10 @@ describe('host contract section 13, cases 1 to 28', () => {
     // The reply comes after what was due.
     expect(kinds(effects).indexOf('runBot')).toBeLessThan(kinds(effects).indexOf('reply'));
 
-    // Later still, with no tick and no bot answer: the stand-in's time has run out too, the default
-    // action was taken and the step resolved, so the submission is for a step that is over.
+    // Later still, with no bot answer: the stand-in's time has run out too, the default action was
+    // taken and the step resolved, so the submission is for a step that is over.
     const late = awaitingSeat0();
+    late.tick(50_000);
     const lateEffects = late.submit(0, 52_001);
     expect(replyTo(lateEffects, 0)).toEqual({ ok: false, code: 'STALE_STEP' });
     expect(late.h.step).toBe(1);
@@ -438,6 +440,7 @@ describe('host contract section 13, cases 1 to 28', () => {
 
   it('24 revision: the last submission counts, for the batch and for the bank', () => {
     const table = new Table({ options: { plan: { 0: { revisable: true } } } });
+    table.bot(2, 100);
     const first = table.submit(0, 5000, 2, { tag: 'first' });
     const second = table.submit(0, 35_000, 4, { tag: 'second' });
     expect(replyTo(first, 0)).toEqual({ ok: true });
@@ -689,10 +692,10 @@ describe('the host beyond the 28 cases', () => {
     expect(answered.slot(0)).toMatchObject({ actor: 'player', answer: { by: 'player', action: { n: 3, tag: 'mine' } } });
 
     const silent = new Table();
-    const left = silent.resign(0, 2000);
+    const left = silent.resign(0, 500);
     expect(kinds(left)).toEqual(['persistLeave', 'reply', 'send:seat', 'runBot', 'schedule']);
-    expect(silent.slot(0)).toMatchObject({ actor: 'bot', timedOut: false, dueAt: silent.opened + 4000 });
-    expect(replyTo(silent.submit(0, 2100), 0)).toEqual({ ok: false, code: 'SEAT_NOT_CONTROLLED' });
+    expect(silent.slot(0)).toMatchObject({ actor: 'bot', timedOut: false, dueAt: silent.opened + 2500 });
+    expect(replyTo(silent.submit(0, 600), 0)).toEqual({ ok: false, code: 'SEAT_NOT_CONTROLLED' });
   });
 
   it('checks a submission in the published order', () => {

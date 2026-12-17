@@ -10,9 +10,10 @@ import type { MatchConfig, Rng, Seat } from '../src/contract.ts';
 import { hostSync, reduceHost, resumeHost, startHost } from '../src/match-core.ts';
 import type { HostInput, HostResult, HostState, LeaveRecord, MatchResult, Snapshot, StepRecord } from '../src/match-core.ts';
 import { checkOutcome } from '../src/placements.ts';
+import { applyStep, initialState } from '../src/replay.ts';
 import { createRng, deriveSeed } from '../src/rng.ts';
 import { fixtureConfig, tally } from './fixture-game.ts';
-import type { Ask, Tally, TallyAction, TallyOptions } from './fixture-game.ts';
+import type { Ask, Tally, TallyAction, TallyOptions, TallyState } from './fixture-game.ts';
 import { deepFreeze, kinds, of, replyTo, sent, T0, Table } from './host-harness.ts';
 import type { Effect } from './host-harness.ts';
 
@@ -74,6 +75,7 @@ class Watch {
   readonly inputs: HostInput[] = [];
   readonly connected: Seat[];
   finish: MatchResult<Tally> | null = null;
+  private replayed: TallyState;                // the state rebuilt from the config and the step records alone
 
   constructor(config: Config, connected: Seat[], now: number) {
     this.config = config;
@@ -81,6 +83,7 @@ class Watch {
     this.seed = config.seed;
     const result = startHost(tally, deepFreeze({ config, connected, now }));
     this.h = result.h;
+    this.replayed = initialState(tally, config);
     this.noteCards(result.h);
     this.check(null, result);
   }
@@ -134,13 +137,19 @@ class Watch {
     expect(this.ended).toBeLessThanOrEqual(1);
     expect(this.ended).toBe(live ? 0 : 1);
     if (!live) expect(h.end).not.toBeNull();
-    if (endings === 1) expect(['finish', 'abort']).toContain(order[order.length - 1]);
+    if (endings === 1) {
+      // The end is the last thing that happens; only the refusal of a command that came too late may follow it.
+      const end = order.findIndex((k) => k === 'finish' || k === 'abort');
+      expect(order.slice(end + 1).every((k) => k === 'reply')).toBe(true);
+      expect(order.length - end - 1).toBeLessThanOrEqual(1);
+    }
 
     effects.forEach((effect, index) => {
       // 3. Steps without gaps; a snapshot at step 0 and at every multiple of snapshotEvery, and only there.
       if (effect.t === 'persistStep') {
         expect(effect.record.step).toBe(this.steps.length + 1);
         this.steps.push(effect.record);
+        this.replayed = applyStep(tally, this.config, this.replayed, effect.record).state;
         expect(effect.record.seats.map((s) => s.seat)).toEqual(this.config.seats.map((s) => s.seat));
         expect(effect.record.batch.map((m) => m.seat)).toEqual(effect.record.batch.map((m) => m.seat).sort((a, b) => a - b));
         for (const move of effect.record.batch) this.publicTags.add(move.action.tag);
@@ -172,7 +181,8 @@ class Watch {
         this.leaves.push(effect.record);
       }
       if (effect.t === 'send' && effect.msg.t === 'seat' && effect.msg.seat.left !== null) {
-        expect(this.leaves.some((l) => l.seat === effect.msg.seat.seat)).toBe(true);
+        const leaver = effect.msg.seat.seat;
+        expect(this.leaves.some((l) => l.seat === leaver)).toBe(true);
       }
       if (effect.t === 'finish') {
         const left = h.seats.filter((s) => s.left !== null).map((s) => s.seat).sort();
@@ -217,7 +227,8 @@ class Watch {
       }
       if (effect.t === 'runBot') {
         expect(effect.rngSeed).toBe(deriveSeed(this.seed, 4, effect.step, effect.seat));
-        expect(effect.view).toEqual(tally.view(h.state, effect.seat));
+        expect(effect.step).toBe(this.steps.length);
+        expect(effect.view).toEqual(tally.view(this.replayed, effect.seat));   // the seat's view when it was asked
         this.pendingBots.push({ seat: effect.seat, step: effect.step });
       }
     });
@@ -232,6 +243,7 @@ class Watch {
       expect(h.open).toBeNull();
     }
     expect(h.step).toBe(this.steps.length);
+    expect(h.state).toEqual(this.replayed);   // replay equals live, at every result
   }
 }
 
@@ -316,7 +328,8 @@ function runGenerated(index: number): Watch {
     // Start a twin on an accepted submission to an 'all' decision that stays open.
     if (input.t === 'submit' && watch.h.phase === 'running' && watch.h.step === before.step && replyTo(effects, input.seat)?.ok === true) {
       const mine = watch.h.open?.slots.find((s) => s.seat === input.seat)?.answer;
-      if (mine?.cmdId === input.cmdId && mine.action !== null) {
+      const had = before.open?.slots.find((s) => s.seat === input.seat)?.answer;
+      if (mine !== had && mine?.cmdId === input.cmdId && mine.action !== null) {
         const variant = { n: mine.action.n === 1 ? 2 : 1, tag: `twin-${counter++}` };
         watch.allTags.add(variant.tag);
         const other = reduceHost(before, { ...input, action: variant }, tally);
@@ -344,7 +357,9 @@ function runGenerated(index: number): Watch {
       if (!repeat) usedCmds.push({ seat: from, cmdId });
       feed({ t: 'submit', now, seat: from, step: chance(rng, 6) ? step + pick(rng, [-1, 1]) : step, cmdId, action });
     } else if (roll < 62) {
-      const asked = watch.pendingBots.shift();
+      // Mostly the newest request for the open decision, sometimes an old one that no longer counts.
+      const current = watch.pendingBots.findIndex((p) => p.step === step);
+      const asked = current >= 0 && chance(rng, 85) ? watch.pendingBots.splice(current, 1)[0] : watch.pendingBots.shift();
       if (asked === undefined) { feed({ t: 'tick', now }); continue; }
       if (chance(rng, 10)) continue;                                                  // the bot threw: the shell feeds nothing
       const action = chance(rng, 8) ? { n: 9, tag: `b${counter++}` } : chance(rng, 6) ? null : chance(rng, 4) ? 'junk' : { n: 1 + rng.int(5), tag: `b${counter++}` };
@@ -454,7 +469,7 @@ describe('the invariants on the scripted cases', () => {
       now += ms;
       return watch.feed({ now, ...input } as HostInput);
     };
-    play({ t: 'submit', seat: 0, step: 0, cmdId: 'early', action: { n: 1, tag: 'early' } }, 100);
+    play({ t: 'submit', seat: 0, step: 0, cmdId: 'c-early', action: { n: 1, tag: 'too-early' } }, 100);
     play({ t: 'tick' }, 5000);
     play({ t: 'submit', seat: 0, step: 0, cmdId: 'a', action: { n: 2, tag: 'a0' } }, 100);
     play({ t: 'submit', seat: 1, step: 0, cmdId: 'b', action: { n: 9, tag: 'b-illegal' } }, 100);
