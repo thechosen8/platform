@@ -2,7 +2,7 @@
 
 **Feature**: 002-engine-core | **Version**: 1 | **Date**: 2026-12-17
 
-**Status: version 1, published by the lead on 2026-12-17.** It replaces draft v0. Games and platform features build against it; later changes are additive (constitution III). Five owner questions on leaving, cancelling and reclaiming are open on issue #7; until Mihailo answers, the recommended behaviour written here applies. What changed from v0, and why, is listed in [section 12](#12-what-changed-from-draft-v0).
+**Status: version 1, published by the lead on 2026-12-17.** It replaces draft v0. Games and platform features build against it; later changes are additive (constitution III). Six owner questions on leaving, cancelling, reclaiming and timeouts are open on issue #7; until Mihailo answers, the recommended behaviour written here applies. What changed from v0, and why, is listed in [section 12](#12-what-changed-from-draft-v0).
 
 The types live in `packages/engine/src/contract.ts`. The engine package has no third-party dependencies. The match host that calls these functions is specified in [match-state-machine.md](./match-state-machine.md).
 
@@ -195,7 +195,7 @@ What the host promises a game in return:
 Rules:
 
 - **A decision is public.** It is sent to every viewer, so it must depend only on what everyone may know. The kit compares it across hidden variants like a view.
-- **`'all'` puts seats on the clock.** A seat that runs out of time gets `defaultAction` and a missed decision is counted (see the host contract).
+- **`'all'` puts seats on the clock.** A seat that runs out of time is answered by the stand-in bot in that same decision, and a missed decision is counted (see the host contract).
 - **`'any'` puts nobody on the clock.** Not acting in a window is never a missed decision, costs no bank time and uses no default action.
 - **`revisable`** matters only with `'all'` and more than one seat. Without it a seat's first accepted submission is final.
 - **The batch order is fixed.** The host sorts by seat, so the order in which simultaneous submissions arrive can never change a result. In a window, which action arrived first is recorded in the stored step, so a replay repeats it exactly. Determinism is over the stored steps, not over network timing.
@@ -257,10 +257,10 @@ Rules that keep it that way:
 ## 7. Legality, timeouts and bots
 
 - **Legality is judged on the acting seat's own view.** The host calls `validate(view(state, seat), seat, action)`. A client that can run TypeScript reuses the same function on the view it already has for instant feedback. A client that cannot gets the `code` and the optional `detail` from the server and loses nothing but the preview (spec FR-035). `detail` is plain JSON for the interface (for example which order failed); it is computed from the seat's own view and action, so it is safe to return.
-- **Timeout.** When a seat on the clock runs out of turn time and bank, the host uses `defaultAction(view(state, seat), seat)`. `null` means the seat passes and is simply missing from the batch. The default must be legal: the host validates it like any action and treats an illegal default as a pass.
+- **Timeout.** When a player on the clock runs out of turn time and bank, the stand-in bot answers that decision for the seat (host contract, section 6). `defaultAction(view(state, seat), seat)` is the fallback when a bot gives no usable answer: it was late, it threw, or its action was illegal. `null` means the seat passes and is simply missing from the batch. The default must be legal: the host validates it like any action and treats an illegal default as a pass.
 - **Bots see what a player in that seat sees.** `decide` gets the seat's view, the seat number, its own `Rng` and an advisory time budget, and returns an action or `null` to pass. It gets no state and no seed. The host validates a bot's action like a player's. If it is illegal or late, the default action is used and the incident is counted (spec FR-026).
 - **Bots are not part of the rules.** `GameDefinition` has no `bots` member. They are joined to the definition in the `GameEntry`, because a game's rules package may import only the engine while its bots package imports the rules. A bot may be improved at any time: stored steps record what it played, so replays do not depend on bot code.
-- **The stand-in.** `GameEntry.standInBot` names the bot that plays for a player on autopilot and takes over a seat whose player left. It replaces v0's choice between "the default action or the easiest bot".
+- **The stand-in.** `GameEntry.standInBot` names the bot that plays for a player who ran out of time or is on autopilot, and takes over a seat whose player left. It replaces v0's choice between "the default action or the easiest bot".
 
 ## 8. Outcome and facts
 
@@ -277,7 +277,7 @@ Rules that keep it that way:
 - **Identity.** A game at one rules version is `(id, rulesVersion)`. `MatchConfig` carries both, so every stored match names the exact rules it was played under.
 - **Frozen.** A published version never changes its behaviour: for the same config and steps, `setup`, `decision`, `resolve`, `view`, `outcome`, `facts` and `maxSteps` give the same results forever, and `validate` accepts and rejects the same actions. A change to a rule, a number or the shape of state, view or events is a new version. Refactoring that changes no result is allowed.
 - **How freezing is checked.** Each published version ships golden replays made by the simulator: a config, its steps, and the expected hash of the state after every step, of the events, and the expected outcome and facts. A check replays them on every change and nightly, on both runtimes. Any difference fails.
-- **A replay** is `{ config, steps }`, where a step is `{ step, batch }`. `initialState` and `applyStep` rebuild every state and every event. They are the same functions the host uses, so a replay cannot drift from live play. Stored options are passed to `setup` as stored and stored actions to `resolve` as stored; neither is parsed again.
+- **A replay** is `{ config, steps }`, where a step is `{ step, batch }`. `initialState` and `applyStep` rebuild every state and every event. They are the same functions the host uses, so a replay cannot drift from live play. A stored match is `{ config, steps, leaves }`: the play needs only the config and the steps, and the final placements also need the leave records (section 8). Stored options are passed to `setup` as stored and stored actions to `resolve` as stored; neither is parsed again.
 - **Drafts.** Before a game's first publication its rules may change freely and carry no version history. Publication makes the current rules version 1.
 - **Which version a match uses.** A new match takes the newest published version. A running match keeps its version through restarts and deploys; the host looks the definition up by `(gameId, rulesVersion)` from the config. A version stays in the registry as long as any stored match names it.
 - **Not frozen with a version.** Bots, labels and clock presets. The clock a match uses is copied into its config.
@@ -310,7 +310,7 @@ The rules core in `games/conquest/rules` predates the contract. The wrapper `gam
 | `decision` | `null` when `isOver(state)`, otherwise `{ seats: [0..7], resolveWhen: 'all', revisable: true }` |
 | `view` | The state itself for every viewer. The state holds no secret: the only hidden information is the unrevealed orders, and those are in the host until `resolve`. |
 | `validate` | `validateOrders(view, seat, orders)`; its `order` and `message` go into `detail` |
-| `defaultAction` | `null`: a guild that runs out of time does nothing this Tide |
+| `defaultAction` | `null`: a guild whose bot fails does nothing this Tide. A player who runs out of time is played by the stand-in (008 FR-007) |
 | `resolve` | `resolveTide(state, ordersBySeat)` with a missing seat as no orders; every event `to: 'all'`; `rng` unused |
 | `outcome` | `ranking(state)`, which already works mid-match |
 | `maxSteps` | `matchTides(params)`, 16 in the base game |
@@ -345,7 +345,7 @@ Options are `{ variant: 'sealed' | 'sequential'; teams: boolean }`. Each seat ho
 
 A later game; it has no name yet. Players take turns putting a card on the pile or drawing. A player left with one card must announce it, and any other player who notices first that the announcement is missing may catch them.
 
-- **A turn:** `{ seats: [current], resolveWhen: 'all', revisable: false }`. `defaultAction` draws a card. Hands and the draw pile are hidden in the state; the pile is shuffled with `secretRng` in `setup` and reshuffled with the step `rng` when it runs out.
+- **A turn:** `{ seats: [current], resolveWhen: 'all', revisable: false }`. `defaultAction`, the fallback for a failing bot, draws a card. Hands and the draw pile are hidden in the state; the pile is shuffled with `secretRng` in `setup` and reshuffled with the step `rng` when it runs out.
 - **The window:** when a play leaves seat 2 with one card, `resolve` marks an open window in the state, and `decision` returns `{ seats: [every seat], resolveWhen: 'any', revisable: false, turnMs: 3000 }`. In this window `validate` accepts `announce` only from seat 2 and `catch` only from the others.
 - **The race:** the first valid action to reach the host resolves alone as a batch of one. Seat 2 announcing closes the window safely; another seat catching first gives seat 2 its penalty. Whoever was slower gets `STALE_STEP`. If three seconds pass, the batch is empty and the game closes the window by its own rule.
 - **Then** `decision` returns the next player's turn.
@@ -384,6 +384,8 @@ Corrections to v0 beyond the notes:
 7. **Authoring rules added** for read-only arguments, key order and floating-point functions (section 3). Key order matters because snapshots are stored in a column type that does not keep it.
 8. **`MatchConfig` carries no user ids** and no stored public seed. The host needs to know only whether a seat is a human or which bot it is; the public seed is derived when needed.
 9. **Wording.** v0 described two turn styles by naming existing games. Those names are removed.
+
+Changed on the day of publication (2026-12-17, lead), before anything was built against version 1: a player who runs out of time is played by the stand-in in that same decision, and `defaultAction` is only the fallback for a failing bot (sections 4 and 7). The specs disagreed on this (002 and 004: default action; 008 FR-007: stand-in), so it is owner question 6 on issue #7.
 
 ## 13. Left for later, additively
 

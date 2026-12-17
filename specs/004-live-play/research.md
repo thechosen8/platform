@@ -19,19 +19,19 @@ Library details (Hono WebSocket helpers, permessage-deflate support per runtime,
 
 ## R3. Match room shell
 
-- **Decision**: `MatchRoom` in `apps/server/src/match/room.ts` holds one `HostState` in memory, serialises inputs through a single queue (so `reduceHost` sees one input at a time), and executes effects in order: `persistStep` awaits the PostgreSQL insert before the next effect; `schedule` sets one timer; `runBot` runs the bot (in-process at launch, budgeted) and feeds `botAction` back; `broadcast` computes `view()` per connection and sends.
-- **Rationale**: 002 made all decisions pure; the shell only does I/O, in order.
+- **Decision**: `MatchRoom` in `apps/server/src/match/room.ts` holds one `HostState` in memory, serialises inputs through a single queue (so `reduceHost` sees one input at a time), and executes effects in list order as 002's host contract (section 12) requires: `persistStep`, `persistLeave` and the step-0 `snapshot` await their PostgreSQL insert before the next effect; `schedule` replaces the match's one timer; `runBot` runs the named bot (in-process at launch) on the view and seed carried by the effect and feeds `botAction` back; `send` delivers the host's finished message to the connections of that audience; `reply` answers the connection that sent the command; `finish` stores the result before announcing it. The room never calls `view()` and never reads the game state: the host builds every payload, and a joining connection gets its picture from `hostSync`. If a write fails, the room drops its `HostState` and rebuilds it with `resumeHost`.
+- **Rationale**: 002 made all decisions pure and builds everything that leaves a room; the shell only does I/O, in order.
 - **Alternatives considered**: Running bots in worker threads from the start (more moving parts; the reference game's bots are trivial). Revisit when Lanternreach bots are heavier (008).
 
 ## R4. Persistence and recovery
 
-- **Decision**: At creation, `matches` and `match_seats` rows. At start: seed and a snapshot at step 0 in `match_snapshots`. Each resolved step: insert into `match_steps` before broadcast. Snapshot every 25 steps. Pending submissions: Redis hash `m:{id}:pending` (seat → `{action, cmdId, at}`) with a TTL of the decision's deadline plus 10 minutes. Room directory: Redis key `room:{id} = nodeId` with a 15 s lease renewed every 5 s. On boot, the server finds `matches` with status `running` whose lease has expired, loads the latest snapshot, applies later steps, reloads pending submissions as `submit` inputs, extends past-due deadlines to `now + 15 s`, and takes the lease.
-- **Rationale**: Architecture draft section 2 (persistence points, boot recovery); spec FR-021 to FR-023.
+- **Decision**: At creation, `matches` and `match_seats` rows. At start: seed and a snapshot at step 0 in `match_snapshots`. Each resolved step: insert into `match_steps`, with every seat's ledger, before the step is sent. Each leave: insert into `match_leaves` at once, before the seat message. Snapshot every 25 steps. Pending submissions: Redis hash `m:{id}:pending` (seat → `{action, cmdId, step, at}`) with a TTL of the decision's deadline plus 10 minutes. Room directory: Redis key `room:{id} = nodeId` with a 15 s lease renewed every 5 s. On boot, the server finds `matches` with status `countdown` or `running` whose lease has expired, takes the lease, and calls 002's `resumeHost` with the latest snapshot, the later step records and every leave record of the match. The host reopens the current decision as new, with full turn time from the moment of the restart (a countdown starts again), so nobody is timed out by the outage; the match cap keeps counting from the original start. The room then feeds the stored pending submissions again as `submit` inputs. If the stored steps had already ended the match, `resumeHost` returns the `finish` again and settlement (005) counts it once.
+- **Rationale**: Architecture draft section 2 (persistence points, boot recovery); spec FR-021 to FR-023; 002 host contract, sections 10 and 11.
 - **Note**: the reviewed plan's table list omits `match_snapshots`, which the draft's persistence points require; it is included here (see data-model.md).
 
 ## R5. Lobby
 
-- **Decision**: The lobby is a pure reducer in `packages/platform/src/lobby.ts` (seat, leave, remove, add bot, set options, start), held by the same `MatchRoom` while the match is in phase `waiting`. On start it produces the seat list and calls `reduceHost` with `start`. Lobby state is stored on the `matches` row (`options`, `seats` via `match_seats`) on each change so a restart keeps the lobby.
+- **Decision**: The lobby is a pure reducer in `packages/platform/src/lobby.ts` (seat, leave, remove, add bot, set options, start), held by the same `MatchRoom` while the match's status is `waiting` (the 002 host has no waiting phase and does not exist yet). On start it builds the `MatchConfig` (seats as humans or bots, options, clock, a fresh 32-byte seed, the entry's stand-in bot, host settings), checks it with `checkConfig` and calls `startHost`. Lobby state is stored on the `matches` row (`options`, `seats` via `match_seats`) on each change so a restart keeps the lobby.
 - **Rationale**: 002 assumes the lobby lives in 004; keeping it pure makes it testable like the host.
 
 ## R6. Protocol schemas
@@ -46,7 +46,7 @@ Library details (Hono WebSocket helpers, permessage-deflate support per runtime,
 
 ## R8. Spectator delay
 
-- **Decision**: The room keeps a ring buffer of the last `delay` spectator views and events; spectators receive the entry from `delay` steps ago. On `finish`, the buffer is flushed. `spectatorDelaySteps` is stored on `matches` (0 for private unrated, 2 for rated).
+- **Decision**: The room keeps a ring buffer of the last `delay` step messages the host addressed to `'spectator'`; spectators receive the entry from `delay` steps ago, and a joining spectator is answered from this buffer, not from `hostSync` (002 host contract, section 12). On `finish`, the buffer is flushed. `spectatorDelaySteps` is stored on `matches` (0 for private unrated, 2 for rated).
 - **Rationale**: Architecture draft; spec FR-025.
 
 ## R9. In-match chat hook

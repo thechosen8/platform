@@ -1,6 +1,12 @@
 node_modules
 dist
+build
+.svelte-kit
+.vite
 coverage
 *.log
+*.tsbuildinfo
 .shots
 .scratch
+.tmp
+deploy/.env

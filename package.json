@@ -2,20 +2,28 @@
   "name": "chosen8-platform",
   "private": true,
   "type": "module",
+  "packageManager": "bun@1.4.5",
   "workspaces": [
+    "apps/*",
+    "packages/*",
     "games/*/*",
-    "apps/*"
+    "tools/*"
   ],
   "scripts": {
-    "test": "node --test --test-concurrency=2 \"games/*/*/test/*.test.ts\"",
-    "typecheck": "tsc -p tsconfig.json && npm run check -w @chosen8/demo",
+    "typecheck": "tsc -p tsconfig.json && tsc -p apps/server/tsconfig.json && bun run --filter @chosen8/demo check",
+    "test": "bun packages/config/run-workspace-tests.ts",
+    "boundaries": "echo \"Boundaries check is configured in Story 2 (T025-T027).\"",
+    "lint": "echo \"Lint check is configured in Story 2 (T026-T027).\"",
+    "db:generate": "bun run --filter @chosen8/db db:generate",
+    "db:migrate": "bun run --filter @chosen8/db db:migrate",
     "sim": "node tools/sim/run.ts",
     "originality": "node games/conquest/scripts/originality-scan.ts",
-    "demo": "npm run dev -w @chosen8/demo",
-    "demo:build": "npm run build -w @chosen8/demo",
-    "demo:verify": "npm run verify -w @chosen8/demo"
+    "demo": "bun run --filter @chosen8/demo dev",
+    "demo:build": "bun run --filter @chosen8/demo build",
+    "demo:verify": "bun run --filter @chosen8/demo verify"
   },
   "devDependencies": {
-    "typescript": "^7.0.2"
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
   }
 }

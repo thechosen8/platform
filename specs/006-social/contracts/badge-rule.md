@@ -5,7 +5,7 @@ Types in `packages/platform/src/badges/types.ts`. The platform declares its rule
 ```ts
 type PlatformEvent =
   | { type: 'match.settled'; id: number; at: string; matchId: string; gameId: string; rated: boolean;
-      endReason: string;   // e.g. the game's own reason, or 'all-humans-left' (005)
+      endReason: string;   // the host's end kind: 'complete', 'cap' or 'all-left' (002, 005)
       seats: { seat: number; userId: string | null; placement: number; humans: number; facts: unknown }[] }
   | { type: 'rating.changed'; id: number; at: string; userId: string; poolKey: string;
       displayBefore: number; displayAfter: number; provisional: boolean }

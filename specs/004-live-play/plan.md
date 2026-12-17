@@ -6,7 +6,7 @@
 
 ## Summary
 
-Make matches playable live. The server gains a `MatchRoom` shell around 002's pure `reduceHost`, a pure lobby reducer for private rooms with codes, a match WebSocket gateway on Hono (through 001's runtime adapter), write-ahead persistence of steps and snapshots in PostgreSQL, pending submissions and a room lease in Redis, and boot recovery of running matches. The protocol package defines every message with Zod. The web app gains the room, lobby and match pages, a reusable match shell in `ui-kit` (seat bar, clocks, chat panel) and the reference game's UI. Spectators get the spectator view with a configurable delay; an in-match chat channel ships as a hook. Milestone M3 is done when 8 browser sessions finish a match, a reopened tab resumes within 2 s, and a server restart mid-match resumes it, all run for real.
+Make matches playable live. The server gains a `MatchRoom` shell around 002's pure host (`startHost`, `reduceHost`, `resumeHost`, `hostSync`), a pure lobby reducer for private rooms with codes, a match WebSocket gateway on Hono (through 001's runtime adapter), write-ahead persistence of steps, leaves and snapshots in PostgreSQL, pending submissions and a room lease in Redis, and boot recovery of running matches. The protocol package defines every message with Zod. The web app gains the room, lobby and match pages, a reusable match shell in `ui-kit` (seat bar, clocks, chat panel) and the reference game's UI. Spectators get the spectator view with a configurable delay; an in-match chat channel ships as a hook. Milestone M3 is done when 8 browser sessions finish a match, a reopened tab resumes within 2 s, and a server restart mid-match resumes it, all run for real.
 
 ## Technical Context
 
@@ -14,7 +14,7 @@ Make matches playable live. The server gains a `MatchRoom` shell around 002's pu
 
 **Primary Dependencies**: Hono WebSocket helpers per runtime (via 001's adapter), Drizzle ORM, `ioredis`, Zod, `ulid` (or an in-house ULID; decide at install), SvelteKit, Playwright (tests). Versions confirmed at install.
 
-**Storage**: PostgreSQL (`matches`, `match_seats`, `match_steps`, `match_snapshots`); Redis (room lease, pending submissions, rate-limit buckets).
+**Storage**: PostgreSQL (`matches`, `match_seats`, `match_steps`, `match_leaves`, `match_snapshots`); Redis (room lease, pending submissions, rate-limit buckets).
 
 **Testing**: Vitest (Node, two workers) for lobby reducer, room shell with fake I/O, protocol schemas; integration tests on Bun and Node with scripted WebSocket clients against PostgreSQL and Redis (8 clients play, kill a client and resync, kill the server and resume); a leak inspector that records every outgoing frame over 100 matches; Playwright with one browser, 8 contexts, one worker.
 
@@ -24,7 +24,7 @@ Make matches playable live. The server gains a `MatchRoom` shell around 002's pu
 
 **Performance Goals**: Round result to all 8 players within 1 s in 95% of rounds (SC-004); resync within 2 s of page load (SC-002); clocks within 0.5 s (SC-006). The 2,000-socket load target is 007.
 
-**Constraints**: Only `view()` output leaves a room; socket auth by cookie or session token and origin allow-list, and a language-neutral published schema for every message and payload, so a later native client of either kind can connect (FR-014, FR-014a, FR-014b, R13); step persisted before broadcast; 16 KB inbound frame cap; single server node at launch; development machine limits (one Playwright worker, check RAM first, remove test containers afterwards).
+**Constraints**: Only `view()` output leaves a room; socket auth by cookie or session token and origin allow-list, and a language-neutral published schema for every message and payload, so a later native client of either kind can connect (FR-014, FR-014a, FR-014b, R13); step persisted before it is sent, leaves persisted at once; 16 KB inbound frame cap; single server node at launch; development machine limits (one Playwright worker, check RAM first, remove test containers afterwards).
 
 **Scale/Scope**: About 15 message types, 4 tables, 3 web routes, one game UI.
 
@@ -38,7 +38,7 @@ Make matches playable live. The server gains a `MatchRoom` shell around 002's pu
 | II | Server Authority, Per-Player Views | Pass | Every action validated on the server; only per-connection `view()` output and audience-filtered events are sent; seed revealed only at end; leak inspector over 100 matches (FR-008, FR-009, SC-005). |
 | III | The Engine Knows No Game | Pass | Server and platform reach games only through `packages/games-registry`; adding a game needs its folder and one registry entry. |
 | IV | Proven by Tests and Simulation | Pass | Integration tests on both runtimes; the three acceptance checks run for real (quickstart). |
-| V | Settled Once, Recomputable Forever | Pass | `match_steps` insert before broadcast; snapshots every 25 steps; recovery from storage; replay endpoint after finish (FR-013, FR-021, R4). Settlement itself is 005. |
+| V | Settled Once, Recomputable Forever | Pass | `match_steps` insert (with every seat's ledger) before the step is sent; `match_leaves` written at once; snapshots every 25 steps; recovery from storage through `resumeHost`; replay endpoint after finish (FR-013, FR-021, R4). Settlement itself is 005. |
 | VI | Original Work Only | Pass | Reference game UI and symbols are drawn in-house. |
 | VII | Small, Portable, Explicit | Pass | Runtime-specific WebSocket code stays in 001's adapter; no room framework; one node at launch (R1, R3). |
 | VIII | Players First | Pass | Autopilot, bot takeover and no-show handling keep tables moving; keyboard, 44 px targets, symbols with colour, reduced motion; no free-text chat for guests and none at all until the owner decides (FR-016, FR-028, FR-030). |
@@ -66,7 +66,7 @@ specs/004-live-play/
 ```text
 packages/
   protocol/src/{match,errors,index}.ts      # Zod schemas for envelopes and messages
-  db/src/schema/matches.ts                  # matches, match_seats, match_steps, match_snapshots
+  db/src/schema/matches.ts                  # matches, match_seats, match_steps, match_leaves, match_snapshots
   db/drizzle/                               # new migration
   platform/src/lobby.ts                     # pure lobby reducer
   platform/src/room-codes.ts                # code alphabet, generation
@@ -79,7 +79,7 @@ apps/
   server/src/match/room.ts                  # MatchRoom: input queue, effect executor
   server/src/match/directory.ts             # Redis lease, connect URL
   server/src/match/recovery.ts              # boot recovery of running matches
-  server/src/match/persistence.ts           # step, snapshot, seats, pending submissions
+  server/src/match/persistence.ts           # step, leave, snapshot, seats, pending submissions
   server/src/match/spectators.ts            # delay buffer
   server/src/routes/rooms.ts                # POST /api/rooms, GET /api/rooms/:code
   server/src/routes/matches.ts              # connect, replay

@@ -17,7 +17,7 @@ These come from the constitution; a PR that breaks one is not merged.
 - **Rules are pure and deterministic.** A game's rules are plain TypeScript with no clock, no random calls and no I/O; randomness comes from the match seed. The same code runs on the server, in bots, in replays and in the simulator.
 - **The server is the authority, and players get views.** Only the output of a game's `view()` leaves a match room. Hidden information (other seats' orders, the secret seed) never reaches a client, a log or a test fixture that ships.
 - **The engine knows no game.** `games/*/rules` imports only the engine; bots import rules; nothing imports `apps/*`. A game is added with its own folder and one registry entry, without engine changes.
-- **The engine contract and the match state machine are the lead's.** They are written on the lead's side and reviewed by the lead; other agents build around them. A task marked "Lead:" in a task list is likewise never taken by a contributor. The draft in `specs/002-engine-core/contracts/` is version 0. Don't build against it, and don't change the contract in a PR for something else.
+- **The engine contract and the match state machine are the lead's.** They are written on the lead's side and reviewed by the lead; other agents build around them. A task marked "Lead:" in a task list is likewise never taken by a contributor. Version 1 in `specs/002-engine-core/contracts/` is published (2026-12-17): build against it, expect only additive changes, and don't change the contract in a PR for something else.
 - **Rule changes need evidence.** A change to a rule or to `DEFAULT_PARAMS` comes with a simulation run (10,000 matches, seed stated) recorded in the tuning record of `RULES.md`. A published rules version is frozen: later changes make a new version.
 - **Original work only.** No name, map, term, art or rules text from an existing game. Never describe the game by another game's name, in code, metadata, commit messages or marketing text.
 - **Settlement happens once.** Ratings, badges and history must be recomputable from stored matches, and retrying a settlement must not double anything.
@@ -93,15 +93,15 @@ This repository is private and all rights are reserved. Never put a secret, a to
 
 ## Checks
 
-Run these locally and paste the commands and results into the PR. There is no CI yet (feature 001 adds it); until then the local run is the evidence.
+Run these locally with Bun (after `bun install --frozen-lockfile`) and paste the commands and results into the PR. There is no CI yet (feature 001 adds it); until then the local run is the evidence.
 
 | Command | What it proves |
 |---|---|
-| `npm test` | Rules and bot tests, including property tests over seeded bot-only matches |
-| `npm run typecheck` | TypeScript and Svelte checks |
-| `npm run demo:build` | The demo builds |
-| `npm run demo:verify` | Full matches through the real page in a headless browser, failing on any console error |
-| `npm run sim -- --matches 10000 --seed <n>` | The balance report; required for any rule or parameter change |
+| `bun run test` | Rules, bot and server tests, including property tests over seeded bot-only matches |
+| `bun run typecheck` | TypeScript and Svelte checks |
+| `bun run demo:build` | The demo builds |
+| `bun run demo:verify` | Full matches through the real page in a headless browser, failing on any console error |
+| `bun run sim -- --matches 10000 --seed <n>` | The balance report; required for any rule or parameter change |
 
 Run focused checks while developing and all of them before asking for review. Features add their own checks as they land (the Compose stack, both runtimes, the property kit); each feature's `quickstart.md` lists them.
 

@@ -2,7 +2,7 @@
 
 **Feature**: 002-engine-core | **Version**: 1 | **Date**: 2026-12-17
 
-**Status: version 1, published by the lead on 2026-12-17.** It replaces draft v0; the differences are listed in [section 14](#14-what-changed-from-draft-v0). Five owner questions (sections 8 and 9) are open on issue #7; until Mihailo answers, the recommended behaviour written here applies. It builds on the types of [engine-contract.md](./engine-contract.md) (`GameDefinition`, `Decision`, `Outcome`, `MatchConfig`, `Rng` and the others).
+**Status: version 1, published by the lead on 2026-12-17.** It replaces draft v0; the differences are listed in [section 14](#14-what-changed-from-draft-v0). Six owner questions (sections 6, 8 and 9) are open on issue #7; until Mihailo answers, the recommended behaviour written here applies. It builds on the types of [engine-contract.md](./engine-contract.md) (`GameDefinition`, `Decision`, `Outcome`, `MatchConfig`, `Rng` and the others).
 
 The host lives in `packages/engine/src/match-core.ts`. It is pure: no I/O, no clock, no randomness of its own. The live server's match room (004), the simulator and the property kit are **shells**: they feed it inputs and carry out the effects it returns.
 
@@ -51,6 +51,7 @@ export type EndKind = 'complete' | 'cap' | 'all-left';
 export interface HostSettings {
   countdownMs: number;        // default 5000; 0 starts the first decision at once
   botBudgetMs: number;        // default 2000; a bot answer later than this is replaced by the default action
+  resumeMinMs: number;        // default 15000; after a restart the reopened decision runs at least this long
   botReactMs: number;         // default 1200; delay before a bot's answer counts in an 'any' window
   forfeitMissed: number;      // default 2
   forfeitOfflineMs: number;   // default 180000
@@ -77,6 +78,7 @@ export interface SeatState extends SeatLedger {
 export interface Slot<A> {
   seat: Seat;
   actor: 'player' | 'bot';   // who answers for the seat in this decision
+  timedOut: boolean;         // the player's time ran out and the stand-in took the slot
   turnEndsAt: number;        // free time ends
   dueAt: number;             // turn time and bank end
   // action null: pass. `at`: when it was given; for a bot's answer held in a window, when it starts to count.
@@ -235,11 +237,10 @@ For every bot slot the host emits `runBot` in the same result, so a seat without
 | 1 | The match is `running` | `NOT_RUNNING` |
 | 2 | `input.step` equals the host's `step` | `STALE_STEP` |
 | 3 | The seat has a slot in the open decision | `NOT_YOUR_TURN` |
-| 4 | The slot's `actor` is `player` | `SEAT_NOT_CONTROLLED` |
-| 5 | The slot has no answer by `default` (the seat's time has not run out) | `NOT_YOUR_TURN` |
-| 6 | The slot has no answer, or the decision is revisable | `ALREADY_SUBMITTED` |
-| 7 | The action passes `actionSchema` | `INVALID_ACTION` |
-| 8 | `def.validate(def.view(state, seat), seat, action)` accepts it | `ILLEGAL` with the game's code. If `validate` throws: `INVALID_ACTION`. |
+| 4 | The slot's `actor` is `player` (the stand-in is not answering it, which it does once the seat's time has run out) | `SEAT_NOT_CONTROLLED` |
+| 5 | The slot has no answer, or the decision is revisable | `ALREADY_SUBMITTED` |
+| 6 | The action passes `actionSchema` | `INVALID_ACTION` |
+| 7 | `def.validate(def.view(state, seat), seat, action)` accepts it | `ILLEGAL` with the game's code. If `validate` throws: `INVALID_ACTION`. |
 
 An accepted submission becomes the slot's answer (`by: 'player'`, `at: now`), sets `hasActed`, and is acknowledged with `reply ok`. Then:
 
@@ -248,8 +249,8 @@ An accepted submission becomes the slot's answer (`by: 'player'`, `at: now`), se
 
 **When time runs out.**
 
-- A `player` slot of an `'all'` decision still unanswered at its `dueAt`: the answer becomes `defaultAction(view, seat)`, `by: 'default'` (a pass if it is `null`, illegal or throws). The seat's `bankMs` becomes 0 and `missed` and `missedTotal` go up by one. If the player has acted before, the seat goes on autopilot. If not, the player is a no-show and the seat is left (section 8). `send seat`.
-- A `bot` slot of an `'all'` decision still unanswered at its `dueAt`: the default action is used the same way and `incidents` goes up by one.
+- A `player` slot of an `'all'` decision still unanswered at its `dueAt`: the stand-in takes the slot and plays this decision for the seat. The slot's actor becomes `bot`, `timedOut` is set, its `dueAt` becomes `now + botBudgetMs` and `runBot` is emitted. The seat's `bankMs` becomes 0. If the player has acted before, the seat goes on autopilot; the missed decision is counted when the step resolves (below). If not, the player is a no-show and the seat is left (section 8). `send seat`.
+- A `bot` slot of an `'all'` decision still unanswered at its `dueAt`: the answer becomes `defaultAction(view, seat)`, `by: 'default'` (a pass if it is `null`, illegal or throws), and `incidents` goes up by one. The default action is only this fallback for a bot that fails; a player who runs out of time is always played by the stand-in.
 - An `'any'` window at its closing time: the step resolves with an empty batch. No default action, no missed decision, no change to any bank.
 
 **Resolving** step `n = step + 1`:
@@ -261,7 +262,7 @@ An accepted submission becomes the slot's answer (`by: 'player'`, `at: now`), se
 5. The step record is `{ step: n, at: now, batch, seats }` with every seat's ledger after 2 and 3.
 6. Forfeits: a seat on autopilot that is offline and has `missed >= forfeitMissed` is left as `forfeited` (section 8).
 7. If `def.decision(newState)` is `null`, the match ends as `complete`. Otherwise, unless step 6 left no human in the match, the next decision opens at `now`.
-8. Each viewer gets `send step` with the events addressed to it, its view of the new state, the next decision (or `null`) and the seats whose players timed out in this step.
+8. Each viewer gets `send step` with the events addressed to it, its view of the new state, the next decision (or `null`) and the seats whose slots were `timedOut` in this step.
 
 Events are filtered by audience: a seat gets events `to: 'all'` and those that list it; `'spectator'` gets only `to: 'all'`.
 
@@ -354,7 +355,7 @@ What follows from this:
 3. For each leave record: the seat is left and its controller is `bot`. Applying a leave twice changes nothing.
 4. Everything that is not stored is reset: no open decision, no remembered replies, every human seat `connected: false` with `offlineSince: now`.
 5. The endings are checked in the order `complete`, `all-left` or `never-started`, `cap`. If one applies, the result is that `finish` or `abort` and nothing else.
-6. Otherwise the match goes on at `now`. A match that was in its countdown starts the countdown again. A running match gets its current decision opened as new: full turn time from `now`, banks as stored, `runBot` for bot slots, `schedule`.
+6. Otherwise the match goes on at `now`. A match that was in its countdown starts the countdown again. A running match gets its current decision opened as new: full turn time from `now` and never less than `resumeMinMs`, also for a window (004 FR-021), banks as stored, `runBot` for bot slots, `schedule`.
 
 Nothing is sent. Each connection that returns gets its picture from `hostSync`, and the shell feeds `conn` inputs as players reconnect. They have `forfeitOfflineMs` from the restart to do so. The cap keeps running from the original `runningSince`.
 
@@ -396,11 +397,11 @@ Because the host builds every payload, the tests of the host cover what leaves a
 |---|---|---|---|
 | 1 | In time | Seat 0 submits at 10 000 | `reply ok`, `send locked`. After the step, bank 25 000. |
 | 2 | On the bank | Seat 0 submits at 40 000 | `reply ok`. After the step, bank 20 000 − 10 000 + 5 000 = 15 000. |
-| 3 | Timeout | Seat 0 silent; `tick` at 50 000 | Seat 0's answer is the default action, `by: 'default'`; bank 0; `missed` 1; controller `autopilot`; `send seat`. The step message lists seat 0 in `timedOut`. |
+| 3 | Timeout | Seat 0 silent; `tick` at 50 000 | The stand-in takes seat 0's slot: `runBot` for seat 0, slot due at 52 000; bank 0; controller `autopilot`; `send seat`. When the step resolves with the bot's answer: `missed` 1, and the step message lists seat 0 in `timedOut`. |
 | 4 | Late tick | As 3, the tick comes at 50 400 | The same, at 50 400; the next decision opens at 50 400. |
-| 5 | One millisecond late | As 3 without a tick; seat 0 submits at 50 001 | The timeout is applied first. `NOT_YOUR_TURN` if the step is still open, `STALE_STEP` if it resolved. |
-| 6 | No-show | Seat 0 has never acted; silent; `tick` at 50 000 | Default action for this step; `persistLeave` (`noShow`, step 0) before `send seat`; controller `bot`. The match goes on. |
-| 7 | Autopilot does not wait | After 3, the next decision opens | `runBot` for seat 0 with the stand-in in the same result. When the step resolves, `missed` 2; connected, so still `autopilot`. |
+| 5 | One millisecond late | As 3 without a tick; seat 0 submits at 50 001 | The timeout is applied first. `SEAT_NOT_CONTROLLED` if the step is still open, `STALE_STEP` if it resolved. |
+| 6 | No-show | Seat 0 has never acted; silent; `tick` at 50 000 | `persistLeave` (`noShow`, step 0) before `send seat`; controller `bot`; `runBot` with the stand-in for its slot. The match goes on. |
+| 7 | Autopilot does not wait | After 3 and its step, the next decision opens | `runBot` for seat 0 with the stand-in in the same result. When the step resolves, `missed` 2; connected, so still `autopilot`. |
 | 8 | Reclaim | After 3, seat 0 connected, sends `reclaim` | `reply ok`; controller `human`; `missed` 0. A submit to the decision the stand-in is answering: `SEAT_NOT_CONTROLLED`. The next decision has a `player` slot. |
 | 9 | Forfeit by missed decisions | Seat 0 goes down at 5 000; times out as in 3; the next step resolves | At that resolution `missed` 2 and offline: `persistLeave` (`forfeited`). |
 | 10 | Forfeit by time | `turnMs: 300000`; seat 0 goes down at 5 000; `tick` at 185 000 | The earlier `schedule` named 185 000 or sooner. `persistLeave` (`forfeited`, step 0); `runBot` for its open slot. |
@@ -418,7 +419,7 @@ Because the host builds every payload, the tests of the host cover what leaves a
 | 22 | Repeated command | The same `submit` twice with one `cmdId` | The same reply twice; one answer. |
 | 23 | Stale step | `submit` with `step` one lower than the host's | `STALE_STEP`; nothing changes. |
 | 24 | Revision | A revisable decision; seat 0 submits at 5 000 and again at 35 000 with a new `cmdId` | Both `ok`; only the second is in the batch; one `locked`; bank charged from 30 000 to 35 000. |
-| 25 | Restart | `resumeHost` at time R with the snapshot of step 25, three step records and one leave record | State equal to the uninterrupted match at step 28; the left seat still left; humans offline since R; the decision open with full turn time from R; effects are `runBot` and `schedule` only. |
+| 25 | Restart | `resumeHost` at time R with the snapshot of step 25, three step records and one leave record | State equal to the uninterrupted match at step 28; the left seat still left; humans offline since R; the decision open with full turn time from R (at least `resumeMinMs`); effects are `runBot` and `schedule` only. |
 | 26 | Restart after the end | The stored steps end the game | `resumeHost` returns `finish` with the same outcome, facts and seats as the uninterrupted match. |
 | 27 | Clock steps back | An input with `now` below the host's latest | Handled as arriving at the latest time. |
 | 28 | Game fault | `resolve` throws | `abort` with `game-fault`; no `persistStep` for the failed step; no `finish`. |
@@ -445,3 +446,8 @@ Because the host builds every payload, the tests of the host cover what leaves a
 | Bots in windows not considered | Held for `botReactMs` | Otherwise a bot wins every window. |
 | Snapshot holds an open decision and submissions | Snapshot has no open decision | Smaller, holds no unresolved submission, and a restart reopens the decision anyway. |
 | Reply codes left to 004 | `ReplyCode` listed here | `ALREADY_SUBMITTED` and `NOT_RUNNING` are new for 004's protocol. |
+
+**Changed on the day of publication (2026-12-17, lead),** before anything was built against version 1:
+
+- **A player who runs out of time is played by the stand-in in that same decision,** not given the default action. The specs disagreed: 002 and 004 said the default action, 008 FR-007 said the stand-in. The lead chose the stand-in (one rule for every seat without an answering player, and a late player does not lose a whole decision), and the owner decides (issue #7, question 6). The default action is now only the fallback for a bot that fails. A submission after the timeout is answered `SEAT_NOT_CONTROLLED`.
+- **After a restart the reopened decision runs at least `resumeMinMs`** (15 s, 004 FR-021), so a short window is not lost while players reconnect.

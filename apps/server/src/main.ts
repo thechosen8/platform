@@ -1,0 +1,63 @@
+import { createApp } from './app.ts';
+import { loadEnv } from './env.ts';
+import { loadAdapter, resolveRuntime } from './runtime/load.ts';
+
+const SHUTDOWN_TIMEOUT_MS = 5000;
+
+async function start(): Promise<void> {
+  const env = loadEnv();
+  const runtime = resolveRuntime(env.SERVER_RUNTIME);
+  const adapter = await loadAdapter(runtime);
+  const app = createApp({ runtime: adapter.name });
+
+  const handle = await adapter.serve(app, env.PORT);
+  console.log(
+    JSON.stringify({
+      level: 'info',
+      msg: 'server_started',
+      runtime: adapter.name,
+      port: handle.port,
+    }),
+  );
+
+  let shuttingDown = false;
+  const shutdown = (signal: string): void => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(JSON.stringify({ level: 'info', msg: 'server_stopping', signal }));
+
+    const timer = setTimeout(() => {
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          msg: 'server_shutdown_timeout',
+          timeoutMs: SHUTDOWN_TIMEOUT_MS,
+        }),
+      );
+      process.exit(1);
+    }, SHUTDOWN_TIMEOUT_MS);
+    timer.unref();
+
+    void handle
+      .close()
+      .then(() => {
+        clearTimeout(timer);
+        process.exit(0);
+      })
+      .catch((err: unknown) => {
+        clearTimeout(timer);
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(JSON.stringify({ level: 'error', msg: 'server_shutdown_failed', error: message }));
+        process.exit(1);
+      });
+  };
+
+  process.once('SIGINT', () => shutdown('SIGINT'));
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+}
+
+start().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : String(err);
+  console.error(JSON.stringify({ level: 'error', msg: 'server_start_failed', error: message }));
+  process.exit(1);
+});
