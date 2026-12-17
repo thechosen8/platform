@@ -26,6 +26,22 @@
       </span>
     </p>
   {/if}
+  <nav aria-label="Account">
+    <ul class="account-links">
+      {#if identity === null}
+        <li><a href="/signin">Sign in</a></li>
+        <li><a href="/signup">Create an account</a></li>
+      {:else if !identity.isGuest}
+        <li><a href="/settings/account">Account settings</a></li>
+        <li>
+          <!-- A plain form post, so signing out works with JavaScript off. -->
+          <form method="POST" action="/signout">
+            <button type="submit" data-testid="sign-out">Sign out</button>
+          </form>
+        </li>
+      {/if}
+    </ul>
+  </nav>
 </header>
 
 {#if identity?.isGuest}
@@ -36,6 +52,15 @@
 {/if}
 
 {@render children()}
+
+<footer class="site-footer">
+  <nav aria-label="About this site">
+    <ul>
+      <li><a href="/terms">Terms</a></li>
+      <li><a href="/privacy">Privacy</a></li>
+    </ul>
+  </nav>
+</footer>
 
 <style>
   :global(body) {
@@ -93,12 +118,113 @@
     border-block-end: 1px solid;
   }
 
-  .save-progress a {
+  .account-links,
+  .site-footer ul {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 1rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .account-links a,
+  .site-footer a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 48px;
+  }
+
+  .site-footer {
+    margin-block-start: 2rem;
+    padding: 0.5rem 1rem;
+    border-block-start: 1px solid;
+  }
+
+  /* The forms of every page: one column, fields with their labels above, 48px targets. */
+  :global(main) {
+    max-inline-size: 40rem;
+    padding: 1rem;
+  }
+
+  :global(.field) {
+    margin-block: 1rem;
+  }
+
+  :global(.field label) {
+    display: block;
+    font-weight: 700;
+  }
+
+  :global(.field input:not([type='checkbox'])) {
+    box-sizing: border-box;
+    inline-size: 100%;
+    max-inline-size: 28rem;
+    min-block-size: 48px;
+    padding: 0.5rem;
+    font: inherit;
+    font-size: max(1rem, 1em);
+  }
+
+  :global(.field.check) {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: start;
+    gap: 0.25rem 0.75rem;
+  }
+
+  :global(.field.check input) {
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+    margin: 0.75rem 0;
+  }
+
+  :global(.field.check label) {
+    padding-block: 0.75rem;
+    font-weight: 400;
+  }
+
+  :global(.field.check .error) {
+    grid-column: 1 / -1;
+  }
+
+  :global(.hint) {
+    margin: 0;
+  }
+
+  :global(.error) {
+    margin: 0.25rem 0 0;
+    font-weight: 700;
+  }
+
+  :global(.error)::before {
+    content: '! ';
+  }
+
+  :global(.notice),
+  :global(.problem) {
+    padding: 0.75rem 1rem;
+    border: 2px solid;
+  }
+
+  :global(.problem) {
+    border-inline-start-width: 0.5rem;
+  }
+
+  :global(button) {
+    min-block-size: 48px;
+    padding: 0.5rem 1.25rem;
+    font: inherit;
+    font-size: max(1rem, 1em);
+  }
+
+  :global(main a) {
     display: inline-block;
     padding-block: 0.75rem;
   }
 
-  .visually-hidden {
+  :global(.visually-hidden) {
     position: absolute;
     clip-path: inset(50%);
     overflow: hidden;
@@ -108,5 +234,10 @@
     padding: 0;
     border: 0;
     white-space: nowrap;
+  }
+
+  .save-progress a {
+    display: inline-block;
+    padding-block: 0.75rem;
   }
 </style>
