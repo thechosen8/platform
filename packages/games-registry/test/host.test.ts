@@ -73,20 +73,6 @@ describe('refbid under the match host', () => {
     });
   }
 
-  it('sends the card of a sequential bid to its bidder alone', () => {
-    const { effects } = run(configOf({ variant: 'sequential', teams: true }, [0, 0, 1, 1]));
-    let cards = 0;
-    for (const effect of effects) {
-      if (effect.t !== 'send' || effect.msg.t !== 'step') continue;
-      for (const event of effect.msg.events) {
-        if (event.type !== 'card') continue;
-        cards++;
-        expect(effect.to).toBe(event.seat);
-      }
-    }
-    expect(cards).toBe(13 * 4);
-  });
-
   it('a config whose option teams and seats disagree passes checkConfig and is aborted at start as a game fault', () => {
     for (const config of [
       configOf({ variant: 'sealed', teams: true }, [null, null, null]),

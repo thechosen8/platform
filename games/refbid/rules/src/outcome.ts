@@ -3,7 +3,7 @@
 import type { Outcome, SeatSetup } from '@chosen8/engine';
 import { isOver } from './decision.ts';
 import { CARDS } from './state.ts';
-import type { RefbidOptions, RefbidState } from './state.ts';
+import type { RefbidFacts, RefbidOptions, RefbidState } from './state.ts';
 
 /**
  * The ranking if the match stopped at this state (R15), so it works on every state. A side is a team,
@@ -20,6 +20,23 @@ export function outcome(state: RefbidState): Outcome {
     placements: sideScore.map((mine, seat) => ({ seat, place: 1 + sideScore.filter((other) => other > mine).length })),
     reason: isOver(state) ? 'complete' : 'unfinished',
   };
+}
+
+/**
+ * One entry per seat, indexed by seat, read from the finished rounds; the state keeps everything they
+ * need. It works on any state: a round still being played is in no fact. The outcome is not used,
+ * because these facts describe what a seat did, not where it placed.
+ */
+export function facts(state: RefbidState, _outcome: Outcome): RefbidFacts[] {
+  return state.scores.map((score, seat) => {
+    const prizes: number[] = [];
+    const matchedRounds: number[] = [];
+    state.rounds.forEach((round, index) => {
+      if (round.winner === seat) prizes.push(round.prize);
+      if (round.bids.some((bid, other) => other !== seat && bid === round.bids[seat])) matchedRounds.push(index + 1);
+    });
+    return { score, prizes, matchedRounds };
+  });
 }
 
 /** One step per round in the sealed variant, one per bid in the sequential one (R9, R10, R12). */

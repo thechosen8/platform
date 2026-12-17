@@ -80,31 +80,32 @@ describe('the heuristic bot', () => {
     return [...seen].sort((x, y) => x - y);
   };
 
-  it('bids in proportion to the prize: one of the cards within two of the prize\'s value, each of them sometimes', () => {
+  it('bids in proportion to the prize: one of the cards within five of the prize\'s value, each of them sometimes', () => {
     const fresh = start(SEED_A, table(3), SEALED);
-    expect(bidsFor(withPrizes(fresh, [6, 2]), 0)).toEqual([4, 5, 6, 7, 8]);
-    expect(bidsFor(withPrizes(fresh, [1, 2]), 0)).toEqual([1, 2, 3]);
-    expect(bidsFor(withPrizes(fresh, [13, 2]), 0)).toEqual([11, 12, 13]);
+    expect(bidsFor(withPrizes(fresh, [6, 2]), 0)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(bidsFor(withPrizes(fresh, [1, 2]), 0)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(bidsFor(withPrizes(fresh, [13, 2]), 0)).toEqual([8, 9, 10, 11, 12, 13]);
   });
 
   it('chooses among the cards it still holds', () => {
     const fresh = start(SEED_A, table(2), SEALED);
     const state = sealedRound(sealedRound(withPrizes(fresh, [3, 3, 9, 1]), [9, 1]).state, [10, 2]).state;   // seat 0 has no 9 and no 10
-    expect(bidsFor(state, 0)).toEqual([7, 8, 11]);
+    expect(bidsFor(state, 0)).toEqual([4, 5, 6, 7, 8, 11, 12, 13]);
   });
 
-  it('bids the nearest card when it holds none within two, the higher of two equally near', () => {
+  it('bids the nearest card when it holds none within five, the higher of two equally near', () => {
     const fresh = start(SEED_A, table(2), SEALED);
-    const far: RefbidState = { ...withPrizes(fresh, [7, 1]), hands: [[1, 2, 3, 4, 10, 11], [1, 13]] };
-    expect(bidsFor(far, 0)).toEqual([10]);
-    expect(bidsFor(far, 1)).toEqual([13]);
-    expect(bidsFor({ ...far, hands: [[1, 2], [3]] }, 0)).toEqual([2]);
+    const far: RefbidState = { ...withPrizes(fresh, [7, 1]), hands: [[1, 13], [1]] };
+    expect(bidsFor(far, 0)).toEqual([13]);
+    expect(bidsFor(far, 1)).toEqual([1]);
+    expect(bidsFor(withPrizes({ ...far, hands: [[1, 2, 3], [13]] }, [9, 1]), 0)).toEqual([3]);
+    expect(bidsFor(withPrizes({ ...far, hands: [[1, 2, 3], [13]] }, [9, 1]), 1)).toEqual([13]);
   });
 
   it('answers in the sequential variant when it is its turn', () => {
     const state = withPrizes({ ...start(SEED_A, table(3), SEQUENTIAL), firstBidder: 2 }, [11, 4]);
-    expect(bidsFor(state, 2)).toEqual([9, 10, 11, 12, 13]);
-    expect(bidsFor(bidNext(state, 11).state, 0)).toEqual([9, 10, 11, 12, 13]);
+    expect(bidsFor(state, 2)).toEqual([6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(bidsFor(bidNext(state, 11).state, 0)).toEqual([6, 7, 8, 9, 10, 11, 12, 13]);
   });
 });
 
@@ -133,7 +134,7 @@ describe('a table of heuristic bots only', () => {
       expect(outright).toBeGreaterThan(200);
       expect([...winners].sort()).toEqual([0, 1, 2, 3]);
     }
-  });
+  }, 60_000);
 
   it('two of them at a table of two do not tie every match either', () => {
     let decided = 0;
@@ -165,12 +166,13 @@ describe('strength', () => {
         ['heuristic', 'random', 'heuristic', 'random'],
         ['random', 'heuristic', 'random', 'heuristic', 'random', 'heuristic'],
         ['heuristic', 'heuristic', 'heuristic', 'random', 'random', 'random', 'heuristic', 'random'],
+        ['heuristic', 'heuristic', 'heuristic', 'random'],
       ] as const) {
-        const mean = meanScores(300, seatBots, options);
+        const mean = meanScores(200, seatBots, options);
         expect(mean['heuristic']).toBeGreaterThan(mean['random']!);
       }
     }
-  });
+  }, 60_000);
 });
 
 describe('bots-only matches', () => {

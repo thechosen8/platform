@@ -66,14 +66,21 @@ export type RefbidEvent =
   | { type: 'reveal'; round: number; prize: number; bids: number[]; winner: Seat | null; scores: number[] }
   | { type: 'prize'; round: number; prize: number };   // the next round's prize is turned up
 
-/** Refbid's choice for the engine's six types. It keeps no facts. */
+/** What a match leaves behind for one seat, for badges and statistics. It describes the seat, not its side. */
+export interface RefbidFacts {
+  score: number;             // the seat's own score
+  prizes: number[];          // the prizes it won, in the order of the rounds
+  matchedRounds: number[];   // the rounds, counted from 1, in which another seat bid the same value
+}
+
+/** Refbid's choice for the engine's six types. */
 export interface RefbidTypes {
   state: RefbidState;
   action: RefbidAction;
   view: RefbidView;
   event: RefbidEvent;
   options: RefbidOptions;
-  facts: null;
+  facts: RefbidFacts;
 }
 
 /** Why `validate` refused a bid. */

@@ -3,7 +3,7 @@
 
 import type { GameDefinition } from '@chosen8/engine';
 import { decision } from './decision.ts';
-import { maxSteps, outcome } from './outcome.ts';
+import { facts, maxSteps, outcome } from './outcome.ts';
 import { resolve } from './resolve.ts';
 import { setup } from './setup.ts';
 import { actionSchema, optionsSchema } from './state.ts';
@@ -11,7 +11,17 @@ import type { RefbidTypes } from './state.ts';
 import { defaultAction, validate } from './validate.ts';
 import { view } from './view.ts';
 
-export const refbid: GameDefinition<RefbidTypes> = {
+/** Freezes an object and every object in it, so that a write throws. Functions are left as they are. */
+function frozen<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const inner of Object.values(value)) frozen(inner);
+  }
+  return value;
+}
+
+/** The definition. It is frozen with everything in it: one object serves every match on a server. */
+export const refbid: GameDefinition<RefbidTypes> = frozen({
   id: 'refbid',
   rulesVersion: 1,
 
@@ -31,9 +41,10 @@ export const refbid: GameDefinition<RefbidTypes> = {
   defaultAction,
   resolve,
   outcome,
-};
+  facts,
+});
 
 export { CARDS } from './state.ts';
 export type {
-  RefbidAction, RefbidEvent, RefbidOptions, RefbidRefusal, RefbidState, RefbidTypes, RefbidVariant, RefbidView, RoundResult,
+  RefbidAction, RefbidEvent, RefbidFacts, RefbidOptions, RefbidRefusal, RefbidState, RefbidTypes, RefbidVariant, RefbidView, RoundResult,
 } from './state.ts';
