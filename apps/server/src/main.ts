@@ -31,6 +31,21 @@ async function start(): Promise<void> {
   // The site's public origin is the first entry of ALLOWED_ORIGINS (research.md, wave 2).
   const [webOrigin] = env.ALLOWED_ORIGINS;
   if (webOrigin === undefined) throw new Error('ALLOWED_ORIGINS is empty');
+  // Chosen here so a wrong mail setting stops the start.
+  const mail = createMailerForEnvironment({
+    from: env.MAIL_FROM,
+    host: env.SMTP_HOST,
+    port: env.SMTP_PORT,
+    secure: env.SMTP_SECURE,
+    requireTls: env.SMTP_REQUIRE_TLS,
+    user: env.SMTP_USER,
+    password: env.SMTP_PASSWORD,
+    nodeEnv: env.NODE_ENV,
+    log,
+  });
+  log(JSON.stringify({ level: 'info', msg: 'mailer_selected', kind: mail.kind }));
+
+  const signUp = { termsVersion: env.TERMS_VERSION, privacyVersion: env.PRIVACY_VERSION, minAccountAge: env.MIN_ACCOUNT_AGE };
   const auth = createAuth({
     db: database.db,
     secret: env.AUTH_SECRET,
@@ -45,22 +60,10 @@ async function start(): Promise<void> {
         ? { clientId: env.DISCORD_CLIENT_ID, clientSecret: env.DISCORD_CLIENT_SECRET }
         : undefined,
     log,
+    // Verification, reset and email-change mails (spec FR-031).
+    mailer: mail.mailer,
+    signUp,
   });
-  // Chosen here so a wrong mail setting stops the start; the routes that send mail take it from
-  // here as they are built (verification in T033, reset in T035).
-  const mail = createMailerForEnvironment({
-    from: env.MAIL_FROM,
-    host: env.SMTP_HOST,
-    port: env.SMTP_PORT,
-    secure: env.SMTP_SECURE,
-    requireTls: env.SMTP_REQUIRE_TLS,
-    user: env.SMTP_USER,
-    password: env.SMTP_PASSWORD,
-    nodeEnv: env.NODE_ENV,
-    log,
-  });
-  log(JSON.stringify({ level: 'info', msg: 'mailer_selected', kind: mail.kind }));
-
   // The limiter's own connection. A command sent while Redis is away fails at once instead of
   // waiting in a queue: a take that ran late would spend a token for a request already refused.
   // The client keeps reconnecting by itself; the health check reports the outage.
@@ -71,7 +74,7 @@ async function start(): Promise<void> {
   const app = createApp({
     runtime: adapter.name,
     healthChecker,
-    accounts: { auth, db: database.db, allowedOrigins: env.ALLOWED_ORIGINS, rateLimiter },
+    accounts: { auth, db: database.db, allowedOrigins: env.ALLOWED_ORIGINS, rateLimiter, signUp },
   });
 
   // The adapters take a plain `Hono`; they only call `fetch`, so the route and variable types

@@ -2,7 +2,7 @@ import { runMigrations } from '@chosen8/db/migrate';
 import { createScratchDatabase, type ScratchDatabase } from '@chosen8/db/testing';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { freshAddress } from '../helpers/accounts-server.ts';
+import { freshAddress, signUpBody } from '../helpers/accounts-server.ts';
 import { clientAddress } from '../../src/middleware/session.ts';
 import type { RuntimeName } from '../../src/runtime/adapter.ts';
 import { getFreePort, spawnServer, type SpawnedServer } from '../helpers/spawn-server.ts';
@@ -98,16 +98,16 @@ for (const runtime of selectedRuntimes()) {
       return { cookie, bearer };
     }
 
-    async function newAccount(forwardedFor = '203.0.113.7'): Promise<SignedIn> {
+    async function newAccount(forwardedFor = '203.0.113.7'): Promise<SignedIn & { email: string }> {
       seq += 1;
-      const response = await request('/api/auth/sign-up/email', {
-        method: 'POST',
-        headers: { origin: webOrigin, 'x-forwarded-for': forwardedFor },
-        body: { name: '', email: `player-${runtime}-${seq}@chosen8.example`, password: PASSWORD },
-      });
+      const email = `player-${runtime}-${seq}@chosen8.example`;
+      const signUp = await request('/api/auth/sign-up/email', { method: 'POST', headers: { origin: webOrigin, 'x-forwarded-for': forwardedFor }, body: signUpBody(email) });
+      expect(signUp.status).toBe(200);
+      // Signing up signs nobody in (FR-010); the session is the sign-in's.
+      const response = await request('/api/auth/sign-in/email', { method: 'POST', headers: { origin: webOrigin, 'x-forwarded-for': forwardedFor }, body: { email, password: PASSWORD } });
       expect(response.status).toBe(200);
       const body = (await response.json()) as { user: { id: string } };
-      return { userId: body.user.id, ...sessionOf(response) };
+      return { userId: body.user.id, email, ...sessionOf(response) };
     }
 
     async function newGuest(): Promise<SignedIn> {
@@ -177,11 +177,20 @@ for (const runtime of selectedRuntimes()) {
       '203.0.113.7, 198.51.100.1',
       'not-an-address',
       '203.0.113.7:4000',
-    ])('reads the client address %s as the library stores it (finding 13)', async (forwardedFor) => {
-      const account = await newAccount(forwardedFor);
-      const [row] = await sessionRows(account.userId);
-      // The library stores "no address" as an empty string.
-      expect(row?.ip_address || null).toBe(clientAddress(new Headers({ 'x-forwarded-for': forwardedFor })));
+    ])('reads the client address %s as the library stores it, or refuses the sign-in without one (finding 13)', async (forwardedFor) => {
+      const expected = clientAddress(new Headers({ 'x-forwarded-for': forwardedFor }));
+      const account = await newAccount();
+      const signIn = await request('/api/auth/sign-in/email', { method: 'POST', headers: { origin: webOrigin, 'x-forwarded-for': forwardedFor }, body: { email: account.email, password: PASSWORD } });
+      const rows = await sessionRows(account.userId);
+      if (expected === null) {
+        // The sign-in limit counts per client address, so a request without exactly one is refused before the library.
+        expect(signIn.status).toBe(400);
+        expect(await signIn.json()).toMatchObject({ code: 'CLIENT_ADDRESS_MISSING' });
+        expect(rows).toHaveLength(1);
+        return;
+      }
+      expect(signIn.status).toBe(200);
+      expect(rows.map((row) => row.ip_address).sort()).toEqual(['203.0.113.7', expected].sort());
     });
 
     describe('error answers of the library\'s routes have the shared body (finding 14)', () => {
@@ -218,7 +227,7 @@ for (const runtime of selectedRuntimes()) {
       it('a wrong password gets a code and a message, and says nothing about the address', async () => {
         const response = await request('/api/auth/sign-in/email', {
           method: 'POST',
-          headers: { origin: webOrigin },
+          headers: { origin: webOrigin, 'x-forwarded-for': freshAddress() },
           body: { email: 'nobody-here@chosen8.example', password: PASSWORD },
         });
         expect(response.status).toBe(401);
@@ -264,7 +273,7 @@ for (const runtime of selectedRuntimes()) {
         const response = await request('/api/auth/sign-up/email', {
           method: 'POST',
           headers: { origin: webOrigin },
-          body: { name: '', email: 'deleted-abc@placeholder.invalid', password: PASSWORD },
+          body: signUpBody('deleted-abc@placeholder.invalid'),
         });
         expect(response.status).toBe(400);
         expect(((await response.json()) as { code: string }).code).toBe('INVALID_EMAIL');
@@ -536,7 +545,8 @@ for (const runtime of selectedRuntimes()) {
       const email = 'reader-down@chosen8.example';
       const response = await fetch(`${server.url}/api/auth/sign-in/email`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', origin: webOrigin },
+        // The sign-in limit needs a client address, and looks the account up before the library does.
+        headers: { 'content-type': 'application/json', origin: webOrigin, 'x-forwarded-for': '203.0.113.9' },
         body: JSON.stringify({ email, password: PASSWORD }),
       });
       expect(response.status).toBe(500);
@@ -546,7 +556,7 @@ for (const runtime of selectedRuntimes()) {
       const signUp = await fetch(`${server.url}/api/auth/sign-up/email`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', origin: webOrigin },
-        body: JSON.stringify({ name: '', email, password: PASSWORD }),
+        body: JSON.stringify(signUpBody(email)),
       });
       expect(signUp.status).toBe(500);
       const withCookie = await fetch(`${server.url}/api/me`, { headers: { cookie: 'chosen8.session_token=made-up-token.bWFkZS11cA' } });

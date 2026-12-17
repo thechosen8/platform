@@ -46,6 +46,10 @@ export type { LogLine } from './log.ts';
  * `/send-verification-email` and `/change-email`. Those links work more than once and a newer
  * one does not end an older one, so the platform has links of its own (./email-links.ts), and
  * the server answers the same three paths itself, by `POST`.
+ *
+ * And `/list-sessions`, which returns the token of every session the asker has, with
+ * `/revoke-session`, which takes one: a device is shown its sessions without their tokens
+ * (`listOwnSessions`) and ends the others with `/revoke-other-sessions`.
  */
 export const CLOSED_LIBRARY_PATHS = [
   '/get-access-token',
@@ -56,6 +60,8 @@ export const CLOSED_LIBRARY_PATHS = [
   '/verify-email',
   '/send-verification-email',
   '/change-email',
+  '/list-sessions',
+  '/revoke-session',
 ] as const;
 
 /** A reset link works this long (spec FR-009); the mail says the same. */

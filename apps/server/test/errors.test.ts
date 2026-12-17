@@ -62,6 +62,7 @@ describe('withErrorBody: the library\'s error answers get the shared body (revie
 
 /** These requests never reach a limit. */
 const NO_LIMITER = {} as RateLimiter;
+const SIGN_UP = { termsVersion: 'draft-1', privacyVersion: 'draft-1', minAccountAge: 16 };
 
 describe('an error nobody handled (findings 2, 19)', () => {
   const SECRET_TEXT = 'select "id" from "user" where "email" = reader@chosen8.example -- params: fixture-token';
@@ -76,14 +77,15 @@ describe('an error nobody handled (findings 2, 19)', () => {
     } as unknown as Auth;
     return createApp({
       runtime: 'node',
-      accounts: { auth, db: {} as Database, allowedOrigins: ['https://chosen8.example'], rateLimiter: NO_LIMITER },
+      accounts: { auth, db: {} as Database, allowedOrigins: ['https://chosen8.example'], rateLimiter: NO_LIMITER, signUp: SIGN_UP },
       log: (line) => lines.push(line),
     });
   }
 
   it('answers INTERNAL and logs the name of the error, never its message or what it carries', async () => {
     const lines: string[] = [];
-    const response = await appThatFails(lines).request('/api/auth/sign-in/email', {
+    // A route of the library that no limit stands in front of, so the request reaches the handler.
+    const response = await appThatFails(lines).request('/api/auth/request-password-reset', {
       method: 'POST',
       headers: { origin: 'https://chosen8.example', 'content-type': 'application/json' },
       body: JSON.stringify({ email: 'reader@chosen8.example', password: 'fixture-password-1' }),
@@ -107,7 +109,7 @@ describe('an error nobody handled (findings 2, 19)', () => {
         },
       },
     } as unknown as Auth;
-    const app = createApp({ runtime: 'node', accounts: { auth, db: {} as Database, allowedOrigins: ['https://chosen8.example'], rateLimiter: NO_LIMITER }, log: (line) => lines.push(line) });
+    const app = createApp({ runtime: 'node', accounts: { auth, db: {} as Database, allowedOrigins: ['https://chosen8.example'], rateLimiter: NO_LIMITER, signUp: SIGN_UP }, log: (line) => lines.push(line) });
     const response = await app.request('/api/me');
     expect(response.status).toBe(500);
     expect(lines).toEqual([JSON.stringify({ level: 'error', msg: 'request_failed', error: 'TypeError' })]);
@@ -134,7 +136,7 @@ describe('last seen cannot fail a request (T025)', () => {
     let asked = 0;
     const app = createApp({
       runtime: 'node',
-      accounts: { auth, db, allowedOrigins: ['https://chosen8.example'], rateLimiter: NO_LIMITER },
+      accounts: { auth, db, allowedOrigins: ['https://chosen8.example'], rateLimiter: NO_LIMITER, signUp: SIGN_UP },
       log: () => {
         asked += 1;
         throw new Error('the log is closed in a test');
@@ -172,7 +174,7 @@ describe('last seen cannot fail a request (T025)', () => {
     } as unknown as Auth;
     // A database handle on which every statement throws.
     const db = new Proxy({}, { get: () => () => { throw new RangeError('select "id" from "user" -- reader@chosen8.example'); } }) as unknown as Database;
-    const app = createApp({ runtime: 'node', accounts: { auth, db, allowedOrigins: ['https://chosen8.example'], rateLimiter: NO_LIMITER }, log: (line) => lines.push(line) });
+    const app = createApp({ runtime: 'node', accounts: { auth, db, allowedOrigins: ['https://chosen8.example'], rateLimiter: NO_LIMITER, signUp: SIGN_UP }, log: (line) => lines.push(line) });
     const response = await app.request('/api/auth/get-session');
     expect(response.status).toBe(204);
     await new Promise((next) => setImmediate(next));
