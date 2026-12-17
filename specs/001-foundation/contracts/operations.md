@@ -42,6 +42,7 @@ Listed in `deploy/.env.example`. Missing required values stop the service at sta
 | `ACME_EMAIL` | caddy | yes | Contact address for the certificate authority. |
 | `SERVER_RUNTIME` | compose | yes | `bun` or `node`; selects the server image tag. |
 | `DATABASE_URL` | server, worker, migrate | yes | PostgreSQL connection string (internal network). |
+| `MIGRATIONS_FOLDER` | migrate | no | Another folder of migrations for the migrate command, used by its tests. The stack never sets it; the image runs the migrations it was built with. |
 | `POSTGRES_PASSWORD` | postgres, backup | yes | Database superuser password. |
 | `REDIS_URL` | server, worker | yes | Redis connection string (internal network). |
 | `PORT` | server, web | no | Listen port for a run outside the stack; defaults 3000 (server) and 3001 (web). In the stack the Compose file sets these two ports and the proxy routes to them, so `PORT` is not in `.env`. |
