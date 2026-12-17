@@ -1,0 +1,241 @@
+---
+
+description: "Task list for 001-foundation"
+---
+
+# Tasks: Foundation (monorepo, CI, deployment stack, migrations, backups)
+
+**Input**: Design documents from `/specs/001-foundation/`
+
+**Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/operations.md, quickstart.md
+
+**Tests**: Included. The constitution (principle IV) requires tests for every feature, and the spec's acceptance scenarios are written as checks.
+
+**Organization**: Tasks are grouped by user story so each story can be implemented and tested on its own.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: Can run in parallel (different files, no dependencies)
+- **[Story]**: Which user story this task belongs to (US1-US5)
+- Paths are relative to the repository root, following plan.md
+
+---
+
+## Phase 1: Setup (Shared Infrastructure)
+
+**Purpose**: Move the existing npm workspace to the monorepo layout without changing any behaviour.
+
+- [ ] T001 Install Bun on the development machine, confirm the version, and record it in the `packageManager` field of `package.json`
+- [ ] T002 Move `tsconfig.base.json` to `packages/config/tsconfig.base.json` with a `packages/config/package.json`, and update every `tsconfig.json` (root, `apps/demo`, `games/conquest/rules`, `games/conquest/bots`) to extend it
+- [ ] T003 Change the workspace list in `package.json` to `apps/*`, `packages/*`, `games/*/*`, `tools/*` (research R1)
+- [ ] T004 [P] Add `tools/sim/package.json` (`@chosen8/sim`) so the simulator is a workspace, keeping `node tools/sim/run.ts` working
+- [ ] T005 Generate `bun.lock` with `bun install`, delete `package-lock.json`, and confirm `bun install --frozen-lockfile` passes on a clean checkout
+- [ ] T006 Pin every dependency in every `package.json` to an exact version confirmed at install time (FR-004), including TypeScript
+- [ ] T007 [P] Add `node_modules`, `deploy/.env`, build outputs and test scratch folders to `.gitignore`
+
+---
+
+## Phase 2: Foundational (Blocking Prerequisites)
+
+**Purpose**: Shared scripts, test runner and a minimal server that every story needs.
+
+**⚠️ CRITICAL**: No user story work can begin until this phase is complete
+
+- [ ] T008 Add shared Vitest config with `maxWorkers: 2` in `packages/config/vitest.config.ts` (FR-008, research R3)
+- [ ] T009 Add root scripts `typecheck`, `test`, `boundaries`, `lint`, `db:generate`, `db:migrate` in `package.json`; `test` runs each workspace's own `test` script so the existing `node:test` suites keep running (contracts/operations.md section 4)
+- [ ] T010 [P] Create `apps/server/package.json` and `apps/server/tsconfig.json` with Hono, `@hono/node-server`, `@hono/node-ws`, `ioredis`, `postgres`, Zod pinned
+- [ ] T011 [P] Implement the environment schema with fail-fast startup in `apps/server/src/env.ts` (FR-018, contracts/operations.md section 2)
+- [ ] T012 Define the `RuntimeAdapter` interface in `apps/server/src/runtime/adapter.ts` (contracts/operations.md section 3)
+- [ ] T013 [P] Implement the Bun adapter in `apps/server/src/runtime/bun.ts`
+- [ ] T014 [P] Implement the Node adapter in `apps/server/src/runtime/node.ts`
+- [ ] T015 Create the Hono app with a placeholder `GET /api/health` in `apps/server/src/app.ts` and the entry point choosing the adapter from `SERVER_RUNTIME` in `apps/server/src/main.ts`
+
+**Checkpoint**: `bun run typecheck` and `bun run test` pass locally; the server starts on both runtimes.
+
+---
+
+## Phase 3: User Story 1 - One repository, one set of checks (Priority: P1) 🎯 MVP
+
+**Goal**: One install and one command per check; CI runs them on every change, with server tests on Bun and Node.
+
+**Independent Test**: Clean checkout → install, typecheck, test all pass; a PR with a failing test is reported failing per runtime (quickstart section B).
+
+### Tests for User Story 1
+
+- [ ] T016 [P] [US1] Integration test helper that starts the server as a subprocess on a given runtime and waits for the port in `apps/server/test/helpers/spawn-server.ts`
+- [ ] T017 [US1] Integration test: server answers `GET /api/health` with its runtime name, run once per runtime, in `apps/server/test/health.int.test.ts`
+- [ ] T018 [P] [US1] Test that `env.ts` exits naming a missing variable and never prints secret values in `apps/server/test/env.test.ts`
+
+### Implementation for User Story 1
+
+- [ ] T019 [US1] Confirm the existing conquest rules and bots suites, `tools/sim` and `apps/demo` build and pass under the new workspace (FR-007); fix only wiring, never behaviour
+- [ ] T020 [US1] Write the CI workflow (install with frozen lockfile, typecheck, lint, boundaries, unit tests, then a `runtime: [bun, node]` matrix for integration tests with PostgreSQL and Redis service containers, demo build) in `.github/workflows/ci.yml` (FR-005, FR-006, research R9)
+- [ ] T021 [US1] Pin all GitHub Actions by commit SHA in `.github/workflows/ci.yml`
+- [ ] T022 [US1] Push a scratch PR with a failing test, confirm both matrix legs report correctly, then close it and delete the branch
+
+**Checkpoint**: User Story 1 is complete: CI is green on `main` for both runtimes.
+
+---
+
+## Phase 4: User Story 2 - Architectural boundaries are enforced (Priority: P2)
+
+**Goal**: Every import rule in FR-009 and the runtime-global rule in FR-010 fail the build with a clear message.
+
+**Independent Test**: One deliberate violation per rule is reported (quickstart section B, boundary check).
+
+### Tests for User Story 2
+
+- [ ] T023 [P] [US2] Create one fixture violation per rule (game rules importing a non-engine package, bots importing another game, UI importing the server, platform importing a game, a package importing an app, `Bun` used outside the adapter) under `packages/config/test/fixtures/violations/`, excluded from the main scan
+- [ ] T024 [US2] Test that runs the boundary check against the fixtures and asserts every rule fires with file, import and rule name in `packages/config/test/boundaries.test.ts` (SC-004)
+
+### Implementation for User Story 2
+
+- [ ] T025 [P] [US2] Write dependency-cruiser rules for FR-009 in `.dependency-cruiser.cjs`, including the single allowed type-only import of server route types by `packages/api-client`
+- [ ] T026 [P] [US2] Add ESLint `no-restricted-globals` for `Bun` with an override for `apps/server/src/runtime/bun.ts` in `eslint.config.js` (FR-010)
+- [ ] T027 [US2] Wire both into `bun run boundaries` in `package.json` and confirm the real repository passes
+
+**Checkpoint**: User Stories 1 and 2 work; boundary failures block merges.
+
+---
+
+## Phase 5: User Story 3 - The operator brings the whole stack up with HTTPS (Priority: P3)
+
+**Goal**: `docker compose up -d` on a fresh VPS gives a healthy HTTPS site on one origin, with the runtime chosen by one setting.
+
+**Independent Test**: Quickstart section C on a real server.
+
+### Tests for User Story 3
+
+- [ ] T028 [P] [US3] Integration test: health reports `503` naming `database` when PostgreSQL is unreachable and `cache` when Redis is unreachable, within 30 s, in `apps/server/test/health-deps.int.test.ts` (FR-016)
+- [ ] T029 [US3] Nightly Compose smoke test (build both server images, `docker compose up`, poll health on the internal network, tear down and remove volumes) in `.github/workflows/nightly.yml`
+
+### Implementation for User Story 3
+
+- [ ] T030 [US3] Implement database and cache checks with 2 s timeouts and a 5 s cache in `apps/server/src/health.ts`, and use them in `apps/server/src/app.ts` (contracts/operations.md section 1)
+- [ ] T031 [P] [US3] Server Dockerfile with build argument `RUNTIME=bun|node` and a container health check in `apps/server/Dockerfile` (research R6)
+- [ ] T032 [P] [US3] Worker skeleton that connects to the database and cache and writes a heartbeat used by its health check in `apps/worker/src/main.ts` and `apps/worker/Dockerfile`
+- [ ] T033 [P] [US3] SvelteKit skeleton with a placeholder home page and a health check in `apps/web/` (`src/routes/+page.svelte`, `Dockerfile`)
+- [ ] T034 [US3] Compose file with `caddy`, `web`, `server`, `worker`, `postgres`, `redis`; internal network; only Caddy publishes 80/443; named volumes; restart policies; health checks; server image tag from `SERVER_RUNTIME` in `deploy/compose.yaml` (FR-012, FR-015, FR-017, FR-019)
+- [ ] T035 [P] [US3] Caddyfile routing `/` to web and `/api/*`, `/ws/*` to server, automatic HTTPS for `{$DOMAIN}`, HTTP to HTTPS redirect in `deploy/Caddyfile` (FR-013, FR-014)
+- [ ] T036 [P] [US3] Document every variable in `deploy/.env.example` (contracts/operations.md section 2)
+- [ ] T037 [US3] Run quickstart section C on the VPS, including the runtime switch timing (SC-003, SC-007)
+
+**Checkpoint**: The stack is live over HTTPS on both runtimes.
+
+---
+
+## Phase 6: User Story 4 - Versioned migrations (Priority: P4)
+
+**Goal**: Ordered, idempotent, atomic migrations applied before the server starts.
+
+**Independent Test**: Apply twice against an empty database; a broken migration leaves the database unchanged and the server does not start.
+
+### Tests for User Story 4
+
+- [ ] T038 [P] [US4] Integration test: migrate on an empty database records every migration (data-model.md `MigrationRecord.id`, `MigrationRecord.hash`); a second run applies nothing; in `packages/db/test/migrate.int.test.ts`
+- [ ] T039 [P] [US4] Integration test: a fixture migration that fails part-way leaves no changes and exits non-zero naming the migration, and two concurrent runs serialise, in `packages/db/test/migrate-failure.int.test.ts` (FR-024, FR-025)
+
+### Implementation for User Story 4
+
+- [ ] T040 [P] [US4] Create `packages/db` with `package.json`, an empty `src/schema.ts` and `drizzle.config.ts` (research R7)
+- [ ] T041 [US4] Implement the migrate script with a PostgreSQL advisory lock and per-migration transaction in `packages/db/src/migrate.ts`
+- [ ] T042 [US4] Generate and commit the initial migration in `packages/db/drizzle/`
+- [ ] T043 [US4] Add a one-shot `migrate` service to `deploy/compose.yaml` and make `server` and `worker` depend on its successful completion
+
+**Checkpoint**: Schema changes ship through migrations only.
+
+---
+
+## Phase 7: User Story 5 - Nightly backups that are proven to restore (Priority: P5)
+
+**Goal**: Nightly consistent dumps with manifest, retention, off-server copy, one-command restore, weekly drill, status on the health endpoint.
+
+**Independent Test**: Quickstart section D.
+
+### Tests for User Story 5
+
+- [ ] T044 [US5] Nightly job: take a backup, restore it into a scratch database, assert manifest checks pass, drop the scratch database, in `.github/workflows/nightly.yml`
+- [ ] T045 [P] [US5] Unit test of the backup status rules (`ok`, `stale` after 26 h, `failing` on a failed drill) in `apps/server/test/backup-status.test.ts` (data-model.md BackupStatus)
+
+### Implementation for User Story 5
+
+- [ ] T046 [P] [US5] Backup script: `pg_dump -Fc` and row counts in one repeatable-read transaction, manifest with `BackupManifest.sha256`, `BackupManifest.schemaVersion`, `BackupManifest.rowCounts`, `BackupManifest.generation` (data-model.md), retention 7 daily + 4 weekly pruned only after success, in `deploy/backup/backup.sh`
+- [ ] T047 [P] [US5] Off-server copy step calling `BACKUP_OFFSITE_CMD` after encrypting to `BACKUP_ENCRYPTION_RECIPIENT`, setting `BackupManifest.offsite`, in `deploy/backup/backup.sh` (blocked on the owner's answer to spec FR-027 for the real target)
+- [ ] T048 [P] [US5] List script showing date, size and checksum status in `deploy/backup/list.sh`
+- [ ] T049 [P] [US5] Restore script that refuses a non-empty target without `--force` in `deploy/backup/restore.sh` (FR-029)
+- [ ] T050 [US5] Drill script writing `DrillResult` (data-model.md) and dropping the scratch database in `deploy/backup/drill.sh` (FR-030)
+- [ ] T051 [US5] Scheduler loop (nightly backup at `BACKUP_TIME_UTC`, weekly drill) in `deploy/backup/schedule.sh` and the `backup` service in `deploy/compose.yaml`
+- [ ] T052 [US5] Read the latest manifest and drill result from the read-only backup volume and report `backup` on the health endpoint in `apps/server/src/health.ts` (FR-031)
+
+**Checkpoint**: All five stories work independently.
+
+---
+
+## Phase 8: Polish & Cross-Cutting Concerns
+
+- [ ] T053 Run the full quickstart (sections B, C, D) on the real VPS and record the acceptance check results in the milestone PR (SC-001, quickstart section E)
+- [ ] T054 [P] Time a new-developer run of quickstart section B on a clean machine (SC-002) and fix any step that fails
+- [ ] T055 Re-run the plan's Constitution Check and update `specs/001-foundation/plan.md` if anything changed
+- [ ] T056 Remove scratch containers, volumes, databases and branches created during validation
+
+---
+
+## Dependencies & Execution Order
+
+### Phase Dependencies
+
+- **Setup (Phase 1)**: no dependencies.
+- **Foundational (Phase 2)**: depends on Setup; blocks all stories.
+- **US1 (Phase 3)**: after Foundational.
+- **US2 (Phase 4)**: after Foundational; independent of US1 except that CI (T020) runs its check.
+- **US3 (Phase 5)**: after Foundational.
+- **US4 (Phase 6)**: after Foundational; T043 edits the Compose file from US3.
+- **US5 (Phase 7)**: needs the Compose stack (US3) and a migrated database (US4).
+- **Polish (Phase 8)**: after all stories.
+
+### Within Each User Story
+
+- Tests are written first and fail before implementation.
+- T034 (Compose file) is edited again by T043 and T051; do these in order, not in parallel.
+
+### Parallel Opportunities
+
+- T004 and T007; T010, T011, T013, T014; T025 and T026; T031, T032, T033, T035, T036; T046 to T049.
+- US2 and US3 can proceed in parallel after Phase 2. Keep at most two heavy jobs (image builds, Compose stacks, test suites) running at once on the development machine.
+
+---
+
+## Parallel Example: User Story 3
+
+```bash
+Task: "Server Dockerfile with build argument RUNTIME in apps/server/Dockerfile"
+Task: "Worker skeleton in apps/worker/src/main.ts and apps/worker/Dockerfile"
+Task: "SvelteKit skeleton in apps/web/"
+Task: "Caddyfile in deploy/Caddyfile"
+```
+
+---
+
+## Implementation Strategy
+
+### MVP First (User Story 1 Only)
+
+1. Phase 1 and Phase 2.
+2. Phase 3 (US1): CI green on both runtimes.
+3. Stop and validate with quickstart section B.
+
+### Incremental Delivery
+
+1. US1 → checks in place.
+2. US2 → boundaries enforced (do before any engine or platform package is written, so 002 starts under the rules).
+3. US3 → stack live over HTTPS.
+4. US4 → migrations ready for 003 and 004.
+5. US5 → backups and drill; then the acceptance check (T053).
+
+---
+
+## Notes
+
+- [P] tasks touch different files and have no dependencies on unfinished tasks.
+- Commit after each task or logical group, through a branch and pull request after the initial commit.
+- Delete scratch branches, containers and volumes right after each check.

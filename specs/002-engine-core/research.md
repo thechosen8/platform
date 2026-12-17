@@ -1,0 +1,72 @@
+# Research: Engine Core
+
+**Feature**: 002-engine-core | **Date**: 2026-12-17
+
+Library versions are not verified here; confirm and pin each at install time.
+
+## R1. Build our own engine
+
+- **Decision**: Write the engine as a small, dependency-free TypeScript package: a game contract, a seeded random source, and a pure match state machine.
+- **Rationale**: The reviewed plan found no existing engine that fits. Nakama has the social layer but runs game logic in an embedded JavaScript runtime inside a Go server (breaks the TypeScript-on-Bun/Node requirement); boardgame.io is quiet and weak for 8-player free-for-all; Colyseus provides rooms and state sync but no turn model, hidden-information views or ratings. A pure reducer lets the server, bots, replays and client previews share one implementation (constitution I).
+- **Alternatives considered**: boardgame.io (turn/phase model and secret state exist, but 8-player FFA ergonomics and persistence at scale are weak); Colyseus (could carry the room plumbing in 004, but its state-sync model sends state diffs, which conflicts with "only `view()` output leaves a room"); Nakama (rejected on runtime). The research notes that Hathora and hosted PartyKit were reported shut down in 2026 (unverified).
+
+## R2. Contract authorship
+
+- **Decision**: The draft contract in `contracts/engine-contract.md` and the draft state machine in `contracts/match-state-machine.md` are the starting point. The lead writes the final versions at implementation time, then the reference game, property kit and simulator are built against them.
+- **Rationale**: Constitution, Development Workflow. The contract is the platform's most expensive thing to change later.
+
+## R3. Random source
+
+- **Decision**: A counter-based generator built on the ChaCha20 block function (or another cryptographic permutation of similar size), implemented in plain TypeScript inside `packages/engine` with published test vectors. `rngFor(matchSeed, step)` keys it with the 256-bit match seed and uses the step number as the nonce. The match seed is drawn by the server from the platform's cryptographic random source at match creation (in 004; in the simulator from the run seed).
+- **Rationale**: Spec FR-005. A small-state generator (the existing conquest core uses mulberry32, 32-bit state; xoshiro and sfc32 are 128-bit but linear or otherwise recoverable from outputs) lets a player who has seen a few revealed cards reconstruct the generator state and predict the rest of a hidden deck. A keyed cryptographic generator makes that as hard as guessing the 256-bit seed. Pure integer arithmetic gives identical results on Bun and Node.
+- **Alternatives considered**: mulberry32 (fast, already in the repo, but unsafe for hidden random draws); `crypto.getRandomValues` inside rules (not deterministic, forbidden by constitution I); hashing (seed, step, counter) with SHA-256 (needs a crypto import in the engine, which must stay dependency- and I/O-free).
+- **Public and secret seeds (review decision; spec FR-005a)**: anything shown to players must never be derivable back to the match seed. The engine derives a public seed one-way from the match seed (`publicSeedFor(matchSeed)`: the same keyed generator under a separate domain label, so knowing the public seed reveals nothing about the match seed) and gives games a `publicRng` built from it for public content such as maps and starting layouts. Secret draws use only `rngFor(matchSeed, step)`. Games must not derive public content from the secret source. Found by 008: Lanternreach built its public map from the match seed, so the map could reveal the seed; 008 now uses the public seed for the map. Checked by the property kit's public-seed independence check (contracts/engine-contract.md note 14) where a game declares its public parts, and otherwise by review.
+- **Performance check**: confirm during implementation that 10,000 reference matches stay within SC-005's time; ChaCha20 in plain JavaScript is expected to produce millions of values per second, far above the reference game's needs.
+
+## R4. Batch ordering and determinism
+
+- **Decision**: For simultaneous decisions the host sorts the batch by seat before resolving; for reaction windows the one winning action is stored. Determinism is defined over (seed, stored batches), not over arrival timing.
+- **Rationale**: Arrival order of simultaneous orders must never change a result; stored batches make replays exact.
+
+## R5. State hashing for cross-runtime comparison
+
+- **Decision**: Canonical JSON (object keys sorted, no whitespace) of the final state, hashed with SHA-256 from `node:crypto`, which both Bun and Node provide. Hashing lives in `packages/engine-testkit` and `tools/sim`, never in rules code.
+- **Rationale**: Stable, collision-resistant and available on both runtimes without dependencies.
+- **Alternatives considered**: FNV-1a over `JSON.stringify` (key order depends on insertion order, so two equal states could hash differently).
+
+## R6. Property testing
+
+- **Decision**: `fast-check` for generated inputs and shrinking, used by a new `packages/engine-testkit` package that exports `runGameProperties(def, config)`. Vitest runs the kit for unit-level properties; the simulator calls the same kit functions per match.
+- **Rationale**: The architecture draft names fast-check; shrinking gives the "shortest failing case" in spec Story 3.
+- **Alternatives considered**: Hand-rolled random testing (no shrinking).
+- **Note on layout**: the constitution's package list does not include a test-kit package. It is a development-only package that games import in their tests; it is listed in the plan's Complexity Tracking. Alternative considered: put it inside `packages/engine` (rejected: the engine must have no dependencies, and fast-check would become one).
+
+## R7. Running the acceptance check on both runtimes
+
+- **Decision**: The simulator (`tools/sim`) is a plain TypeScript CLI that runs unchanged under `bun` and `node`. CI runs it on both and compares the hash files byte for byte. Unit tests stay on Vitest under Node (001 research R3).
+- **Rationale**: The milestone check is about the engine and games behaving identically on both runtimes; running the actual simulator on each is the direct test.
+- **Machine limits**: the nightly 10,000-match run happens in CI. Locally, run at most one simulator process per runtime at a time.
+
+## R8. Reference game design
+
+- **Decision**: An N-player sealed-bid card game (the draft's "refbid"): each player holds cards 1-13; 13 prize cards valued 1-13 are shuffled with the engine's random source; each round one prize is revealed and every player bids one card face down; the highest bid that no other player matched wins the prize; if every bid is matched, nobody wins it. Variants: `sealed` (everyone bids at once) and `sequential` (bids placed face down one at a time in rotating order, first bidder rotating each round). Option `teams` sums teammates' scores. Final placements by score, ties share a place. Exact rules go in `games/refbid/RULES.md`.
+- **Rationale**: One tiny game covers simultaneous and sequential turns, hidden hands, a hidden shuffled deck (which tests FR-005), ties, teams and bots, with a known termination bound (13 rounds).
+- **Naming**: the mechanic is a well-known public-domain card game structure; the game is named "refbid" internally and is not marketed (constitution VI).
+
+## R9. Lanternreach prototype wrapper
+
+- **Decision**: A thin adapter `games/conquest/rules/src/game.ts` that exposes the existing rules core as a `GameDefinition` prototype, plus a contract-fit note `specs/002-engine-core/contract-fit-lanternreach.md` written during implementation. The wrapper must not change any rule; if a rule must change to fit, that is recorded and handed to the game's own feature (008) instead. The path matches 008's plan, which turns this prototype into the final definition in the same file.
+- **Rationale**: The reviewed plan: the conquest rules depend only on the engine, so they can be prototyped headless from M1; this tests the contract against a real game early.
+- **Coordination**: other sessions may be editing `games/conquest/` at the same time; the wrapper task touches only the new file and must be scheduled when no one else is changing the rules core.
+
+## R10. Clock arithmetic
+
+- **Decision**: Integer milliseconds since the Unix epoch for every deadline and time input; bank time drawn at the moment a deadline is reached, not continuously.
+- **Rationale**: Integers are exact on both runtimes; absolute deadlines survive restarts and fit slower paces later (draft section 2).
+
+## R11. Clients that cannot run the TypeScript rules
+
+- **Context**: A later native client may be a rewrite in a game framework chosen later, possibly not able to run TypeScript.
+- **Decision**: Views and events are complete for drawing and animating (spec FR-035); validation is always on the server, so such a client plays fully and only loses local previews (and offline play).
+- **Options for previews or offline play in such a client**: (a) embed a JavaScript runtime and run the same rules modules unchanged (keeps one implementation, constitution I); (b) port the rules to the client's language and prove the port against recorded matches. The golden replays kept for every rules version (nightly job) double as the port's test vectors: replay each recorded batch through the port and compare views and outcomes with the recorded ones.
+- **Check for game authors**: each game's view and events must let a client render a round's playback without calling rules functions (for example combat results are in events, not recomputed client-side).

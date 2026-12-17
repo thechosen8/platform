@@ -1,0 +1,80 @@
+# Research: Foundation
+
+**Feature**: 001-foundation | **Date**: 2026-12-17
+
+Version numbers below are not verified. Every version is confirmed at install time and pinned exactly (constitution VII); where the source research named a version it is quoted only as "reported" and must be checked.
+
+## R1. Workspace manager and the move from npm
+
+- **Decision**: Bun workspaces as the primary package manager (one root `package.json` with a `workspaces` list, one `bun.lock`). Node 24 remains supported for running code. The current npm workspace (`games/*/*`, `apps/*`) is migrated: the workspace globs become `apps/*`, `packages/*`, `games/*/*`, `tools/*`, and `package-lock.json` is replaced by Bun's lockfile in the same change.
+- **Rationale**: The reviewed plan names Bun workspaces. Installing with Bun and running on either runtime is the plan's stated model.
+- **Alternatives considered**: Keep npm workspaces (works today, but the plan chose Bun and keeping two lockfiles invites drift); pnpm (strict, fast, but a third tool for no requirement).
+- **Check at install time**: Bun's frozen-lockfile flag name; that `bun install` handles the existing Svelte/Vite demo without changes.
+
+## R2. TypeScript configuration
+
+- **Decision**: Keep the existing `tsconfig.base.json` settings (strict, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`, `erasableSyntaxOnly`) and move them into `packages/config` so every workspace extends one file. TypeScript source runs directly (type stripping) on both runtimes; nothing is transpiled for the server except the web app's own build.
+- **Rationale**: The existing code already uses these settings and `.ts` import specifiers that both Node 24 and Bun run directly. `erasableSyntaxOnly` keeps the code runnable without a build step on Node.
+- **Alternatives considered**: A bundling build step for the server (more moving parts, slower CI).
+- **Check at install time**: the repository currently declares TypeScript `^7.0.2`; confirm the exact version, that the Svelte checker in the demo works with it, and pin it exactly.
+
+## R3. Test runner
+
+- **Decision**: Vitest for all new packages, run on Node, limited to two workers (`--maxWorkers=2` locally). Server integration tests start the server as a subprocess on Bun and on Node and test it over HTTP, so the server is exercised on both runtimes while the test runner itself stays on Node. The existing conquest packages keep their `node:test` suites; the root `test` command runs every workspace's own `test` script, so both coexist until a later feature migrates them.
+- **Rationale**: The architecture draft specifies Vitest on Node plus server-as-subprocess on both runtimes. Rewriting the existing, passing conquest tests is not needed for this milestone (constitution VII: build nothing a spec does not ask for).
+- **Alternatives considered**: Bun's built-in test runner (would run tests only on Bun); Node's `node:test` everywhere (no watch UI, weaker mocking, but viable; rejected to follow the draft).
+- **Check at install time**: Vitest version and its worker-limit flag name.
+
+## R4. Boundary enforcement
+
+- **Decision**: `dependency-cruiser` with one rule per FR-009 line, run as `bun run boundaries` and in CI. ESLint `no-restricted-globals` forbids the `Bun` global everywhere except `apps/server/src/runtime/bun.ts` (FR-010).
+- **Rationale**: Both named in the architecture draft. dependency-cruiser reports file, import and rule name (FR-011).
+- **Alternatives considered**: TypeScript project references (enforce direction but not "only the engine"); ESLint `import/no-restricted-paths` alone (harder to express "may import only X").
+- **Check at install time**: dependency-cruiser's support for TypeScript `.ts` import specifiers and workspace package names.
+
+## R5. Runtime adapters
+
+- **Decision**: One interface `RuntimeAdapter` in `apps/server/src/runtime/adapter.ts` with `serve(app, port)` and `upgradeWebSocket(...)`; implementations in `bun.ts` (Hono's Bun helpers) and `node.ts` (`@hono/node-server` and `@hono/node-ws`). The entry point picks one from the `SERVER_RUNTIME` setting. Redis uses `ioredis` and PostgreSQL uses the `postgres` driver on both runtimes; Bun's built-in Redis and SQL clients are not used.
+- **Rationale**: Constitution VII and the plan: runtime-specific code in one adapter. The draft notes the Hono WebSocket helpers differ by runtime and must be verified.
+- **Alternatives considered**: Run only on Bun (no fallback, against the plan's risk note about a reported Bun WebSocket reconnect memory leak); run only on Node (gives up Bun's reported throughput advantage; the plan chose Bun in production).
+- **Check at install time**: current export names of Hono's Bun WebSocket helper and `@hono/node-ws`'s `createNodeWebSocket`.
+
+## R6. Container images and Compose layout
+
+- **Decision**: Compose file and proxy config live in `deploy/`. One `Dockerfile` per app; the server image is built twice from the same Dockerfile with a build argument selecting the base image (Bun or Node), tagged `server:<version>-bun` and `server:<version>-node`; `SERVER_RUNTIME` in `.env` selects the tag. Services: `caddy`, `web`, `server`, `worker`, `postgres`, `redis`, `backup`. Only `caddy` publishes ports 80 and 443. Named volumes for PostgreSQL data, Redis data, Caddy data, and backups.
+- **Rationale**: The plan fixes Caddy, Compose and one origin. Separate images per runtime make the switch an image change (the draft's M6 check: "a switch to Node by image tag").
+- **Alternatives considered**: One image containing both runtimes (larger image, ambiguous which runs); Traefik or nginx (Caddy issues certificates automatically with less configuration and is the plan's choice).
+- **Check at install time**: Caddy, PostgreSQL and Redis image versions; PostgreSQL major version (pin the major so backups restore into the same major).
+
+## R7. Migrations
+
+- **Decision**: Drizzle Kit generates SQL migration files from the Drizzle schema in `packages/db`; the files are committed and reviewed. A small migrate script in `packages/db` applies them with Drizzle's migrator inside a PostgreSQL advisory lock. In Compose a one-shot `migrate` service runs first; `server` and `worker` depend on it completing successfully.
+- **Rationale**: Drizzle is the constitution's ORM. Applying committed SQL (rather than pushing the schema) gives reviewable, ordered, idempotent migrations (FR-022 to FR-025). PostgreSQL runs DDL in transactions, so a failed migration rolls back (FR-024).
+- **Alternatives considered**: `drizzle-kit push` (no history, unsafe in production); hand-written SQL with a custom runner (more code).
+- **Check at install time**: the research reported Drizzle 0.45.x as stable and 1.0 in release candidates; confirm, pin the stable line, and confirm the migrator wraps each migration in a transaction (otherwise the migrate script does it).
+
+## R8. Backups
+
+- **Decision**: A `backup` service (PostgreSQL client image plus a small shell script and a scheduler loop) runs `pg_dump` in custom format nightly inside one repeatable-read transaction, writes a manifest next to the dump (timestamp, size, SHA-256, last migration id, per-table row counts taken in the same transaction), prunes to 7 daily + 4 weekly, and copies dump and manifest to the off-server target. A weekly drill restores the latest dump with `pg_restore` into a scratch database on the same PostgreSQL server, compares migration ledger and row counts with the manifest, writes the result, and drops the scratch database. The server's health endpoint reads the latest manifest and drill result from the backup volume (mounted read-only).
+- **Rationale**: Simplest approach that meets FR-026 to FR-031 and an RPO of 24 hours (assumption in the spec). Row counts taken inside the dump's own transaction make the comparison exact.
+- **Alternatives considered**: WAL archiving and point-in-time recovery with pgBackRest or WAL-G (better RPO, much more to run; revisit before public launch if 24 hours is too much); volume snapshots at the VPS provider (depends on one vendor, not testable locally).
+- **Open item (owner)**: the off-server target, see the spec's `[NEEDS CLARIFICATION]` in FR-027. The copy step is a pluggable command (for example `rclone copy` or `scp`) so the choice does not change the rest of the design. Off-server copies are encrypted before upload (for example with `age`) once a target is chosen; the key is kept off the server.
+
+## R9. CI
+
+- **Decision**: GitHub Actions in the new `thechosen8/platform` repository. Workflow `ci.yml` on pull requests and pushes to `main`: install (frozen lockfile), typecheck, boundaries, lint, unit tests, then a matrix job `runtime: [bun, node]` running the server integration tests against PostgreSQL and Redis service containers. Workflow `nightly.yml`: builds both server images and runs a Compose smoke test (stack up, health check over the internal network). Other features add their nightly jobs (for example the 10,000-match simulation from 002) to `nightly.yml`.
+- **Rationale**: The repository is on GitHub; Actions needs no extra service. The matrix gives "green on both runtimes" as two named checks.
+- **Alternatives considered**: Self-hosted runner on the VPS (load on the production server); another CI service (extra account).
+- **Check at install time**: action versions (`actions/checkout`, `oven-sh/setup-bun`, `actions/setup-node`), pinned by commit SHA.
+
+## R10. Configuration and secrets
+
+- **Decision**: Each app validates its environment at startup with a Zod schema in `src/env.ts` and exits with the missing variable names. `deploy/.env.example` lists every variable with a comment; the real `deploy/.env` is git-ignored and lives only on the server.
+- **Rationale**: FR-018. Zod is already the project's schema library (protocol, draft section 3).
+- **Alternatives considered**: Docker secrets files (more setup for a single-server deployment; revisit if the threat model needs it).
+
+## R11. Native-client readiness of the web app (shell route only)
+
+- **Context**: Store apps for iOS and Android may come later as a native client, whether a rewrite in another framework (currently the owner's most likely choice, with a game framework chosen later) or a shell around the web interface. The constraints that hold for both routes (token sessions, token connections, origin allow-list, a language-neutral protocol) are in 003 and 004.
+- **Decision (relevant only to the shell route)**: Keep the game shell (lobby, match and settings screens) free of server-only load functions so it could also be built as static files (for example with SvelteKit's static adapter) and run without the server-side renderer; public pages stay server-rendered. Shell routes fetch data from `/api` through the typed client, not through `+page.server.ts`.
+- **Rationale**: A shell bundles the interface and cannot depend on the server renderer. The discipline costs nothing now; no task is added, and a static build is added only if the shell route is chosen.

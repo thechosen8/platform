@@ -1,0 +1,92 @@
+# Operations Contract: Foundation
+
+**Feature**: 001-foundation | **Date**: 2026-12-17
+
+The interfaces this feature exposes to the operator, to monitoring and to other features' code. Names of scripts and variables are fixed here; later features may add variables but not rename these.
+
+## 1. Health endpoint
+
+`GET /api/health` (through the proxy, and directly on the server's internal port for container health checks).
+
+Response `200` when `status` is `ok`, `503` otherwise. Body:
+
+```json
+{
+  "status": "ok",
+  "runtime": "bun",
+  "version": "0.1.0+<git sha>",
+  "checks": {
+    "database": { "ok": true, "latencyMs": 3 },
+    "cache":    { "ok": true, "latencyMs": 1 }
+  },
+  "backup": {
+    "state": "ok",
+    "lastBackupAt": "2026-12-18T02:00:04Z",
+    "lastDrillAt": "2026-12-14T03:00:10Z",
+    "lastDrillOk": true
+  }
+}
+```
+
+- `status` is `ok` only when `database` and `cache` are both ok. Each check times out after 2 s; checks are refreshed at most every 5 s and cached in between, so the endpoint cannot be used to load the database.
+- `backup.state` is `ok`, `stale` or `failing` (see [data-model.md](../data-model.md), BackupStatus). It is reported but does **not** change `status`, so a fresh stack with no backup yet is still healthy and the container is not restarted for a backup problem. External monitoring alerts on `backup.state != "ok"`.
+- The body never contains secrets, connection strings or host names.
+
+## 2. Environment variables
+
+Listed in `deploy/.env.example`. Missing required values stop the service at startup with the variable's name in the log (FR-018).
+
+| Variable | Used by | Required | Meaning |
+|---|---|---|---|
+| `DOMAIN` | caddy | yes | Public domain, for example `chosen8.com`. |
+| `ACME_EMAIL` | caddy | yes | Contact address for the certificate authority. |
+| `SERVER_RUNTIME` | compose | yes | `bun` or `node`; selects the server image tag. |
+| `DATABASE_URL` | server, worker, migrate | yes | PostgreSQL connection string (internal network). |
+| `POSTGRES_PASSWORD` | postgres, backup | yes | Database superuser password. |
+| `REDIS_URL` | server, worker | yes | Redis connection string (internal network). |
+| `PORT` | server, web | no | Internal listen port; defaults 3000 (server) and 3001 (web). |
+| `LOG_LEVEL` | server, worker | no | `info` by default. |
+| `BACKUP_TIME_UTC` | backup | no | `02:00` by default. |
+| `BACKUP_OFFSITE_CMD` | backup | no | Command that copies a file off the server; empty means no off-server copy and `backup.state` reports `failing` once a backup exists (FR-027). |
+| `BACKUP_ENCRYPTION_RECIPIENT` | backup | when `BACKUP_OFFSITE_CMD` is set | Public key used to encrypt off-server copies. |
+
+## 3. Runtime adapter (server code)
+
+```ts
+// apps/server/src/runtime/adapter.ts
+import type { Hono } from 'hono';
+
+export interface RuntimeAdapter {
+  readonly name: 'bun' | 'node';
+  /** Start listening; resolves when the port is bound. */
+  serve(app: Hono, port: number): Promise<{ close(): Promise<void> }>;
+  /** Hono middleware that upgrades a request to a WebSocket (used by 004). */
+  upgradeWebSocket: unknown; // exact type taken from Hono's helper; confirmed at install time
+}
+```
+
+- `bun.ts` and `node.ts` are the only implementations. `bun.ts` is the only file in the repository allowed to reference the `Bun` global (FR-010).
+- `main.ts` chooses the adapter from `SERVER_RUNTIME` (or from the runtime it detects when the variable is unset in development).
+
+## 4. Commands
+
+Root scripts (developer):
+
+| Command | Does |
+|---|---|
+| `bun install --frozen-lockfile` | Install all workspaces; fails if the lockfile would change. |
+| `bun run typecheck` | Typecheck every workspace. |
+| `bun run test` | Every workspace's tests, two workers at most. |
+| `bun run boundaries` | dependency-cruiser and the runtime-global lint rule. |
+| `bun run db:generate` | Generate a SQL migration from schema changes. |
+| `bun run db:migrate` | Apply pending migrations to `DATABASE_URL`. |
+
+Deployment (operator, from `deploy/`):
+
+| Command | Does |
+|---|---|
+| `docker compose up -d` | Start the stack; `migrate` runs first, `server` and `worker` start after it succeeds. |
+| `docker compose exec backup /backup/backup.sh` | Take a backup now. |
+| `docker compose exec backup /backup/list.sh` | List backups with date, size and checksum status. |
+| `docker compose exec backup /backup/restore.sh <takenAt> <target-db> [--force]` | Restore a backup; refuses a non-empty target without `--force`. |
+| `docker compose exec backup /backup/drill.sh` | Run the restore drill now. |
