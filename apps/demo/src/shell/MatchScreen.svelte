@@ -11,9 +11,11 @@
     Recap,
     Scoreboard,
     Sigil,
+    battleSentence,
     guild,
     isLastBell,
     multiplierTag,
+    orderBattles,
   } from '@chosen8/conquest-ui';
 
   interface Props {
@@ -26,11 +28,19 @@
   // Phones fill the width with the board and zoom it while planning so every shard is a 44 px target.
   const phone = new MediaQuery('(width < 760px)');
   let stripOpen = $state(false);
+  let spotlightShard = $state<number | null>(null);
 
   const planning = $derived(session.phase === 'plan' && session.mode === 'play');
   const rows = $derived(session.scoreRows);
   const ringing = $derived(session.phase === 'bell' ? (session.bell?.bell ?? null) : null);
   const myRow = $derived(rows.find((r) => r.seat === session.me));
+  const mapBattles = $derived(session.chips.length ? orderBattles(session.chips, session.me) : []);
+
+  // Clear any read-only Recap spotlight when the Tide changes.
+  $effect(() => {
+    void session.tideNumber;
+    spotlightShard = null;
+  });
 
   // Expand the phone strip while a Bell is counted, so the moment is visible.
   $effect(() => {
@@ -102,11 +112,15 @@
             rekindle={planning ? (session.orders.rekindle?.shard ?? null) : null}
             drifts={planning ? session.orders.drifts : []}
             selected={planning ? session.selected : null}
+            highlightShard={spotlightShard}
             focusDrift={planning ? session.focusDrift : null}
             targets={session.targets}
             targetKind={session.adrift ? 'rekindle' : 'drift'}
             interactive={planning}
-            onactivate={(id) => session.activate(id)}
+            onactivate={(id) => {
+              spotlightShard = null;
+              session.activate(id);
+            }}
             onshortcut={(action, id) => session.handleBoardShortcut(action, id)}
             step={session.step}
             t={session.t}
@@ -149,6 +163,16 @@
 
         <section class="sheet" class:planning>
           {#if planning}
+            {#if mapBattles.length > 0}
+              <details class="all prev-battles">
+                <summary>Last Tide battles ({mapBattles.length})</summary>
+                <ol class="battle-list">
+                  {#each mapBattles as b, i (b.shard)}
+                    <li><b>{i + 1}.</b> {battleSentence(session.state.map, b, session.me)}</li>
+                  {/each}
+                </ol>
+              </details>
+            {/if}
             <OrderTray {session} />
           {:else}
             <PlaybackBar {session} />
@@ -160,7 +184,7 @@
         <div class="rail-bells"><BellTrack rung={session.bellsRung} {ringing} params={session.rules} /></div>
         <div class="rail-score"><Scoreboard {rows} me={session.me} bellNumber={ringing} bellTag={ringing ? multiplierTag(session.rules, ringing) : ''} /></div>
         {#if session.me !== null && session.recapTide > 0 && session.phase !== 'playback' && (session.phase !== 'bell' || session.bellDone)}
-          <Recap tide={session.recapTide} lines={session.recap} onfocusshard={(id) => session.activate(id)} />
+          <Recap tide={session.recapTide} lines={session.recap} onfocusshard={(id) => (spotlightShard = id)} />
         {/if}
         {#if session.mode === 'watch'}
           <p class="watch-note">Every guild here is a bot with its own temper: expanders, balanced planners and cautious builders. Press Play on the title screen to take the Tidelamp seat yourself.</p>
@@ -430,5 +454,24 @@
     .rail-score {
       display: none;
     }
+  }
+  .prev-battles {
+    margin-bottom: 0.35rem;
+    font-size: 0.9rem;
+    color: var(--text-2);
+  }
+  .prev-battles summary {
+    cursor: pointer;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    color: var(--gold-hi);
+  }
+  .prev-battles .battle-list {
+    margin: 0.2rem 0 0;
+    padding-left: 0;
+    list-style: none;
+    max-height: 8rem;
+    overflow-y: auto;
   }
 </style>

@@ -1,19 +1,21 @@
 // Battle result labels: short worded labels placed by a deterministic non-overlap pass
 // with a numbered-marker fallback (T037, spec US3). Pure layout in board (viewBox) units.
-// A full label reads "<winner sigil> took|held <loser sigils> · N left" and covers neither
-// a shard nor another label; when crowded (or for other guilds on narrow screens) it falls
-// back to a numbered marker (1..N) matching the ordered battle list.
+// Every full label carries its 1-based battle number and reads
+// "<#N> <winner sigil> took|held <loser sigils> · M left", covering neither a shard,
+// another label, nor any marker; crowded or non-player (phone) battles fall back to a
+// marker showing the winner's sigil (or '=' for a tie) plus its battle number (1..N).
 import type { BattleEvent } from '@chosen8/conquest-rules';
 import type { BoardGeom, ShardGeom } from './geometry.ts';
 
 export type ChipPart =
+  | { kind: 'num'; text: string; x: number }
   | { kind: 'sigil'; seat: number | null; x: number }
   | { kind: 'text'; text: string; x: number; tone: 'verb' | 'left' | 'more' };
 
 export type ChipResult = 'took' | 'held' | 'tie';
 
 export interface ChipLayout {
-  /** 1-based battle index matching the ordered battle list (shown on numbered markers). */
+  /** 1-based battle index matching the ordered battle list (shown on both full labels and markers). */
   index: number;
   battle: BattleEvent;
   /** Full worded label (true) or numbered marker fallback (false). */
@@ -43,8 +45,9 @@ const PAD = 2.1;
 const SIG = 5.0;
 const GAP = 0.9;
 const CHAR = CHIP_FONT * 0.42;
-/** Marker radius (unscaled). */
+/** Marker radius (unscaled); badge also holds a small index tag on its top-right. */
 export const MARKER_R = 3.0;
+const MARKER_PAD = 1.2;
 
 const textW = (t: string): number => t.length * CHAR;
 
@@ -68,9 +71,13 @@ export function orderBattles(battles: readonly BattleEvent[], me: number | null)
 }
 
 /** The pieces of a full label, laid out left to right from x = 0. */
-export function chipParts(b: BattleEvent): { parts: ChipPart[]; w: number } {
+export function chipParts(b: BattleEvent, index: number): { parts: ChipPart[]; w: number } {
   const parts: ChipPart[] = [];
   let x = PAD;
+  const numText = String(index);
+  parts.push({ kind: 'num', text: numText, x });
+  x += textW(numText) + GAP + 0.4;
+
   const sig = (seat: number | null): void => {
     parts.push({ kind: 'sigil', seat, x: x + SIG / 2 });
     x += SIG;
@@ -142,15 +149,16 @@ export function layoutBattleLabels(geom: BoardGeom, battles: readonly BattleEven
   const order = orderBattles(battles, o.me);
   const indexByShard = new Map<number, number>(order.map((b, i) => [b.shard, i + 1]));
   const shardCircles: Circle[] = geom.shards.map((s) => ({ x: s.c.x, y: s.c.y, r: s.r * 0.92 }));
-  const placed: Rect[] = [];
+  const placedFull: Array<{ layout: ChipLayout; rect: Rect }> = [];
   const markers: Circle[] = [];
-  const out: ChipLayout[] = [];
+  const markerLayouts: ChipLayout[] = [];
 
   const base = (b: BattleEvent): Omit<ChipLayout, 'full' | 'x' | 'y' | 'leader'> => {
-    const { parts, w } = chipParts(b);
+    const index = indexByShard.get(b.shard) ?? 1;
+    const { parts, w } = chipParts(b, index);
     const winner = b.tie || b.winner === null ? null : (b.forces[b.winner]?.seat ?? null);
     return {
-      index: indexByShard.get(b.shard) ?? 1,
+      index,
       battle: b,
       mine: involves(b),
       result: chipResult(b),
@@ -161,16 +169,30 @@ export function layoutBattleLabels(geom: BoardGeom, battles: readonly BattleEven
       parts,
     };
   };
-  const asMarker = (b: BattleEvent): ChipLayout => {
+
+  const markerCircleOf = (b: BattleEvent): { p: { x: number; y: number }; circle: Circle } => {
     const s = geom.shards[b.shard] as ShardGeom;
     const p = markerPos(s);
-    markers.push({ x: p.x, y: p.y, r: MARKER_R * o.scale + 0.4 });
-    return { ...base(b), full: false, x: p.x, y: p.y, leader: null };
+    return { p, circle: { x: p.x, y: p.y, r: (MARKER_R + MARKER_PAD) * o.scale } };
   };
 
-  // Markers first: they sit on their own shard, so full labels route around them.
+  const demoteToMarker = (b: BattleEvent): void => {
+    const { p, circle } = markerCircleOf(b);
+    markers.push(circle);
+    markerLayouts.push({ ...base(b), full: false, x: p.x, y: p.y, leader: null });
+    // If an already-placed full label overlaps this newly added marker, demote it too (fixed-point).
+    for (let i = placedFull.length - 1; i >= 0; i--) {
+      const item = placedFull[i]!;
+      if (rectHitsCircle(item.rect, circle)) {
+        placedFull.splice(i, 1);
+        demoteToMarker(item.layout.battle);
+      }
+    }
+  };
+
+  // Pre-assigned markers first (compactOthers on phone): full labels route around them.
   const wantFull = order.filter((b) => !o.compactOthers || involves(b));
-  for (const b of order) if (!wantFull.includes(b)) out.push(asMarker(b));
+  for (const b of order) if (!wantFull.includes(b)) demoteToMarker(b);
 
   for (const b of wantFull) {
     const s = geom.shards[b.shard] as ShardGeom;
@@ -178,7 +200,7 @@ export function layoutBattleLabels(geom: BoardGeom, battles: readonly BattleEven
     const W = info.w * o.scale;
     const Hh = info.h * o.scale;
     const rr = s.r * 0.92 + 0.6;
-    let spot: { x: number; y: number; k: number } | null = null;
+    let spot: { x: number; y: number; k: number; rect: Rect } | null = null;
     search: for (const k of [0, 3.5, 7.5, 12]) {
       const d = rr + k;
       const dd = d * 0.71;
@@ -199,14 +221,13 @@ export function layoutBattleLabels(geom: BoardGeom, battles: readonly BattleEven
         if (r.x0 < -o.halfX + 0.5 || r.x1 > o.halfX - 0.5 || r.y0 < -o.halfY + 0.5 || r.y1 > o.halfY - 0.5) continue;
         if (shardCircles.some((c) => rectHitsCircle(r, c))) continue;
         if (markers.some((c) => rectHitsCircle(r, c))) continue;
-        if (placed.some((p) => rectsOverlap(r, p, 0.7))) continue;
-        spot = { x, y, k };
-        placed.push(r);
+        if (placedFull.some((p) => rectsOverlap(r, p.rect, 0.7))) continue;
+        spot = { x, y, k, rect: r };
         break search;
       }
     }
     if (!spot) {
-      out.push(asMarker(b));
+      demoteToMarker(b);
       continue;
     }
     let leader: ChipLayout['leader'] = null;
@@ -221,9 +242,8 @@ export function layoutBattleLabels(geom: BoardGeom, battles: readonly BattleEven
         y2: spot.y - (vy / len) * Math.min(W, Hh) * 0.45,
       };
     }
-    out.push({ ...info, full: true, x: spot.x, y: spot.y, leader });
+    placedFull.push({ layout: { ...info, full: true, x: spot.x, y: spot.y, leader }, rect: spot.rect });
   }
-  return out;
-}
 
-export const layoutChips = layoutBattleLabels;
+  return [...markerLayouts, ...placedFull.map((p) => p.layout)].sort((a, b) => a.index - b.index);
+}

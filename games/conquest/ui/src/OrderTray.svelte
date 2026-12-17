@@ -52,7 +52,7 @@
       <p class="ba-title"><span class="caps">Bell {ROMAN[bellAhead - 1]}{isLastBell(bellAhead) ? ', the last,' : ''}</span> rings at the end of this Tide{multiplierOf(session.rules, bellAhead) !== 1 ? ` and counts ${multiplierTag(session.rules, bellAhead)}` : ''}.</p>
       <p class="ba-keys">
         <span class="k"><i class="fc">★</i> <b>{fcCount.scores}</b> score</span>
-        {#if tollOn(session.rules)}<span class="k"><i class="fc">◐</i> <b>{fcCount.dims}</b> score, then go Dim in the toll</span>{/if}
+        {#if tollOn(session.rules)}<span class="k"><i class="fc">◐</i> <b>{fcCount.dims}</b> score, then go Dim in the Toll</span>{/if}
         <span class="k" class:warn={fcCount.dim > 0}><i class="fc off">⊘</i> <b>{fcCount.dim}</b> Dim, score nothing</span>
         <span class="if">with these orders, if nobody attacks</span>
       </p>
@@ -60,7 +60,7 @@
   {/if}
   <div class="editor">
     {#if session.adrift}
-      <p class="adrift"><b>You are Adrift:</b> all your lanterns are out. Tap a highlighted shard to Rekindle your {rekindleSparks(session.rules)} sparks there.</p>
+      <p class="adrift"><b>You are Adrift:</b> all your shards are out. Tap a highlighted shard to Rekindle your {rekindleSparks(session.rules)} sparks there.</p>
       {#if session.orders.rekindle}
         <p class="sel-title">Rekindle on {name(session.orders.rekindle.shard)}</p>
       {/if}
@@ -92,7 +92,7 @@
         {/if}
       </div>
     {:else}
-      <p class="hint lead">Tap one of your lanterns to give it orders, or press <b>Suggest</b> for a sensible plan.</p>
+      <p class="hint lead">Tap one of your shards to give it orders, or press <b>Suggest</b> for a sensible plan.</p>
     {/if}
 
     <ul class="chips" aria-label="Planned orders" tabindex="-1" bind:this={list}>

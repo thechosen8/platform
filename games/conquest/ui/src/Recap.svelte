@@ -4,7 +4,7 @@
   interface Props {
     tide: number;
     lines: RecapLine[];
-    /** Optional handler to jump/highlight the shard a recap line refers to. */
+    /** Read-only map spotlight callback (never modifies orders). */
     onfocusshard?: (id: number) => void;
   }
   let { tide, lines, onfocusshard }: Props = $props();
@@ -19,13 +19,34 @@
   {:else}
     <ul>
       {#each lines as l, i (i)}
+        {@const links = l.shards ?? (l.shard !== undefined ? [{ id: l.shard, label: 'Show on map' }] : [])}
         <li class={l.tone}>
           <span class="mark" aria-label={WORD[l.tone]}>{MARK[l.tone]}</span>
-          {#if onfocusshard && l.shard !== undefined}
-            <button type="button" class="link" onclick={() => onfocusshard(l.shard as number)}>{l.text}</button>
-          {:else}
-            <span>{l.text}</span>
-          {/if}
+          <div class="body">
+            {#if onfocusshard && links.length === 1}
+              <button
+                type="button"
+                class="link"
+                data-recap-shard={links[0]?.id}
+                onclick={() => onfocusshard(links[0]!.id)}
+              >{l.text}</button>
+            {:else}
+              <span>{l.text}</span>
+              {#if onfocusshard && links.length > 1}
+                <span class="shard-links">
+                  {#each links as s (s.id)}
+                    <button
+                      type="button"
+                      class="shard-pill"
+                      data-recap-shard={s.id}
+                      aria-label="Show {s.label} on map"
+                      onclick={() => onfocusshard(s.id)}
+                    >{s.label}</button>
+                  {/each}
+                </span>
+              {/if}
+            {/if}
+          </div>
         </li>
       {/each}
     </ul>
@@ -33,6 +54,31 @@
 </section>
 
 <style>
+  h2 {
+    font-size: 1.05rem;
+    margin-bottom: 0.4rem;
+  }
+  h2 span {
+    color: var(--text-3);
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.3rem;
+  }
+  li {
+    display: grid;
+    grid-template-columns: 1.2rem 1fr;
+    align-items: start;
+    font-size: 0.95rem;
+    line-height: 1.3;
+  }
+  .body {
+    display: grid;
+    gap: 0.25rem;
+  }
   .link {
     all: unset;
     box-sizing: border-box;
@@ -52,34 +98,36 @@
     color: var(--gold-hi);
     text-decoration-color: var(--gold);
   }
-  .link:focus-visible {
+  .link:focus-visible,
+  .shard-pill:focus-visible {
     outline: 2px solid var(--gold);
     outline-offset: 2px;
-    border-radius: 3px;
+    border-radius: 4px;
   }
-  h2 {
-    font-size: 1.05rem;
-    margin-bottom: 0.4rem;
+  .shard-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
   }
-  h2 span {
-    color: var(--text-3);
+  .shard-pill {
+    cursor: pointer;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0.25rem 0.65rem;
+    border-radius: 6px;
+    border: 1px solid var(--rule);
+    background: rgb(235 190 90 / 0.08);
+    color: var(--gold-hi);
+    font: inherit;
+    font-size: 0.85rem;
   }
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 0.3rem;
-  }
-  li {
-    display: grid;
-    grid-template-columns: 1.2rem 1fr;
-    font-size: 0.95rem;
-    line-height: 1.3;
+  .shard-pill:hover {
+    border-color: var(--gold);
+    background: rgb(235 190 90 / 0.18);
   }
   .mark {
     font-size: 0.8rem;
-    padding-top: 0.15rem;
+    padding-top: 0.75rem;
   }
   .gain .mark {
     color: #8fe3b8;

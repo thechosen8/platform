@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { ConquestSession } from './types.ts';
   import { ROMAN } from './guilds.ts';
-  import { battleSentence, joinList, placeName, sparksWord } from './describe.ts';
+  import { battleSentence, sparksWord } from './describe.ts';
   import { orderBattles } from './labels.ts';
+  import { buildTollSummary } from './playback.ts';
   import Sigil from './Sigil.svelte';
   import { BELLS, isLastBell, multiplierOf, scoringRule, tollRule } from './rulesText.ts';
 
@@ -16,7 +17,7 @@
   const current = $derived(session.step);
   const P = $derived(session.rules);
   const myToll = $derived(bell && session.me !== null ? bell.toll.filter((e) => e.owner === session.me) : []);
-  const myDimmed = $derived(myToll.filter((e) => e.dimmed));
+  const tollSummary = $derived(bell ? buildTollSummary(session.state.map, bell, session.me) : null);
   const battles = $derived(session.phase === 'playback' ? orderBattles(session.chips, session.me) : []);
   const myScore = $derived(bell && session.me !== null ? bell.scores[session.me] : undefined);
 </script>
@@ -28,10 +29,8 @@
       <p class="caption bell-cap" aria-live="polite">
         {#if session.bellPhase === 'toll'}
           <b>The Toll.</b> {tollRule(P)}
-          {#if session.me !== null}
-            {#if myToll.length}
-              You give {sparksWord(myToll.reduce((n, e) => n + e.lost, 0))}{myDimmed.length ? `; ${joinList(myDimmed.map((e) => placeName(session.state.map, e.shard, session.me)))} ${myDimmed.length === 1 ? 'goes' : 'go'} Dim` : ''}.
-            {/if}
+          {#if tollSummary}
+            {tollSummary.caption}
           {/if}
         {:else if session.bellPhase === 'settled' && myScore}
           You scored <b>{myScore.glow} Glow</b> from {myScore.scoringShards} lit shard{myScore.scoringShards === 1 ? '' : 's'}{myScore.dimShards
@@ -58,7 +57,8 @@
           <span class="key"><i class="ring took"></i>changed hands</span>
           <span class="key"><i class="ring"></i>held</span>
           <span class="key"><i class="ring tie"></i>tie</span>
-          <span class="tip">{session.held ? 'Paused while the note is open.' : 'Tap or hover a result for the full story.'}</span>
+          <span class="tip tip-desktop">{session.held ? 'Paused while the note is open.' : 'Tap or hover a result for the full story.'}</span>
+          <span class="tip tip-phone">Open All battles below for every battle sentence.</span>
         </p>
         <details class="all">
           <summary>All battles ({battles.length})</summary>
@@ -202,6 +202,17 @@
   .tip {
     color: var(--text-3);
     font-style: italic;
+  }
+  .tip-phone {
+    display: none;
+  }
+  @media (width < 760px) {
+    .tip-desktop {
+      display: none;
+    }
+    .tip-phone {
+      display: inline;
+    }
   }
   .all {
     margin-top: 0.3rem;

@@ -45,6 +45,8 @@
     rekindle?: number | null;
     drifts?: ReadonlyArray<{ from: number; to: number; count: number }>;
     selected?: number | null;
+    /** Read-only shard spotlight (e.g. from Recap links); never alters orders. */
+    highlightShard?: number | null;
     focusDrift?: { from: number; to: number } | null;
     targets?: readonly number[];
     targetKind?: 'drift' | 'rekindle';
@@ -80,6 +82,7 @@
     rekindle = null,
     drifts = [],
     selected = null,
+    highlightShard = null,
     focusDrift = null,
     targets = [],
     targetKind = 'drift',
@@ -266,6 +269,14 @@
 
   // Small labels grow on a small board so they stay readable on a phone.
   const tagScale = $derived(Math.max(1, Math.min(1.7, 11 / (4.2 * ppu))));
+
+  // Scroll a spotlighted shard (e.g. from a Recap link) into view on narrow screens without mutating orders.
+  $effect(() => {
+    const id = highlightShard;
+    if (id === null || !scroller) return;
+    const el = scroller.querySelector<SVGGElement>(`[data-shard-id="${id}"]`);
+    el?.scrollIntoView({ block: 'center', inline: 'center', behavior: still ? 'instant' : 'smooth' });
+  });
 
   // ---------------------------------------------------------------- battle labels
   const chipScale = $derived(Math.max(1, Math.min(1.8, 11 / (CHIP_FONT * ppu))));
@@ -503,6 +514,7 @@
         data-kind={s.def.kind}
         data-links={s.def.links.join(',')}
         data-forecast={fc ?? undefined}
+        data-highlighted={highlightShard === s.id ? 'true' : undefined}
         role={interactive ? 'button' : 'img'}
         tabindex={interactive ? (s.id === tabStop ? 0 : -1) : undefined}
         data-rekindle={rekindle === s.id ? '' : undefined}
@@ -514,7 +526,7 @@
           rekindle: rekindle === s.id,
         }) +
           (isTarget ? (targetKind === 'rekindle' ? ', Rekindle target' : ', drift target') : '') +
-          (fc === 'scores' ? ', scores at the Bell' : fc === 'dims' ? ', scores, then goes Dim after the toll' : fc === 'dim' ? ', Dim, scores nothing at the Bell' : '')}
+          (fc === 'scores' ? ', scores at the Bell' : fc === 'dims' ? ', scores, then goes Dim after the Toll' : fc === 'dim' ? ', Dim, scores nothing at the Bell' : '')}
         aria-pressed={interactive ? isSel : undefined}
         onclick={() => onShardClick(s.id)}
         onkeydown={(e) => interactive && onKey(e, s.id)}
@@ -527,6 +539,9 @@
         {#if isSel || rekindle === s.id}
           <circle class="sel-halo" cx={s.c.x} cy={s.c.y} r={s.r + 3.2} />
           <circle class="sel-ring" cx={s.c.x} cy={s.c.y} r={s.r + 2.2} />
+        {/if}
+        {#if highlightShard === s.id}
+          <circle class="spotlight-ring" cx={s.c.x} cy={s.c.y} r={s.r + 3.8} />
         {/if}
         <circle class="focus-ring" cx={s.c.x} cy={s.c.y} r={s.r + 3.6} />
         <g class="lift">
@@ -747,7 +762,9 @@
           {#if c.full}
             <rect class="chip-bg" x={-c.w / 2} y={-c.h / 2} width={c.w} height={c.h} rx={c.h / 2} />
             {#each c.parts as part, i (i)}
-              {#if part.kind === 'sigil'}
+              {#if part.kind === 'num'}
+                <text class="chip-num" x={part.x - c.w / 2} y="0.15">{part.text}</text>
+              {:else if part.kind === 'sigil'}
                 {#if part.seat === null}
                   <path d="M{fmt(part.x - c.w / 2)} -1.9 l1.6 1.9 l-1.6 1.9 l-1.6 -1.9Z" class="neutral-pip" />
                 {:else}
@@ -760,7 +777,17 @@
           {:else}
             <circle class="marker-hit" r={MARKER_R + 1.4} />
             <circle class="marker-bg" r={MARKER_R} />
-            <text class="marker-num" y="0.2">{c.index}</text>
+            {#if c.result === 'tie'}
+              <text class="marker-tie" y="0.1">=</text>
+            {:else if c.winner === null}
+              <path d="M0 -1.6 l1.3 1.6 l-1.3 1.6 l-1.3 -1.6Z" class="neutral-pip" />
+            {:else}
+              <Sigil seat={c.winner} size={3.2} />
+            {/if}
+            <g class="marker-badge" transform="translate({fmt(MARKER_R * 0.78)} {fmt(-MARKER_R * 0.78)})">
+              <circle class="marker-badge-bg" r="1.75" />
+              <text class="marker-num" y="0.15">{c.index}</text>
+            </g>
           {/if}
         </g>
       {/each}
@@ -1215,6 +1242,13 @@
     stroke: var(--gold);
     stroke-width: 0.8;
   }
+  .spotlight-ring {
+    fill: none;
+    stroke: #9fe3ff;
+    stroke-width: 1.1;
+    stroke-dasharray: 2.2 1.4;
+    pointer-events: none;
+  }
   .sel-halo {
     fill: rgb(235 190 90 / 0.16);
   }
@@ -1370,10 +1404,23 @@
     stroke: var(--gold);
     stroke-width: 0.6;
   }
-  .marker-num {
+  .chip-num {
     fill: var(--gold-hi);
     font-family: var(--font-ui);
     font-size: 3.1px;
+    font-weight: 700;
+    dominant-baseline: central;
+    pointer-events: none;
+  }
+  .marker-badge-bg {
+    fill: #15122b;
+    stroke: var(--gold);
+    stroke-width: 0.35;
+  }
+  .marker-num {
+    fill: var(--gold-hi);
+    font-family: var(--font-ui);
+    font-size: 2.3px;
     font-weight: 700;
     text-anchor: middle;
     dominant-baseline: central;

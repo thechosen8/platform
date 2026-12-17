@@ -135,7 +135,7 @@ export function buildSteps(before: MatchState, events: readonly TideEvent[], me:
     const total = kindles.reduce((n, k) => n + k.count, 0);
     const mine = kindles.filter((k) => k.seat === me).reduce((n, k) => n + k.count, 0);
     st.caption =
-      `The guilds kindle ${sparksWord(total)} of income into their lanterns` +
+      `The guilds kindle ${sparksWord(total)} of income into their shards` +
       (me !== null && mine > 0 ? `; ${mine} of them are yours` : '') +
       (braces.length ? `. ${braces.length} shard${braces.length === 1 ? ' is' : 's are'} braced behind paper screens.` : '.');
     steps.push(st);
@@ -265,7 +265,7 @@ export function buildSteps(before: MatchState, events: readonly TideEvent[], me:
 
   if (steps.length === 0) {
     const st = blank('kindle', 'A still Tide', shards, braced);
-    st.caption = 'Nobody gave orders. The lanterns hold.';
+    st.caption = 'Nobody gave orders. The shards hold.';
     steps.push(st);
   }
   return steps;

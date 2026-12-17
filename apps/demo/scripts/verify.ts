@@ -672,14 +672,37 @@ async function desktop(browser: Browser): Promise<void> {
   await page.screenshot({ path: join(shots, '02-planning-drift.png') });
   await page.getByRole('button', { name: 'Lock in' }).click();
   await phase(page, 'playback');
-  await page.waitForSelector('[data-battle-shard]', { timeout: 20000 });
-  await page.locator('[data-battle-shard]').first().hover();
+  const probe = await chipsReceiveTaps(page);
+  if (probe.covered.length) throw new Error(`desktop: ${probe.covered.join('; ')}`);
+  await page.locator('[data-battle-shard]').first().click();
   await page.waitForSelector('[data-battle-note]', { timeout: 3000 });
-  const note = (await page.textContent('[data-battle-note]'))?.trim();
-  log('desktop battle note on hover:', note);
+  const note = (await page.textContent('[data-battle-note] p'))?.trim();
+  const stepBefore = await page.getAttribute('.match', 'data-step-index');
+  await page.waitForTimeout(1500);
+  const stepAfter = await page.getAttribute('.match', 'data-step-index');
+  if (stepBefore !== stepAfter || (await phaseNow(page)) !== 'playback') throw new Error('desktop: playback did not hold while the battle note was pinned');
+  const close = page.getByRole('button', { name: 'Close battle note' });
+  const cb = await close.boundingBox();
+  if (!cb || cb.width < 44 || cb.height < 44) throw new Error(`desktop: the battle note close button is ${cb?.width}x${cb?.height} px`);
+  log('desktop battle note pinned (held playback, close button >= 44 px):', note);
   await page.screenshot({ path: join(shots, '03-playback-battle.png') });
-  await page.mouse.move(5, 5);
+  await close.click();
   await phase(page, 'plan', 30000);
+
+  // Recap shard link must spotlight the shard without planning any order (Finding 2).
+  const recapLink = page.locator('[data-recap-shard]').first();
+  if ((await recapLink.count()) > 0) {
+    const recapTarget = await recapLink.getAttribute('data-recap-shard');
+    await shard(page, 0).click();
+    const ordersBefore = await page.locator('ul[aria-label="Planned orders"] li:has(button)').count();
+    await recapLink.click();
+    const ordersAfter = await page.locator('ul[aria-label="Planned orders"] li:has(button)').count();
+    if (ordersAfter !== ordersBefore) throw new Error(`desktop: clicking a Recap link changed planned orders (${ordersBefore} -> ${ordersAfter})`);
+    const lit = await page.getAttribute(`.match .map [data-shard-id="${recapTarget}"]`, 'data-highlighted');
+    if (lit !== 'true') throw new Error(`desktop: Recap link did not spotlight shard ${recapTarget}`);
+    await page.getByRole('button', { name: 'Done' }).click();
+    log(`desktop Recap link: spotlighted shard ${recapTarget} without modifying orders`);
+  }
 
   // Tide 2: manual orders again, then watch the first Bell.
   const t2 = await manualOrders(page, 1);
@@ -847,29 +870,41 @@ async function phone(browser: Browser): Promise<void> {
   await page.screenshot({ path: join(shots, '06-phone-planning.png') });
 
   // On a phone, battle labels and numbered markers on the map are non-interactive visual indicators
-  // (T037 / FR-013); the "All battles" list below opens every numbered battle sentence with >= 44 px targets.
+  // (T037 / FR-013); probe real behaviour: tapping a map label must NOT open a battle note, and
+  // the "All battles" list must contain one numbered entry per battle in exact marker order.
   await page.getByRole('button', { name: 'Lock in' }).click();
   await page.waitForSelector('.match .map [data-battle-shard]', { timeout: 20000 });
   const mapChips = await page.$$eval('.match .map [data-battle-shard]', (els) =>
     els.map((e) => ({
+      shard: Number(e.getAttribute('data-battle-shard')),
       kind: e.getAttribute('data-chip'),
-      index: e.getAttribute('data-battle-index'),
-      interactive: e.getAttribute('data-interactive'),
+      index: Number(e.getAttribute('data-battle-index')),
     })),
   );
-  const badInteractive = mapChips.filter((c) => c.interactive === 'true');
-  if (badInteractive.length) throw new Error(`phone: ${badInteractive.length} battle chip(s) are still interactive at phone width`);
+  // Probe real tap behaviour on the first map battle label while playback is live.
+  await page.locator('.match .map [data-battle-shard]').first().tap({ force: true });
+  if ((await page.locator('[data-battle-note]').count()) > 0) {
+    throw new Error('phone: tapping a map battle label opened a battle note (must be non-interactive at phone width)');
+  }
   const full = mapChips.filter((c) => c.kind === 'full').length;
   const markers = mapChips.filter((c) => c.kind === 'marker').length;
-  log(`phone battle labels: ${full} full (the player's battles), ${markers} numbered markers (non-interactive on map)`);
+  log(`phone battle labels: ${full} full (the player's battles), ${markers} numbered markers (tap probed: opens nothing)`);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: join(shots, '10-phone-playback.png') });
-  const allBattles = page.locator('.bar details.all > summary');
-  if ((await allBattles.count()) > 0 && (await phaseNow(page)) === 'playback') {
-    await allBattles.tap({ timeout: 2500 }).catch(() => undefined);
-    const items = await page.locator('.bar details.all li').allTextContents();
-    if (items.length > 0) log(`phone battle list: ${items.length} numbered entries (first: "${items[0]?.trim()}")`);
+  // Open the battle list (during playback or the persistent Last Tide battles list once playback finishes).
+  const listSummary = page.locator('details.all > summary').first();
+  await listSummary.tap({ timeout: 5000 });
+  const items = await page.locator('details.all ol.battle-list li').allTextContents();
+  if (items.length !== mapChips.length) {
+    throw new Error(`phone: battle list has ${items.length} entries, expected ${mapChips.length} to match map labels`);
   }
+  for (let i = 0; i < items.length; i++) {
+    const wantPrefix = `${i + 1}.`;
+    if (!items[i]?.trim().startsWith(wantPrefix)) {
+      throw new Error(`phone: battle list entry ${i} ("${items[i]?.trim()}") does not start with "${wantPrefix}"`);
+    }
+  }
+  log(`phone battle list: ${items.length} numbered entries verified 1..${items.length} (first: "${items[0]?.trim()}")`);
   await page.screenshot({ path: join(shots, '12-phone-battle.png') });
   await page.getByRole('button', { name: 'Skip' }).click().catch(() => undefined);
   await page.waitForFunction(() => document.querySelector('.match')?.getAttribute('data-phase') !== 'playback', null, { timeout: 30000 });
