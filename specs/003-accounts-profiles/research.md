@@ -68,7 +68,7 @@ Library names, plugin names and hooks below come from the research notes and the
 
 Read from the installed packages, not from memory. Paths are inside the installed package: `better-auth` is `packages/platform/node_modules/better-auth/` (version 1.7.30), `@better-auth/core` is its dependency of the same version (under `node_modules/.bun/`), `nodemailer` is `packages/platform/node_modules/nodemailer/` (version 10.6.7). Line numbers are those of the installed files.
 
-Three answers change what later tasks must do. They are marked **Changes a later task**; `spec.md`, `plan.md`, `data-model.md` and the contract are not edited here and need the lead's update.
+Three answers change what later tasks must do. They are marked **Changes a later task**. The lead's decisions on them are in "Decisions from the install-time answers" below, and `data-model.md`, the contract and the task list follow those decisions (2026-12-17).
 
 ### A1. Anonymous plugin and its link hook (R1)
 
@@ -120,6 +120,53 @@ Three answers change what later tasks must do. They are marked **Changes a later
 - **FR-013, no automatic linking (T054)**: implicit linking on a matching verified email is on by default; `account.accountLinking.disableImplicitLinking: true` turns it off (`@better-auth/core` `dist/types/init-options.d.mts` lines 1095-1105, `disableImplicitLinking`).
 - **FR-007 (T035)**: password length defaults are 8 and 128, and hashing is scrypt with a salt (`dist/crypto/password.mjs`).
 - **FR-015 (T008)**: `session.expiresIn` is one number for all sessions (default 7 days), and a refresh extends by the same number (`dist/api/routes/session.mjs` line 202). 30 days for accounts and 90 for guests therefore needs more than configuration; T008 works out how (for example the longer lifetime in the library and the platform's session middleware ending account sessions unused for 30 days).
+
+## Decisions from the install-time answers (lead, 2026-12-17)
+
+These settle what A1 to A7 left open. The data model, the contract and the task list are written to match. Each library fact below was read in the installed 1.7.30 packages.
+
+### D1. A guest is upgraded in place, and the library never deletes a guest
+
+- **The upgrade changes the guest's own `user` row.** No second user is made and nothing is moved, so SC-001 holds by construction (R1's "upgrade the row in place").
+  - Email and password: the platform route `POST /api/me/upgrade` (guest session only). It sets the email on the guest's row, clears `is_anonymous`, makes the credential account for the same user id with the library's server-side `setPassword` (A1), sets the chosen handle and the terms fields on the `profiles` row and clears `is_guest`, then sends the verification mail. The T007 spike proves these steps run in one transaction, or names the step that cannot and how a failure after it is undone.
+  - Google and Discord: `POST /api/auth/link-social` from the guest session, with `account.accountLinking.allowDifferentEmails: true` because a guest's address is a placeholder (D5). After the link the platform clears `is_anonymous` and `is_guest`, and takes the provider's verified address for the user when no other user has it. When another user has it, the upgrade is refused (FR-019) and the link is not kept; the spike finds the hook that can refuse before the link is written.
+- **Nothing in a guest session can create a second user.** The anonymous plugin runs with `disableDeleteAnonymousUser: true` (`dist/plugins/anonymous/types.d.mts` line 42): it then never deletes the guest after a sign-in (`index.mjs` line 204) and its `POST /delete-anonymous-user` refuses (line 141). Google and Discord are configured with `disableImplicitSignUp: true` (`@better-auth/core` `dist/oauth2/oauth-provider.d.mts` line 245), so a social sign-in creates a user only when called with `requestSignUp: true` (`dist/api/routes/sign-in.mjs` line 199, `callback.mjs` line 153); the sign-in and sign-up pages send that flag for a visitor who has no session, so a visitor's first provider sign-in still creates the account from either page, and they never send it from a guest session. A before-hook refuses `/sign-up/email` and any social sign-in with `requestSignUp: true` when the request carries a guest session, with the code `GUEST_USE_UPGRADE`.
+- **A guest may still sign in to an account they already have.** The session then belongs to that account. The guest row is left as it is, nothing is merged (spec Story 3, scenario 3), and the guest is removed by the expiry job when it has gone unused for 90 days (FR-005), through the same tombstone as every deletion. The sign-in page tells a guest that the guest's progress stays behind.
+- **Why the guest is never hard-deleted**: later features reference `user.id` from match records. The library's delete removes the row; only the platform's tombstone (R7) keeps those records intact (constitution V).
+
+### D2. Bearer tokens are accepted only in their signed form
+
+`bearer({ requireSignature: true })` (A2). T018 has the negative test: the bare value of `session.token` sent as a bearer token is refused.
+
+### D3. Deletion is the platform's, and re-authentication is a new session
+
+- `user.deleteUser.enabled` stays unset, so the library's `POST /delete-user` refuses (A3). `POST /api/me/delete` runs the tombstone transaction (R7).
+- **FR-027**: "re-confirmed within the last 5 minutes" means the session was created within the last 5 minutes. Entering the password again, or going through the provider again, signs in and makes a new session, so one rule covers every sign-in method. The platform checks the session's creation time itself. The library's `session.freshAge` is one number that its own routes also use (A3), so it is left at its default.
+
+### D4. One rate limiter: the platform's
+
+The library's built-in limiter is switched off (`rateLimit.enabled: false`). It keys on address and path only, keeps its counts in the memory of one process, runs in production only and has its own stricter rule for sign-in (A4). The platform's Redis buckets (T015) carry every limit of this feature, so development, tests and production behave the same and a restart does not reset a count. The client address is read in one place, from the header the proxy sets, and the library is given the same setting (`advanced.ipAddress`) so that `session.ip_address` is the player's address and not the proxy's.
+
+### D5. "No email" is a placeholder address, never null
+
+`user.email` and `user.name` stay `NOT NULL` (A6). A user without an address holds `<something unique>@placeholder.invalid` or a subdomain of it: the plugin's for a guest, one from `mapProfileToUser` for a Discord account without an email, and `deleted-<user id>@placeholder.invalid` written by the deletion transaction, which also frees the real address for a later sign-up. `name` is an empty string where the model said null. One helper, `isPlaceholderEmail` in `packages/platform/src/auth/placeholder.ts`, is the only place that knows the form. A placeholder counts as "no email" everywhere: nothing is sent to it, it is never shown, the export gives `email: null`, and password reset is unavailable (spec edge case).
+
+### D6. Session lifetimes (FR-015)
+
+The library has one lifetime for all sessions ("Also found", above). It is set to 90 days, the guest's, with the refresh interval (`session.updateAge`) at one day. The platform's session middleware ends an account's session when its last refresh is more than 30 days old, and treats it as signed out. A session of an account therefore lasts between 30 and 31 days from its last use, and a guest's 90.
+
+### D7. Other settings T008 and T054 carry
+
+- `account.accountLinking.disableImplicitLinking: true` (FR-013).
+- Session tokens are stored as they are (A5): they stay out of the export and out of every log line, and D2 keeps a database read from being enough for a bearer client.
+- Telemetry: the library's own telemetry is off by default in this version (`@better-auth/core` `dist/types/init-options.d.mts`, `telemetry.enabled`, default false; `@better-auth/telemetry` `dist/index.mjs` sends only when it is enabled and an endpoint is set). The configuration leaves `telemetry` unset, and no deployment file sets `BETTER_AUTH_TELEMETRY` or `BETTER_AUTH_TELEMETRY_ENDPOINT`. A test asserts that the configuration object has no `telemetry.enabled: true`.
+- `drizzle-orm` is pinned in `packages/db` and in `packages/platform`; a version change moves both in one PR.
+
+### D8. Open with the owner (issue #8)
+
+- Whether a player may take back their own released handle inside the 90-day hold. Built in wave 1: held for everyone.
+- Whether the notice to the old address on an email change shows the new address in full. Built in wave 1: in full.
+- A refused upgrade (FR-019) tells a guest that an address already has an account, which FR-010 forbids for sign-up. Until decided: the refusal stays, as Story 3 scenario 3 asks, and upgrade attempts are limited like sign-in attempts (5 per minute per guest and per address).
 
 ## Choices made while building wave 1 (2026-12-17)
 

@@ -12,7 +12,7 @@ Add identity to the platform: Better Auth in the Hono server (email and password
 
 **Language/Version**: TypeScript strict on Bun and Node 24 (server); SvelteKit with Svelte 5 (web).
 
-**Primary Dependencies**: Better Auth with Drizzle adapter, anonymous plugin, Google and Discord providers; Drizzle ORM; Zod; `ioredis`; an SMTP client; SvelteKit. Versions and plugin names confirmed at install time.
+**Primary Dependencies**: Better Auth with Drizzle adapter, anonymous plugin, Google and Discord providers; Drizzle ORM; Zod; `ioredis`; an SMTP client; SvelteKit. Confirmed at install time (research.md "Install-time answers"): Better Auth 1.7.30 with its `anonymous` and `bearer` plugins, Nodemailer 10.6.7. What the installed library does differently from the draft, and how the feature is built around it, is in research.md "Decisions from the install-time answers": a guest is upgraded in place on its own row, deletion and rate limits are the platform's, and "no email" is a placeholder address.
 
 **Storage**: PostgreSQL (`user`, `session`, `account`, `verification`, `profiles`, `handle_holds`); Redis for rate-limit buckets.
 
@@ -77,7 +77,7 @@ packages/
   ui-kit/src/avatar/               # deterministic SVG avatar
 apps/
   server/src/routes/auth.ts        # mounts /api/auth/*
-  server/src/routes/me.ts          # /api/me, profile, export, delete
+  server/src/routes/me.ts          # /api/me, guest upgrade, profile, export, delete
   server/src/routes/profiles.ts    # /api/profiles/:handle, handle availability
   server/src/jobs/guest-expiry.ts  # or in apps/worker: deletes guests unused for 90 days
   web/src/routes/{signup,signin,reset,verify,welcome}/
