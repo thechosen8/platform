@@ -494,3 +494,6 @@ export function runBotMatch(
   }
   return state;
 }
+
+// The seat-filling bots as engine `BotDefinition`s (spec 002, Story 5).
+export { STAND_IN_BOT, seatBots } from './seats.ts';

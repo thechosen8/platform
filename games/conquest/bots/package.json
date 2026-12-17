@@ -8,7 +8,11 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@chosen8/conquest-rules": "0.1.0"
+    "@chosen8/conquest-rules": "0.1.0",
+    "@chosen8/engine": "0.1.0"
+  },
+  "devDependencies": {
+    "@chosen8/engine-testkit": "0.1.0"
   },
   "scripts": {
     "test": "node --test --test-concurrency=2 \"test/*.test.ts\""

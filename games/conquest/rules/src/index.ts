@@ -81,3 +81,8 @@ export function createMatch(seed: number, params: Partial<RuleParams> = {}): Mat
     tally: emptyTally(),
   };
 }
+
+// The prototype definition under engine contract version 1 and its testing hooks (spec 002, Story 5).
+export { conquestPrototype } from './game.ts';
+export type { LanternreachOptions, LanternreachTypes } from './game.ts';
+export { conquestPrototypeTesting } from './testing.ts';
