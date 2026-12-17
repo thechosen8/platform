@@ -2,7 +2,7 @@
 
 **Feature**: 003-accounts-profiles | **Date**: 2026-12-17
 
-All routes are on the platform's single origin (001). Requests and responses are JSON unless stated; every payload is checked by a Zod schema at the edge. Authentication is the session cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, origin-only). Mutating requests require the `Origin` header to match the platform's origin.
+All routes are on the platform's single origin (001). Requests and responses are JSON unless stated; every payload is checked by a Zod schema at the edge. In the browser, authentication is the session cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, origin-only). A client on another origin (a later native client) presents the session token as a bearer token instead (spec FR-032, research R10). Mutating requests require the `Origin` header to be the platform's origin or another origin on the configured allow-list.
 
 ## 1. Authentication routes (provided by the library)
 
@@ -17,6 +17,7 @@ Mounted at `/api/auth/*`. Exact paths are the library's and are confirmed at ins
 | Link social account | Only while signed in (FR-013). |
 | Unlink account | Refused if it is the last method (FR-014). |
 | Verify email / resend | Single-use token; resend limited to 1/min. |
+| Change email | Only while signed in. Sends a verification link to the new address and a notice to the old one; the address changes only when the new one is verified (FR-008). |
 | Request / complete password reset | Single-use token, 1 h; completion revokes other sessions. |
 | Sign out / revoke other sessions / list sessions | |
 
