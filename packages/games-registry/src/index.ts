@@ -14,8 +14,12 @@ import type { RefbidTypes } from '@chosen8/refbid-rules';
 /** An entry whose game types are not known to the caller: what the host and the tools work with. */
 export type AnyGameEntry = GameEntry<GameTypes>;
 
-/** Refbid, the reference game, rules version 1. */
+/**
+ * Refbid, the reference game, rules version 1. It is there to exercise the contract, the kit and
+ * the simulator, and is not offered to players: `audience: 'tools'`.
+ */
 export const refbidV1: GameEntry<RefbidTypes> = Object.freeze({
+  audience: 'tools',
   definition: refbid,
   bots: Object.freeze({ random: randomBot, heuristic: heuristicBot }),
   standInBot: 'heuristic',
@@ -24,11 +28,10 @@ export const refbidV1: GameEntry<RefbidTypes> = Object.freeze({
 /**
  * Lanternreach's rules core behind the prototype definition of spec 002, Story 5: here so that the
  * simulator and the property kit play a real game through the contract. It is not a game to offer
- * to players: nothing in an entry says so yet, and a shell that lists games must leave it out
- * (specs/002-engine-core/contract-fit-lanternreach.md, gap 1). The finished game is registered as
- * its own entry by feature 008.
+ * to players: `audience: 'tools'`. The finished game is registered as its own entry by feature 008.
  */
 export const conquestPrototypeV1: GameEntry<LanternreachTypes> = Object.freeze({
+  audience: 'tools',
   definition: conquestPrototype,
   bots: seatBots,
   standInBot: STAND_IN_BOT,
@@ -39,6 +42,22 @@ export const conquestPrototypeV1: GameEntry<LanternreachTypes> = Object.freeze({
  * are shared by every match on a server, so a write to one throws.
  */
 export const games: readonly AnyGameEntry[] = Object.freeze([refbidV1, conquestPrototypeV1]);
+
+/**
+ * The entries of `entries` a shell may offer, match and list: those for players, which is every
+ * entry that does not say `audience: 'tools'` (engine contract, `GameEntry.audience`).
+ */
+export function offeredOf(entries: readonly AnyGameEntry[]): AnyGameEntry[] {
+  return entries.filter((entry) => entry.audience !== 'tools');
+}
+
+/**
+ * The registered entries a shell may offer to players. None today: both registered entries are for
+ * tools. `findGame` and `newestGame` still find every entry, so a stored match and a tool reach them.
+ */
+export function offeredGames(): AnyGameEntry[] {
+  return offeredOf(games);
+}
 
 /** The entry for exactly this game and rules version, or undefined. */
 export function findGame(gameId: string, rulesVersion: number): AnyGameEntry | undefined {

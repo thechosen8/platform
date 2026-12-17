@@ -174,8 +174,8 @@ test('the testing hooks: one table of eight, nothing hidden, the map as the publ
   const testing = conquestPrototypeTesting;
   assert.deepEqual(testing.tables, [{ label: '8 seats', options: {}, teams: [null, null, null, null, null, null, null, null] }]);
   const state = initialState(def, configOf(matchSeed(5)));
-  const rng = createRng(matchSeed(6));
-  for (const viewer of [0, 3, 'spectator'] as const) assert.equal(testing.hiddenVariant(state, viewer, rng), null);
+  // Nothing is hidden in the state or in a resolved step, so neither hook is given.
+  assert.equal(testing.hiddenVariant, undefined);
   assert.equal(testing.hiddenBatch, undefined);
   assert.deepEqual(testing.publicParts!(def.view(state, 0)), { seed: state.seed, map: state.map });
 });

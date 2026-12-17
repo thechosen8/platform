@@ -11,14 +11,10 @@ const TABLES: readonly TestTable<LanternreachOptions>[] = Object.freeze([
 ]);
 
 export const conquestPrototypeTesting: GameTesting<LanternreachTypes> = Object.freeze<GameTesting<LanternreachTypes>>({
-  /**
-   * The state hides nothing from anyone: every viewer's view is the state itself, so no other state
-   * can look the same to a viewer. The orders of the Tide being planned are hidden, and those are
-   * in the host until they resolve; that they stay there is tested on the host, for every game.
-   */
-  hiddenVariant() {
-    return null;
-  },
+  // No `hiddenVariant`: the state hides nothing from anyone. Every viewer's view is the state itself,
+  // so no other state can look the same to a viewer. The orders of the Tide being planned are hidden,
+  // and those are in the host until they resolve; that they stay there is tested on the host, for
+  // every game.
 
   /** What `setup` draws from the public source: the map seed, and the map built from it. */
   publicParts(view) {

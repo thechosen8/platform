@@ -158,7 +158,7 @@ description: "Task list for 002-engine-core"
 - [x] T039 [US5] Prototype wrapper exposing the rules core as a `GameDefinition` (8 seats, one simultaneous revisable decision per tide, map seed from `publicRng`, public view, `maxSteps`; engine contract, section 11) in `games/conquest/rules/src/game.ts`, registered as the `GameEntry` `conquest-prototype` with its bots and stand-in in `packages/games-registry/src/index.ts`. As built: the testing hooks are in `games/conquest/rules/src/testing.ts`, the bots as `BotDefinition`s in `games/conquest/bots/src/seats.ts`, and the kit runs on the entry in `games/conquest/bots/test/kit.test.ts`
 - [x] T040 [US5] Run 100 matches through `tools/sim/match.ts` with the property kit and fix only wrapper issues (2026-12-17: 100 matches on Bun and on Node, every property passed at the first run, identical hash files; nothing had to be fixed)
 - [x] T041 [US5] Write `specs/002-engine-core/contract-fit-lanternreach.md`: each adaptation, each contract gap and the additive change that closes it (or why none is needed)
-- [ ] T042 [US5] Lead: apply any additive contract change from T041 to `packages/engine/src/contract.ts` and re-run the refbid kit
+- [x] T042 [US5] Lead: apply any additive contract change from T041 to `packages/engine/src/contract.ts` and re-run the refbid kit. As ruled in the review of PR #39 and built there: `GameEntry.audience?: 'players' | 'tools'` (both registered entries are for tools; the registry exports `offeredGames`), and `GameTesting.hiddenVariant` optional (the kit treats a missing hook as `null`); gaps 2 and 5 are left for later, gap 4 is wording
 
 **Checkpoint**: All five stories complete.
 

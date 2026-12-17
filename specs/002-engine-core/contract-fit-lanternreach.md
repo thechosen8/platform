@@ -2,7 +2,7 @@
 
 **Feature**: 002-engine-core, Story 5 (tasks T038 to T041) | **Date**: 2026-12-17
 
-The Lanternreach rules core in `games/conquest/rules` was written before the contract. This note records what it took to run it through the contract unchanged: each adaptation the prototype wrapper makes, what the property kit and the simulator found, and each place where the contract did not fit, with the additive change that would close it. The lead decides on those changes (T042). Nothing here edits a rule, `RULES.md`, `DEFAULT_PARAMS` or a file of the core.
+The Lanternreach rules core in `games/conquest/rules` was written before the contract. This note records what it took to run it through the contract unchanged: each adaptation the prototype wrapper makes, what the property kit and the simulator found, and each place where the contract did not fit, with the additive change that would close it. The lead decided on those changes in the review of PR #39 (T042); section 6 has each decision. Nothing here edits a rule, `RULES.md`, `DEFAULT_PARAMS` or a file of the core.
 
 ## 1. What was built
 
@@ -12,10 +12,11 @@ The Lanternreach rules core in `games/conquest/rules` was written before the con
 | Its testing hooks | `games/conquest/rules/src/testing.ts` |
 | The three seat-filling bots as `BotDefinition`s, and the stand-in's name | `games/conquest/bots/src/seats.ts` |
 | The registry entry `conquestPrototypeV1` and its line in the testing entry point | `packages/games-registry/src/index.ts`, `src/testing.ts` |
+| `createMatch` in a file of its own, and the personality bots in one, both moved unchanged (review of PR #39) | `games/conquest/rules/src/create.ts`, `games/conquest/bots/src/personality.ts` |
 | Wrapper equals core, for 20 map seeds and the same recorded orders, after every Tide | `games/conquest/rules/test/game.test.ts` |
 | The property kit on the entry, two matches | `games/conquest/bots/test/kit.test.ts` |
 
-The core's own files are unchanged. Each of the two `index.ts` files got export lines for the new files, and each `package.json` the engine as a dependency (the bots also the kit, for their test).
+The core's rules are unchanged. Two pieces moved byte for byte out of the two `index.ts` files into files of their own (3.5), which re-export them along with the new files, and each `package.json` the engine as a dependency (the bots also the kit, for their test).
 
 ## 2. The mapping, member by member
 
@@ -64,9 +65,9 @@ Consequence: three refusals of the core cannot be reached through the host any m
 
 `decideOrders` already takes a view, a seat, a personality and a random source with `next` and `int`; the engine's `Rng` has both, so it is passed as it is. The core's own generator (`botRng`, seeded from the map seed) plays no part under the host, as fit point 4 of section 11 says. Each bot is one frozen `BotDefinition`: labels `Expander`, `Balanced`, `Cautious`; `strength` 3, 1 and 2, the order of their win rates in the tuning record of `RULES.md` (13.4%, 11.4%, 12.7%). They are tuned to be about even, so the number orders a lobby list and says little else. The advisory time budget is not used: one decision took 0.07 ms on average and 30 ms at worst over 7,680 decisions on Node, against a budget of 2 seconds. `turtle`, `strong` and `weak` are not registered (008 data model).
 
-### 3.5 Two files that import each other
+### 3.5 Two pure moves, so that no file imports the index that exports it
 
-`createMatch` lives in the core's `index.ts`, which may only get export lines here, and `index.ts` exports `game.ts`. So `game.ts` imports `createMatch` from `index.ts` and the two import each other. That is sound, because `createMatch` is a function declaration called only inside `setup`, after both files have loaded; the same holds for `seats.ts` and the bots' `index.ts`. 008 can end it by moving `createMatch` into a file of its own.
+`createMatch` lived in the core's `index.ts`, and `decideOrders` with the personalities in the bots' `index.ts`. As first built, `game.ts` and `seats.ts` imported them from there while those index files exported `game.ts` and `seats.ts`: each pair imported each other. The review of PR #39 approved a pure move to end that. `createMatch` is now in `create.ts` and the personality bots (the weight sets, `planOrders`, `decideOrders` and their helpers) in `personality.ts`, each body byte for byte what the index held; both index files re-export the same names, so nothing that imports the packages changes. The 20-seed test passes and the balance simulator prints the same report for `--matches 200 --seed 1` before and after. One older pair is left as it was: the bots' `ladder.ts` and `index.ts` import each other, which predates this feature.
 
 ### 3.6 Names
 
@@ -93,27 +94,31 @@ What the core was checked for and passed: no `undefined`, `NaN`, `-0` or non-pla
 
 What these runs do **not** show:
 
-- **Non-interference checks nothing for this game.** `hiddenVariant` answers `null` and there is no `hiddenBatch`, because the view is the whole state: there is no second state a viewer could not tell from the real one. The one hidden thing, the orders of the Tide being planned, never enters the state; that the host keeps them is tested on the host for every game. If 008 ever keeps something in the state that a seat must not see, `view` and both hooks have to change together, and the kit will only check what the hooks then offer.
+- **Non-interference checks nothing for this game.** It gives no `hiddenVariant` and no `hiddenBatch`, because the view is the whole state: there is no second state a viewer could not tell from the real one. The one hidden thing, the orders of the Tide being planned, never enters the state; that the host keeps them is tested on the host for every game. If 008 ever keeps something in the state that a seat must not see, `view` and both hooks have to change together, and the kit will only check what the hooks then offer.
 - **`tally` is in every view.** It holds per-pair aggression counts for 007. Everything in it follows from events every viewer already got, so it gives nothing away, but whether players should be shown it is a product question for 008, not a contract one.
 - **Parameters other than the defaults.** The prototype has no options. `RuleParams.tidesPerBell` and `bellWeights` are optional members; `createMatch(seed, { tidesPerBell: undefined })` would put a key holding `undefined` into the state, which rule 3 of section 3 forbids. It cannot happen through the prototype. If 008 exposes parameters as options, its options schema must leave such keys out.
 
 Sizes, measured on one bot match (map seed 7): the first state is 7.0 kB of JSON, of which the map is 4.8 kB; the last state is 21.4 kB (the Bell history grows by a full score breakdown per seat per Bell); the events of a match are 150 kB, the largest step 13.6 kB. The view is the state, so every viewer is sent 7 to 21 kB after every Tide, the unchanging map included. Nothing breaks; it is a cost for 004 and 008 to know (gap 5).
 
-## 6. Contract gaps
+## 6. Contract gaps and what was decided
 
-| # | Gap | Additive change that closes it | Needed now? |
-|---|---|---|---|
-| 1 | **Nothing in a `GameEntry` says that it must not be offered to players.** The prototype sits in `games` beside real games; `findGame` and `newestGame` return it like any other, and a shell that lists the registry would offer it. Today a shell can know only by convention: the id ends in `-prototype` (a registry test holds that exactly this entry does), or by a list of its own. | An optional member of `GameEntry`, for example `readonly audience?: 'players' \| 'tools'`, absent meaning `'players'`, so every existing entry behaves as before. A shell offers, matches and lists only entries for players; `checkConfig`, the host, the kit and the simulator ignore it, so tools can still start such a match. The same member would let the lead say whether the reference game is offered. | Before 004 lists games in a lobby. Until then the id is the only sign, and no shell reads the registry |
-| 2 | **A refusal of the action schema reaches the client as `INVALID_ACTION` with nothing else.** A schema's issues carry a message and a path, and the host drops them. For this game that is every order that is not shaped right (3.2). A client that runs the rules loses nothing; one that cannot (spec FR-035) cannot point at the field. | The host puts the schema's issues (message and path, plain JSON) into the reply's existing optional `detail`. They are computed from the client's own submission, so nothing can leak. | No. Useful for 004's clients; no game is blocked |
-| 3 | **`hiddenVariant` is required of a game that hides nothing.** The prototype writes a function that returns `null`. | Make `GameTesting.hiddenVariant` optional, the kit treating a missing hook as `null` everywhere. | No. One line per such game; worth doing only together with another change |
-| 4 | **The contract does not say what `Outcome.reason` is for a state that is not final.** `outcome` must work on every state (section 8); the reference game answers `'unfinished'` and the wrapper follows it. | A sentence in section 8: for a state whose decision is not `null` the reason is the game's code for a match stopped early. Wording only, no type changes. | No |
-| 5 | **A view cannot say which part of it never changes.** This game sends its 4.8 kB map in every view after every Tide. | None proposed. A later optional member (a view of the static part, sent once) could be added without touching existing games; whether it is worth it is for 004 to measure. Section 13 could list it under "left for later". | No |
+Decided by the lead in the review of PR #39 (2026-12-17). Gaps 1 and 3 are closed in that PR (T042); the contract's text for them is the lead's.
 
-No gap was found in: the decision shape (one simultaneous, revisable decision per Tide fits as it is), the random sources (a public map seed and no other draw), passing (a missing seat is no orders), `validate` on the seat's own view, `defaultAction`, `maxSteps`, the clock (`firstTurnMs`), the outcome's ranking rule, the bot signature, the registry key, or the testing hooks for tables and public parts. No rule of the game had to change, and nothing in `packages/engine` was touched.
+| # | Gap | Decision |
+|---|---|---|
+| 1 | **Nothing in a `GameEntry` said that it must not be offered to players.** The prototype sits in `games` beside real games; `findGame` and `newestGame` return it like any other, and a shell that listed the registry would have offered it. | **Closed, additively.** `GameEntry` has an optional `audience?: 'players' \| 'tools'`, absent meaning players, so an entry written before behaves as before. A shell offers, matches and lists only entries for players; `checkConfig`, the host, the kit and the simulator ignore the member, so a tool can start a match of any entry. Both registered entries are `'tools'`: the prototype and the reference game. The registry exports `offeredGames()`, the entries a shell may offer, which is empty today. |
+| 2 | **A refusal of the action schema reaches the client as `INVALID_ACTION` with nothing else.** A schema's issues carry a message and a path, and the host drops them. For this game that is every order that is not shaped right (3.2). A client that runs the rules loses nothing; one that cannot (spec FR-035) cannot point at the field. The additive change would be the schema's issues in the reply's existing optional `detail`. | **Not now.** Left for later, for 004; the lead lists it in section 13 of the contract. |
+| 3 | **`hiddenVariant` was required of a game that hides nothing.** The prototype wrote a function that returned `null`. | **Closed, additively.** `GameTesting.hiddenVariant` is optional. The kit treats a missing hook exactly as one that answers `null` for every state and viewer, and the prototype gives none. A game that hides something and leaves the hook out is not checked, as with a hook that answers `null`: the kit's report counts the variants compared, and a game's suite asserts the count. |
+| 4 | **The contract did not say what `Outcome.reason` is for a state that is not final.** `outcome` must work on every state (section 8); the reference game answers `'unfinished'` and the wrapper follows it. | **Wording only,** the lead's, in section 8 of the contract. No type changes. |
+| 5 | **A view cannot say which part of it never changes.** This game sends its 4.8 kB map in every view after every Tide. A later optional member (a view of the static part, sent once) could be added without touching existing games. | **Not now.** Left for later, for 004 to measure; the lead lists it in section 13 of the contract. |
 
-## 7. A prototype in the registry: what it means until gap 1 is decided
+No gap was found in: the decision shape (one simultaneous, revisable decision per Tide fits as it is), the random sources (a public map seed and no other draw), passing (a missing seat is no orders), `validate` on the seat's own view, `defaultAction`, `maxSteps`, the clock (`firstTurnMs`), the outcome's ranking rule, the bot signature, the registry key, or the testing hooks for tables and public parts. No rule of the game had to change. In `packages/engine` only the two optional members of gaps 1 and 3 were added to `contract.ts`.
+
+## 7. A prototype in the registry
 
 - It is there for the tools: the simulator in CI and nightly, and the kit. `tools/sim/match.ts --game all` plays it.
-- It must not be offered, matched or listed by a shell. No shell reads the registry yet (the server and the web app do not import it), so nothing offers it today.
-- Its id is `conquest-prototype`, not `conquest`: the finished game is registered by 008 as `('conquest', 1)`, so no stored match of the finished game can ever name the prototype's rules, and the prototype's entry can be removed when 008's lands. An id is never reused (section 2), so `conquest-prototype` is spent.
+- Its entry says `audience: 'tools'`, and so does the reference game's. A shell takes the games it offers, matches and lists from the registry's `offeredGames()`, which leaves both out; today it is empty. No shell reads the registry yet (the server and the web app do not import it).
+- `findGame` and `newestGame` still return an entry for tools: a stored match is loaded by its game and version whoever it was for, and the tools look games up the same way. Offering is the one thing the member decides.
+- Its id is `conquest-prototype`, not `conquest`: the finished game is registered by 008 as `('conquest', 1)`, for players, so no stored match of the finished game can ever name the prototype's rules, and the prototype's entry can be removed when 008's lands. An id is never reused (section 2), so `conquest-prototype` is spent.
 - Its rules version 1 is not a published version in the sense of section 9: the core is still a draft under 008 and may change, and the prototype keeps no golden replays for that reason.
+- The nightly workflow names each game it simulates; a test (`tools/sim/test/nightly.test.ts`) fails when a registered game has no simulate step there or is missing from the comparison of the two runtimes.
