@@ -112,5 +112,35 @@
         <button type="submit">Sign out other devices</button>
       </form>
     </section>
+
+    <section aria-labelledby="data-heading">
+      <h2 id="data-heading">Your data</h2>
+      <p>Download a copy of everything we hold about you: your account, your profile, your sign-in methods and your devices, as a JSON file.</p>
+      <p><a href="/settings/account/export" download data-testid="export-link">Download your data</a></p>
+    </section>
+
+    <section aria-labelledby="delete-heading">
+      <h2 id="delete-heading">Delete your account</h2>
+      <p>
+        Deleting your account signs you out everywhere and removes your email address, your sign-in methods, your display name and your profile at once. Your handle
+        stays reserved for 90 days and nobody can take it. Results of matches you played stay, under a deleted player instead of your name. This cannot be undone.
+      </p>
+      {#if problemOf('delete') !== ''}
+        <p class="problem" role="alert" data-testid="delete-problem">{problemOf('delete')}</p>
+      {/if}
+      <form method="POST" action="?/delete" use:enhance={withoutPasswords}>
+        <Field
+          name="deletePassword"
+          label="Your password, to confirm it is you"
+          hint="Leave it empty only if your account has no password and you signed in again within the last 5 minutes."
+          type="password"
+          autocomplete="current-password"
+          maxlength={PASSWORD_MAX_LENGTH}
+          error={errors['deletePassword'] ?? ''}
+        />
+        <Field name="confirm" label="Type DELETE to confirm" autocomplete="off" required error={errors['confirm'] ?? ''} />
+        <button type="submit" data-testid="delete-account">Delete my account</button>
+      </form>
+    </section>
   {/if}
 </main>

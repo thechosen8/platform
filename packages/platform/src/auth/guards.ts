@@ -5,6 +5,7 @@ import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/a
 import { setRequestCookie } from 'better-auth/cookies';
 import { eq } from 'drizzle-orm';
 import { isPlaceholderEmail } from './placeholder.ts';
+import { isRecentSignIn, REAUTH_REQUIRED } from './reauth.ts';
 import { insideSignUp } from './signup.ts';
 
 // Nothing in a guest session can create a second user, and a guest cannot take over another
@@ -79,6 +80,12 @@ export const INVALID_EMAIL = 'INVALID_EMAIL';
  *   player's, and is thrown as one.
  * - `/sign-up/email`, and a provider sign-in that asks for a new account
  *   (`requestSignUp: true`), when the request carries a guest session: the guest upgrades instead.
+ * - `/link-social` from an account's session made more than 5 minutes ago (`REAUTH_REQUIRED`,
+ *   research.md D3). A linked provider is a way back in that survives a password change, so
+ *   whoever holds a stolen cookie or token could otherwise link their own provider account, sign
+ *   in fresh and delete the account (review of PR #50, finding 1). A guest's session is exempt:
+ *   the guest's upgrade by a provider (T054) runs through this route, and a guest has no other
+ *   sign-in method to protect. Without a session the library answers 401 itself.
  */
 export const refuseBeforeRoute = createAuthMiddleware(async (ctx) => {
   const body = (typeof ctx.body === 'object' && ctx.body !== null ? ctx.body : {}) as Record<string, unknown>;
@@ -98,6 +105,15 @@ export const refuseBeforeRoute = createAuthMiddleware(async (ctx) => {
   if (ctx.path === '/sign-in/anonymous') {
     if ((await sessionOfRequest(ctx)) !== null) {
       throw new APIError('CONFLICT', { code: ALREADY_SIGNED_IN, message: 'This browser already has a session.' });
+    }
+    return;
+  }
+
+  if (ctx.path === '/link-social') {
+    const session = await sessionOfRequest(ctx);
+    if (session === null || session.user['isAnonymous'] === true) return;
+    if (!isRecentSignIn(new Date(session.session.createdAt), Date.now())) {
+      throw new APIError('FORBIDDEN', { code: REAUTH_REQUIRED, message: 'Sign in again to confirm it is you, then link the sign-in within 5 minutes.' });
     }
     return;
   }

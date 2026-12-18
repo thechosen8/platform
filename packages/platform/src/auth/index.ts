@@ -13,11 +13,15 @@ import { endEmailLinks, endResetLinks } from './email-links.ts';
 import { EMAIL_CHANGE_FLOOR_MS, RESET_REQUEST_FLOOR_MS, RESET_REQUEST_PATH, withAnswerFloor } from './floor.ts';
 import { createGuestHooks, guestSignInInOneTransaction } from './guest.ts';
 import { createUserInfoGate, refuseBeforeRoute } from './guards.ts';
+import { createSessionGate } from './session-gate.ts';
 import { createLibraryLogger, type LogLine } from './log.ts';
 import { noteCreatedUser, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, signUpInOneTransaction, type SignUpRules } from './signup.ts';
 import type { StartedSession } from './upgrade.ts';
 
 export { ALREADY_SIGNED_IN, GUEST_USE_UPGRADE, ID_TOKEN_NOT_SUPPORTED, INVALID_EMAIL, UPGRADE_CONFLICT } from './guards.ts';
+export { isRecentSignIn, REAUTH_REQUIRED, REAUTH_WINDOW_MS } from './reauth.ts';
+export { createSessionGate } from './session-gate.ts';
+export type { SessionGate } from './session-gate.ts';
 export { createGuestProfile, GUEST_HANDLE_ATTEMPTS, GUEST_SIGN_IN_PATH, GuestHandleUnavailableError, guestSignInInOneTransaction, isGuestSignIn } from './guest.ts';
 export { AUTH_BASE_PATH, CLIENT_ADDRESS_HEADER, COOKIE_PREFIX, SESSION_LIFETIME_SECONDS, SESSION_REFRESH_SECONDS } from './constants.ts';
 export { createAccountMail, RESET_PAGE_PATH, SIGN_IN_PAGE_PATH, VERIFY_PAGE_PATH } from './account-mail.ts';
@@ -36,7 +40,7 @@ export { upgradeGuest } from './upgrade.ts';
 export type { StartedSession, UpgradeDeps, UpgradeOutcome, UpgradeRefusal } from './upgrade.ts';
 export { createLastSeenTracker, LAST_SEEN_INTERVAL_MS, LAST_SEEN_MAX_SESSIONS } from './last-seen.ts';
 export type { LastSeenOptions, LastSeenTracker } from './last-seen.ts';
-export { isPlaceholderEmail, PLACEHOLDER_EMAIL_DOMAIN, placeholderEmail, realEmailOrNull } from './placeholder.ts';
+export { isPlaceholderEmail, isTombstoneEmail, PLACEHOLDER_EMAIL_DOMAIN, placeholderEmail, realEmailOrNull } from './placeholder.ts';
 export type { PlaceholderKind } from './placeholder.ts';
 export { ACCOUNT_SESSION_IDLE_MS, endSession, resolveSession } from './session.ts';
 export type { ResolvedSession, SessionIdentity } from './session.ts';
@@ -131,6 +135,8 @@ export function buildAuthOptions(config: AuthConfig, mail: AccountMail = createA
   const provider = (credentials: ProviderCredentials) => ({ ...credentials, disableImplicitSignUp: true, disableIdTokenSignIn: true });
   // A guest's `profiles` row is written with its `user` row, in one transaction (./guest.ts).
   const guest = createGuestHooks(config.db, { generateHandle: config.generateGuestHandle });
+  // No session is made, or kept, for a deleted identity (./session-gate.ts).
+  const sessionGate = createSessionGate(config.db);
 
   return {
     appName: 'CHOSEN8',
@@ -223,6 +229,9 @@ export function buildAuthOptions(config: AuthConfig, mail: AccountMail = createA
             data: { ...changes, ...('name' in changes ? { name: '' } : {}), ...('image' in changes ? { image: null } : {}) },
           }),
         },
+      },
+      session: {
+        create: { before: sessionGate.before, after: sessionGate.after },
       },
       account: {
         // A provider is used to sign in and for nothing else, so its tokens are never stored.
@@ -367,6 +376,24 @@ export function createAuth(config: AuthConfig) {
       }
       const answer = await auth.api.signInEmail({ body: { email, password }, headers, returnHeaders: true });
       return { token: answer.response.token, headers: answer.headers };
+    },
+    /**
+     * `Set-Cookie` lines that remove the library's session cookies from the browser, as its own
+     * sign-out writes them (`better-auth` `dist/cookies/index.mjs`, `deleteSessionCookie`): the
+     * session token, the cached session data and the "do not remember me" mark, each with the
+     * name, path and flags the library gives it. For an answer that ended every session of an
+     * identity without the library (a deletion).
+     */
+    async expiredSessionCookies(): Promise<string[]> {
+      const { authCookies } = await auth.$context;
+      return [authCookies.sessionToken, authCookies.sessionData, authCookies.dontRememberToken].map(({ name, attributes }) => {
+        const parts = [`${name}=`, 'Max-Age=0', `Path=${attributes.path ?? '/'}`];
+        if (attributes.httpOnly === true) parts.push('HttpOnly');
+        if (attributes.secure === true) parts.push('Secure');
+        const sameSite = typeof attributes.sameSite === 'string' ? attributes.sameSite.toLowerCase() : '';
+        if (sameSite === 'lax' || sameSite === 'strict' || sameSite === 'none') parts.push(`SameSite=${sameSite[0]?.toUpperCase()}${sameSite.slice(1)}`);
+        return parts.join('; ');
+      });
     },
   });
 }

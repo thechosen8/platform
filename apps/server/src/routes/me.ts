@@ -1,5 +1,6 @@
 import type { Database } from '@chosen8/db/client';
 import { listOwnSessions, readOwnAccount, readOwnIdentity, upgradeGuest, type Auth, type OwnIdentity, type SignUpRules } from '@chosen8/platform/auth';
+import { buildExport, deleteIdentity, DeletionHookError, isRecentSignIn, type DeletionHooks, type ExportRegistry } from '@chosen8/platform/privacy';
 import { changeOwnProfile } from '@chosen8/platform/profiles';
 import type { RateLimiter } from '@chosen8/platform/ratelimit';
 import { Hono } from 'hono';
@@ -15,11 +16,18 @@ export interface MeRoutesOptions {
   readonly rateLimiter: RateLimiter;
   /** What an upgrade must accept and confirm: the same as a sign-up. */
   readonly signUp: SignUpRules;
+  /** The sections of the data export: this feature's four and whatever later features register (FR-026). */
+  readonly exports: ExportRegistry;
+  /** What other features do before an identity is deleted (tasks T066). */
+  readonly deletionHooks: DeletionHooks;
   readonly log: (line: string) => void;
+  /** The clock for the 5 minutes of a deletion's re-authentication; `Date.now` unless given. */
+  readonly now?: (() => number) | undefined;
   /**
    * Told after an upgrade has ended the guest's session: live play closes the match sockets
    * opened on it with 1008, and the client connects again with its new session (004, review of
-   * PR #48, round 2, finding 1).
+   * PR #48, round 2, finding 1). Told after a deletion as well: every session of the identity has
+   * ended, so its match sockets close with 1008 (tasks T063).
    */
   readonly sessionsEnded?: ((userId: string) => void) | undefined;
 }
@@ -50,7 +58,55 @@ function identityBody(own: OwnIdentity) {
  */
 export function meRoutes(options: MeRoutesOptions) {
   const { db, auth, rateLimiter, signUp, log } = options;
+  const now = options.now ?? Date.now;
   return new Hono<AppEnv>()
+    .get('/export', async (c) => {
+      // Everything the platform holds about the account that asks, as one JSON file (spec
+      // FR-026; tasks T063). Read by the session's own user id and nothing else: the request names
+      // no identity. A guest has no export: it has nothing but a generated handle (contract,
+      // "account"). No recent sign-in is needed.
+      c.header('Cache-Control', 'no-store');
+      const session = c.get('session');
+      if (session === null) return errorResponse(c, 'UNAUTHENTICATED');
+      if (session.isGuest) return errorResponse(c, 'GUEST_USE_UPGRADE');
+      const take = await takeOrRefuse(c, log, 'dataExport', () => rateLimiter.take('dataExport', `user:${session.userId}`));
+      if (take instanceof Response) return take;
+      const exportedAt = new Date(now());
+      const file = await buildExport(db, options.exports, session.userId, exportedAt);
+      c.header('Content-Disposition', `attachment; filename="chosen8-export-${exportedAt.toISOString().slice(0, 10)}.json"`);
+      return c.json(file, 200);
+    })
+    .post('/delete', async (c) => {
+      // The account deletes itself (spec FR-027, FR-028; tasks T062, T063). Only from a session
+      // made within the last 5 minutes (research.md D3): signing in again is how a player confirms
+      // it is them, by password or by provider. The identity becomes a tombstone, every session of
+      // it ends, and the answer removes the session cookies from this browser.
+      c.header('Cache-Control', 'no-store');
+      const session = c.get('session');
+      if (session === null) return errorResponse(c, 'UNAUTHENTICATED');
+      if (session.isGuest) return errorResponse(c, 'GUEST_USE_UPGRADE');
+      const body = await jsonObject(c.req.raw);
+      if (body === null || body['confirm'] !== 'DELETE') return errorResponse(c, 'BAD_REQUEST');
+      if (!isRecentSignIn(session.sessionCreatedAt, now())) return errorResponse(c, 'REAUTH_REQUIRED');
+      let outcome;
+      try {
+        outcome = await deleteIdentity({ db, hooks: options.deletionHooks }, session.userId, 'requested');
+      } catch (error) {
+        if (!(error instanceof DeletionHookError)) throw error;
+        // Nothing was deleted; the player can ask again.
+        log(JSON.stringify({ level: 'error', msg: 'deletion_hook_failed', hook: error.hook }));
+        return errorResponse(c, 'INTERNAL');
+      }
+      // Deleted by another request at the same moment: this session is gone with it.
+      if (!outcome.ok) return errorResponse(c, 'UNAUTHENTICATED');
+      try {
+        options.sessionsEnded?.(session.userId);
+      } catch {
+        // The deletion is done; a socket on an ended session still closes at its next command.
+      }
+      for (const line of await auth.expiredSessionCookies()) c.header('set-cookie', line, { append: true });
+      return c.body(null, 204);
+    })
     .get('/account', (c) => {
       // The session's own address, for its settings page. A placeholder is never returned
       // (research.md D5): a guest, and an account without an address, get null.

@@ -10,6 +10,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
 /** Fixed texts for what just happened on another page; the address carries only the key. */
 const NOTICES: Readonly<Record<string, string>> = {
   'signed-out': 'You are signed out.',
+  deleted: 'Your account is deleted, and you are signed out everywhere.',
 };
 
 export const load: PageServerLoad = ({ url }) => {

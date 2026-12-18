@@ -350,6 +350,31 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('the match socket on %s 
     await bystanderClient.closed;
   });
 
+  it('closes the sockets of an account that deletes itself with 1008, and only those (003 T063)', async () => {
+    // From the review of PR #48: a deletion ends every session of the identity, so live play is told.
+    const [deleted, bystander] = [await accountPlayer(), await accountPlayer()];
+    const byCookie = await ScriptedClient.open(server, deleted, matchId, { via: 'cookie' });
+    const byToken = await ScriptedClient.open(server, deleted, matchId, { via: 'bearer' });
+    const bystanderClient = await ScriptedClient.open(server, bystander, matchId);
+    issued.push(byCookie.ticket, byToken.ticket, bystanderClient.ticket);
+    await Promise.all([byCookie.waitFor('lobby.state'), byToken.waitFor('lobby.state'), bystanderClient.waitFor('lobby.state')]);
+    // The account signed in a moment ago, so the deletion's 5 minutes hold.
+    const gone = await server.accounts.request('/api/me/delete', {
+      method: 'POST',
+      headers: { origin: server.webOrigin, cookie: deleted.cookie, 'x-forwarded-for': deleted.address },
+      body: { confirm: 'DELETE' },
+    });
+    expect(gone.status, await gone.clone().text()).toBe(204);
+    expect((await byCookie.closed).code).toBe(1008);
+    expect((await byToken.closed).code).toBe(1008);
+    // No new ticket for the deleted identity.
+    expect((await server.connect(deleted, matchId)).status).toBe(401);
+    expect((await bystanderClient.request('ping', { t0: 1 })).t).toBe('pong');
+    expect(bystanderClient.closeCode).toBeNull();
+    bystanderClient.close();
+    await bystanderClient.closed;
+  });
+
   it('never writes a ticket to its output', () => {
     expect(issued.length).toBeGreaterThan(5);
     const output = server.output();

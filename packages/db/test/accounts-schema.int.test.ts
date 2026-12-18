@@ -144,6 +144,44 @@ describe('the accounts migration (T009, T010)', () => {
   );
 });
 
+const GUEST_EXPIRY_INDEX_TAG = '0004_guest_expiry_index';
+
+describe('the guest expiry index (migration 0004; review of PR #50, finding 9)', () => {
+  it('is the one migration after the preset and fault columns', () => {
+    expect(readMigrationPlan(defaultMigrationsFolder).slice(3, 5).map((entry) => entry.tag)).toEqual(['0003_match_preset_fault', GUEST_EXPIRY_INDEX_TAG]);
+  });
+
+  it.skipIf(!baseDatabaseUrl && !isCi)(
+    'adds only the index, on top of a database with profiles in it, and only once',
+    async () => {
+      const scratch = await createScratchDatabase(requireBaseUrl());
+      const upTo0003 = migrationsUpTo(4);
+      const upTo0004 = migrationsUpTo(5);
+      const sql = postgres(scratch.url, { max: 1, onnotice: () => {} });
+      try {
+        await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upTo0003 });
+        const columns = await readColumns(sql);
+        await sql`INSERT INTO "user" (id, name, email) VALUES ('made-up-user-0004', '', 'made-up-0004@example.test')`;
+        await sql`INSERT INTO profiles (user_id, handle, avatar_seed, is_guest) VALUES ('made-up-user-0004', 'madeup_0004', 'made-up-user-0004', true)`;
+        const upgrade = await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upTo0004 });
+        expect(upgrade.applied).toEqual([GUEST_EXPIRY_INDEX_TAG]);
+        expect(await readColumns(sql)).toEqual(columns);
+        const indexes = await sql<{ indexname: string }[]>`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'profiles' ORDER BY indexname`;
+        expect(indexes.map((row) => row.indexname)).toEqual(['profiles_handle_lower_uidx', 'profiles_last_seen_at_idx', 'profiles_pkey']);
+        expect(await sql`SELECT handle FROM profiles WHERE user_id = 'made-up-user-0004'`).toEqual([{ handle: 'madeup_0004' }]);
+        const again = await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upTo0004 });
+        expect(again.applied).toEqual([]);
+      } finally {
+        await sql.end({ timeout: 5 });
+        rmSync(upTo0003, { recursive: true, force: true });
+        rmSync(upTo0004, { recursive: true, force: true });
+        await scratch.drop();
+      }
+    },
+    20_000,
+  );
+});
+
 describe.skipIf(!baseDatabaseUrl && !isCi)('what the database refuses (T009, T010)', () => {
   let scratch: ScratchDatabase;
   let sql: postgres.Sql;
@@ -304,5 +342,12 @@ describe.skipIf(!baseDatabaseUrl && !isCi)('what the database refuses (T009, T01
       () => sql`INSERT INTO handle_holds (handle_lower, held_until, reason, released_by) VALUES ('fifth_name', ${until}, 'deleted', ${user})`,
     );
     expect(deletionWithOwner).toEqual({ code: CHECK, constraint: 'handle_holds_reason_owner' });
+  });
+
+  it('has an index on profiles.last_seen_at, which the guest expiry reads by (review of PR #50, finding 9)', async () => {
+    const rows = await sql<{ indexdef: string }[]>`
+      SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'profiles_last_seen_at_idx'`;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.indexdef).toContain('profiles USING btree (last_seen_at)');
   });
 });

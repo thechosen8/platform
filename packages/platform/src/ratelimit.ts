@@ -30,6 +30,7 @@ export type LimitName =
   | 'upgradeRefusedHourly'
   | 'handleAvailability'
   | 'profileChange'
+  | 'dataExport'
   | 'roomCreation'
   | 'codeLookup'
   | 'matchConnect';
@@ -82,6 +83,11 @@ export const DEFAULT_LIMITS: Readonly<Record<LimitName, RateLimit>> = {
   handleAvailability: { name: 'handle-availability', limit: 30, windowMs: MINUTE_MS },
   /** `PATCH /api/me/profile` per account, whatever its answer (review of PR #47, finding 4). */
   profileChange: { name: 'profile-change', limit: 10, windowMs: MINUTE_MS },
+  /**
+   * `GET /api/me/export` per account, whatever its answer (tasks T063). An export reads every
+   * section of every feature in one transaction; a player needs a few an hour at most.
+   */
+  dataExport: { name: 'data-export', limit: 10, windowMs: HOUR_MS },
   /** Private rooms made, per identity (004, contracts/realtime-protocol.md section 1). */
   roomCreation: { name: 'room-creation', limit: 10, windowMs: HOUR_MS },
   /**

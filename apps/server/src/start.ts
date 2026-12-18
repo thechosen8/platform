@@ -36,6 +36,8 @@ export async function startServer(env: ServerEnv, overrides: ServerOverrides = {
     { createRoomDirectory },
     { createTicketStore },
     { RoomManager },
+    { createDeletionHooks },
+    { scheduleGuestExpiry },
   ] = await Promise.all([
     import('@chosen8/db/client'),
     import('@chosen8/platform/auth'),
@@ -52,6 +54,8 @@ export async function startServer(env: ServerEnv, overrides: ServerOverrides = {
     import('./match/directory.ts'),
     import('./match/tickets.ts'),
     import('./match/manager.ts'),
+    import('@chosen8/platform/privacy'),
+    import('./jobs/guest-expiry.ts'),
   ]);
   const runtime = resolveRuntime(env.SERVER_RUNTIME);
   // Every socket: frames over 16 KB close it with 1009, and permessage-deflate when the client offers it (004 R2).
@@ -124,10 +128,13 @@ export async function startServer(env: ServerEnv, overrides: ServerOverrides = {
   const manager = new RoomManager({ entries, persistence, queries, directory, hostSettings: overrides.hostSettings, log });
   manager.start();
 
+  // What other features do before an identity is deleted (003 tasks T066): one registry for the
+  // account's own deletion and for the guest expiry job.
+  const deletionHooks = createDeletionHooks();
   const app = createApp({
     runtime: adapter.name,
     healthChecker,
-    accounts: { auth, db: database.db, allowedOrigins: env.ALLOWED_ORIGINS, rateLimiter, signUp },
+    accounts: { auth, db: database.db, allowedOrigins: env.ALLOWED_ORIGINS, rateLimiter, signUp, deletionHooks },
     live: {
       manager,
       queries,
@@ -142,6 +149,9 @@ export async function startServer(env: ServerEnv, overrides: ServerOverrides = {
     },
     log,
   });
+
+  // Guests unused for 90 days are deleted, once an hour (003 spec FR-005; tasks T064).
+  const guestExpiry = scheduleGuestExpiry({ db: database.db, hooks: deletionHooks, log });
 
   // The adapters take a plain `Hono`; they only call `fetch`, so the route and variable types
   // this app carries for the typed client make no difference to them.
@@ -182,7 +192,7 @@ export async function startServer(env: ServerEnv, overrides: ServerOverrides = {
       .then(() => {
         limiterRedis.disconnect();
         liveRedis.disconnect();
-        return Promise.all([handle.close(), healthChecker.close(), database.close()]);
+        return Promise.all([handle.close(), healthChecker.close(), guestExpiry.stop().then(() => database.close())]);
       })
       .then(() => {
         clearTimeout(timer);

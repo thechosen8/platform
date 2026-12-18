@@ -1,6 +1,7 @@
 import type { Database } from '@chosen8/db/client';
 import { session as sessionTable } from '@chosen8/db/schema';
 import { eq } from 'drizzle-orm';
+import { isTombstoneEmail } from './placeholder.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -23,7 +24,7 @@ export interface SessionIdentity {
 
 export interface ResolvedSession {
   readonly identity: SessionIdentity | null;
-  /** True when this call ended an account's session for being unused too long. */
+  /** True when this call ended the session: an account's unused too long, or a deleted identity's. */
   readonly ended: boolean;
   /** `set-cookie` and `set-auth-token` headers to add to the response when the session was refreshed. */
   readonly responseHeaders: Headers | null;
@@ -70,6 +71,14 @@ export async function resolveSession(
   const now = (options.now ?? Date.now)();
   const found = (await auth.api.getSession({ headers, query: { disableRefresh: true }, returnHeaders: true })).response;
   if (found === null) return { identity: null, ended: false, responseHeaders: null };
+
+  // A deleted identity has no sessions: the deletion removed them all. One made at the very moment
+  // of the deletion (a sign-in that had read the account before the deletion took it away) is
+  // ended here, on its first use, before the library could answer with it on its own routes.
+  if (isTombstoneEmail(found.user.email, found.user.id)) {
+    await endSession(db, found.session.id);
+    return { identity: null, ended: true, responseHeaders: null };
+  }
 
   const isGuest = found.user.isAnonymous === true;
   const idleMs = now - found.session.updatedAt.getTime();

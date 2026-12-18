@@ -15,19 +15,30 @@ export interface Answer {
   /** The server's error code (contracts/http-api.md), `''` for a success, `UNREACHABLE` when no answer came. */
   readonly code: string;
   readonly body: Readonly<Record<string, unknown>>;
+  /** The answer's `Set-Cookie` lines. */
+  readonly setCookies: readonly string[];
+}
+
+/** How one call differs from the usual. */
+export interface AskOptions {
+  /** `name=value` of the session cookie to send instead of the request's. */
+  readonly cookie?: string | undefined;
+  /** False: the answer's `Set-Cookie` lines are not handed to the browser (they are in the answer only). */
+  readonly keepCookies?: boolean | undefined;
 }
 
 type Asker = Pick<RequestEvent, 'request' | 'url' | 'getClientAddress' | 'locals'>;
 
-async function send(event: Asker, path: string, init: RequestInit): Promise<Answer> {
+async function send(event: Asker, path: string, init: RequestInit, options: AskOptions = {}): Promise<Answer> {
   let response: Response;
   try {
-    response = await serverFetch(event)(`${apiUrl()}${path}`, init);
+    response = await serverFetch(event, options.cookie)(`${apiUrl()}${path}`, init);
   } catch (error) {
     logServerUnreachable(error);
-    return { status: 0, code: 'UNREACHABLE', body: {} };
+    return { status: 0, code: 'UNREACHABLE', body: {}, setCookies: [] };
   }
-  event.locals.cookieLines.push(...setCookieLines(response));
+  const setCookies = setCookieLines(response);
+  if (options.keepCookies !== false) event.locals.cookieLines.push(...setCookies);
   let body: Record<string, unknown> = {};
   try {
     const parsed: unknown = await response.json();
@@ -36,12 +47,12 @@ async function send(event: Asker, path: string, init: RequestInit): Promise<Answ
     // An answer without a JSON body.
   }
   const code = response.ok ? '' : typeof body['code'] === 'string' ? body['code'] : 'FAILED';
-  return { status: response.status, code, body };
+  return { status: response.status, code, body, setCookies };
 }
 
 /** `POST path` with a JSON body. */
-export function post(event: Asker, path: string, body: Record<string, unknown> = {}): Promise<Answer> {
-  return send(event, path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+export function post(event: Asker, path: string, body: Record<string, unknown> = {}, options: AskOptions = {}): Promise<Answer> {
+  return send(event, path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, options);
 }
 
 /** `PATCH path` with a JSON body. */

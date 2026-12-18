@@ -3,9 +3,9 @@ import { field, get, post, refusalText, type Answer } from '../../../lib/server/
 import { identify } from '../../../lib/server/identity.ts';
 import type { Actions, PageServerLoad } from './$types';
 
-// The account's own settings: its address, its password, and the devices signed in to it.
-// Everything shown comes from the server for the session of this request; the page names no
-// account in what it sends, so there is nothing to point at another one.
+// The account's own settings: its address, its password, the devices signed in to it, its data
+// and its deletion. Everything shown comes from the server for the session of this request; the
+// page names no account in what it sends, so there is nothing to point at another one.
 
 interface SessionEntry {
   current: boolean;
@@ -21,7 +21,29 @@ const NOTICES: Readonly<Record<string, string>> = {
   password: 'Your password is changed, and your other devices are signed out.',
   resend: 'A new mail with a link is on its way. Earlier links no longer work.',
   sessions: 'Your other devices are signed out.',
+  'export-limit': 'You downloaded your data several times in the last hour. Try again later.',
+  'export-guest': 'A guest has no data to download.',
+  'export-failed': 'Your data could not be downloaded right now. Try again in a moment.',
 };
+
+/** What the deletion form says, at its field or above it. */
+const DELETE_TEXTS: Readonly<Record<string, readonly ['deletePassword' | 'confirm' | 'form', string]>> = {
+  CONFIRM: ['confirm', 'Type DELETE, in capital letters, to confirm.'],
+  INVALID_PASSWORD: ['deletePassword', 'That is not your password.'],
+  NO_PASSWORD: ['deletePassword', 'This account has no password. Sign out, sign in again, and delete your account within 5 minutes, leaving this field empty.'],
+  REAUTH_REQUIRED: ['deletePassword', 'Enter your password to confirm it is you.'],
+  RATE_LIMITED: ['form', 'Too many failed attempts. Wait a minute, then try again.'],
+};
+
+/** `name=value` of the session cookie among an answer's `Set-Cookie` lines, or null. */
+function sessionCookie(lines: readonly string[]): string | null {
+  for (const line of lines) {
+    const pair = line.split(';')[0] ?? '';
+    const name = pair.slice(0, pair.indexOf('='));
+    if (/(^|\.)session_token$/.test(name) && pair.length > name.length + 1) return pair;
+  }
+  return null;
+}
 
 const EMAIL_TEXTS: Readonly<Record<string, string>> = {
   INVALID_EMAIL: 'Enter an email address you can read mail at.',
@@ -128,4 +150,47 @@ export const actions: Actions = {
     }),
 
   sessions: (event) => simple(event, '/api/auth/revoke-other-sessions', 'sessions', 'sessions'),
+
+  delete: async (event) => {
+    // The account deletes itself (spec FR-027, FR-028; tasks T065). The server asks for a sign-in
+    // within the last 5 minutes (research.md D3), so the form asks for the password and signs in
+    // again with it here; the new session is used for the deletion only and never handed to the
+    // browser. An account without a password (one made with a provider) signs in again itself and
+    // leaves the field empty. The password is never sent back to the page.
+    const form = await event.request.formData();
+    const refuse = (key: keyof typeof DELETE_TEXTS | string, status = 400) => {
+      const about = DELETE_TEXTS[key];
+      return fail(status, {
+        form: 'delete' as const,
+        newEmail: '',
+        errors: (about !== undefined && about[0] !== 'form' ? { [about[0]]: about[1] } : {}) as Record<string, string>,
+        problem: about === undefined ? refusalText(key) : about[0] === 'form' ? about[1] : '',
+      });
+    };
+    if (field(form, 'confirm').trim() !== 'DELETE') return refuse('CONFIRM');
+
+    const password = field(form, 'deletePassword');
+    let cookie: string | undefined;
+    if (password !== '') {
+      const account = await get(event, '/api/me/account');
+      signedOut(account);
+      const email = account.body['email'];
+      if (typeof email !== 'string') return refuse('NO_PASSWORD');
+      const again = await post(event, '/api/auth/sign-in/email', { email, password }, { keepCookies: false });
+      if (again.status === 429) return refuse('RATE_LIMITED', 429);
+      if (again.status !== 200) return refuse(again.status === 401 ? 'INVALID_PASSWORD' : again.code);
+      cookie = sessionCookie(again.setCookies) ?? undefined;
+      if (cookie === undefined) return refuse('FAILED');
+    }
+
+    const answer = await post(event, '/api/me/delete', { confirm: 'DELETE' }, { cookie });
+    // The server's answer removes the session cookie from the browser (passed on by the hook).
+    if (answer.status === 204) redirect(303, '/?done=deleted');
+    // Refused or failed: the session made for the deletion ends here, so a retry does not leave
+    // one more unknown device in the account's list (review of PR #50, finding 4). Its answer's
+    // cookie lines are not the browser's either.
+    if (cookie !== undefined) await post(event, '/api/auth/sign-out', {}, { cookie, keepCookies: false });
+    signedOut(answer);
+    return refuse(answer.code, answer.status === 403 ? 403 : answer.status === 429 ? 429 : 400);
+  },
 };

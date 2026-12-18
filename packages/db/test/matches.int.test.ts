@@ -168,20 +168,23 @@ describe('the preset and fault columns (migration 0003)', () => {
   };
 
   it('is the one migration after the match tables', () => {
-    expect(readMigrationPlan(defaultMigrationsFolder).map((entry) => entry.tag)).toEqual([...EARLIER_TAGS, MATCHES_TAG, PRESET_FAULT_TAG]);
+    // Later features add their migrations after it (0004 is in accounts-schema.int.test.ts).
+    expect(readMigrationPlan(defaultMigrationsFolder).slice(0, 4).map((entry) => entry.tag)).toEqual([...EARLIER_TAGS, MATCHES_TAG, PRESET_FAULT_TAG]);
   });
 
   it.skipIf(!baseDatabaseUrl && !isCi)(
     'adds two nullable columns to matches, from an empty database',
     async () => {
       const scratch = await createScratchDatabase(requireBaseUrl());
+      const upTo0003 = migrationsUpTo(4);
       const sql = postgres(scratch.url, { max: 1, onnotice: () => {} });
       try {
-        const result = await runMigrations({ databaseUrl: scratch.url });
+        const result = await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upTo0003 });
         expect(result.applied).toEqual([...EARLIER_TAGS, MATCHES_TAG, PRESET_FAULT_TAG]);
         expect(onlyTables(await readColumns(sql), MATCH_TABLES)).toEqual(WITH_0003);
       } finally {
         await sql.end({ timeout: 5 });
+        rmSync(upTo0003, { recursive: true, force: true });
         await scratch.drop();
       }
     },
@@ -193,22 +196,24 @@ describe('the preset and fault columns (migration 0003)', () => {
     async () => {
       const scratch = await createScratchDatabase(requireBaseUrl());
       const upToMatches = migrationsUpTo(3);
+      const upTo0003 = migrationsUpTo(4);
       const sql = postgres(scratch.url, { max: 1, onnotice: () => {} });
       try {
         await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upToMatches });
         await sql`INSERT INTO matches (id, game_id, rules_version, options, clock, seat_count, status, spectator_delay_steps, lobby_changed_at)
           VALUES ('01JFMADEUPMATCHBEFORE0003A', 'conquest', 1, ${sql.json({ mode: 'x' })}, ${sql.json({ turnMs: 1 })}, 4, 'waiting', 0, now())`;
-        const upgrade = await runMigrations({ databaseUrl: scratch.url });
+        const upgrade = await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upTo0003 });
         expect(upgrade.applied).toEqual([PRESET_FAULT_TAG]);
         expect(onlyTables(await readColumns(sql), MATCH_TABLES)).toEqual(WITH_0003);
         const [row] = await sql`SELECT options, clock_preset, end_fault FROM matches WHERE id = '01JFMADEUPMATCHBEFORE0003A'`;
         expect(row).toEqual({ options: { mode: 'x' }, clock_preset: null, end_fault: null });
-        const again = await runMigrations({ databaseUrl: scratch.url });
+        const again = await runMigrations({ databaseUrl: scratch.url, migrationsFolder: upTo0003 });
         expect(again.applied).toEqual([]);
         expect(again.records).toHaveLength(4);
       } finally {
         await sql.end({ timeout: 5 });
         rmSync(upToMatches, { recursive: true, force: true });
+        rmSync(upTo0003, { recursive: true, force: true });
         await scratch.drop();
       }
     },

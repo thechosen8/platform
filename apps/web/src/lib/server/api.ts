@@ -20,9 +20,9 @@ const CLIENT_ADDRESS_HEADER = 'x-forwarded-for';
  * The headers of a server-side call made for `event`. Without a client address the header is
  * left out, and the server refuses whatever it limits by address.
  */
-export function forwardedHeaders(event: Pick<RequestEvent, 'request' | 'url' | 'getClientAddress'>): Headers {
+export function forwardedHeaders(event: Pick<RequestEvent, 'request' | 'url' | 'getClientAddress'>, cookieOverride?: string): Headers {
   const headers = new Headers({ origin: event.url.origin });
-  const cookie = event.request.headers.get('cookie');
+  const cookie = cookieOverride ?? event.request.headers.get('cookie');
   if (cookie !== null && cookie.length > 0) headers.set('cookie', cookie);
   let address: string | null = null;
   try {
@@ -34,9 +34,13 @@ export function forwardedHeaders(event: Pick<RequestEvent, 'request' | 'url' | '
   return headers;
 }
 
-/** A `fetch` to the server that carries the headers above; redirects are handed back, not followed. */
-export function serverFetch(event: Pick<RequestEvent, 'request' | 'url' | 'getClientAddress'>) {
-  const forwarded = forwardedHeaders(event);
+/**
+ * A `fetch` to the server that carries the headers above; redirects are handed back, not followed.
+ * `cookieOverride` sends another session's cookie instead of the request's (one the action just
+ * signed in with, for a step that asks for a recent sign-in).
+ */
+export function serverFetch(event: Pick<RequestEvent, 'request' | 'url' | 'getClientAddress'>, cookieOverride?: string) {
+  const forwarded = forwardedHeaders(event, cookieOverride);
   return (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const headers = new Headers(init?.headers);
     forwarded.forEach((value, name) => headers.set(name, value));
