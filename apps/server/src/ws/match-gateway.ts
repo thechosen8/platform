@@ -21,15 +21,23 @@
 // - `ping` is answered here with `pong` and its `t0`. `chat.send` before the start is answered
 //   `NOT_RUNNING` (ruling on PR #45); the chat itself is T059. Every other command goes to the room,
 //   which runs the lobby and the match host and answers it (ruling on PR #46).
-// - The room's messages are sent as they come. A spectator's socket whose unsent data passes 1 MB
-//   is closed with 1013 (FR-020); a player's is T037's.
+// - The room's messages are sent as they come. Once a match has started, a socket whose unsent data
+//   passes 1 MB has fallen behind (FR-020; T037): a spectator's is closed with 1013 (it comes back
+//   later); a player's gets nothing more of the match (its answers still go out) until its unsent
+//   data is down to 16 KB, and then one `match.sync` in place of everything it missed. Other sockets
+//   are not affected.
+// - Liveness (T037; section 7): a socket that has sent no frame for 40 s is closed with 1008 (the
+//   client sends `ping` every 20 s), and the room hears that the connection left, so a client that
+//   vanished does not keep its seat connected. Below that, each runtime closes a socket that answers
+//   no protocol ping for 60 s (the adapter's idle timeout).
 // - A socket lives no longer than the session its ticket was issued to (review of PR #48, finding
 //   2). When 003's routes end sessions of an account (sign-out, signing other devices out, a
 //   password change or reset, a guest's upgrade) they tell `OpenSockets`, which reads that
 //   account's sessions with a socket again in one query and closes those of the sessions that are
 //   gone with 1008. A command that comes after the session's end, as it stood at `connect`, has the session
 //   read again first: still there, it goes on; gone or expired, the socket is closed with 1008.
-//   Ending sessions on other nodes is T048's.
+//   Sessions ended on another node reach this one through Redis (match/session-bus.ts, T048);
+//   after the bus was away, every socket's session is read again (`recheckSessions`).
 
 import { MAX_FRAME_BYTES, readClientFrame, SUBPROTOCOL, TICKET_SUBPROTOCOL_PREFIX } from '@chosen8/protocol';
 import type { ClientMessage, ErrorInfo, ServerMessage, SocketErrorCode } from '@chosen8/protocol';
@@ -51,8 +59,14 @@ export const CLOSE_TRY_LATER = 1013;
 export const COMMANDS_PER_SECOND = 20;
 /** Frames without a command to answer that a socket may send within a minute; one more closes it. */
 export const BAD_FRAMES_PER_MINUTE = 2;
-/** A spectator's socket with more unsent data than this is closed with 1013 (FR-020). */
+/** A socket with more unsent data than this has fallen behind (FR-020). */
 export const MAX_BUFFERED_BYTES = 1024 * 1024;
+/** A player's socket that fell behind is given its picture again once its unsent data is down to this. */
+export const DRAINED_BYTES = 16 * 1024;
+/** How often a socket that fell behind is looked at. */
+const DRAIN_POLL_MS = 100;
+/** A socket silent this long is closed (section 7). */
+export const LIVENESS_MS = 40_000;
 /** Sockets one identity may hold open to one match; one more upgrade is refused with 429. */
 export const MAX_SOCKETS_PER_MATCH = 5;
 /** An upgrade that has not opened within this no longer holds its place. */
@@ -81,6 +95,8 @@ export interface SessionRoom {
   join(conn: RoomConnection): Promise<JoinResult>;
   leave(conn: RoomConnection): Promise<void>;
   command(conn: RoomConnection, msg: RoomCommand): Promise<void>;
+  /** Sends the connection its whole picture again, after everything queued before (FR-020). */
+  resync(conn: RoomConnection): Promise<void>;
 }
 
 /** The chat of a match (T059). Until it is built, chat after the start is refused here. */
@@ -96,6 +112,8 @@ export interface SessionOptions {
   readonly chat?: ChatHandler | undefined;
   /** Reads the session again once its end has passed; without it, the socket closes then. */
   readonly sessionLookup?: SessionLookup | undefined;
+  /** A socket silent this long is closed; `LIVENESS_MS` unless a test server gives another. */
+  readonly livenessMs?: number | undefined;
 }
 
 const TEXT: Partial<Record<SocketErrorCode, string>> = {
@@ -130,6 +148,15 @@ export class GatewaySession implements RoomConnection {
   #sessionEndsAt: number;
   /** Frames that came while the session was being read again, in order; null when it is not. */
   #held: Array<string | ArrayBufferLike | Blob> | null = null;
+  /** When the client last sent a frame. */
+  #lastFrameAt: number;
+  #liveness: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * A player's socket that fell behind: `draining` while its unsent data goes down, `resyncing`
+   * once the room has been asked for its picture. Match messages are dropped in both.
+   */
+  #lag: 'none' | 'draining' | 'resyncing' = 'none';
+  #drain: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: SessionOptions) {
     this.#options = options;
@@ -137,6 +164,7 @@ export class GatewaySession implements RoomConnection {
     this.userId = options.holder.userId;
     this.handle = options.holder.handle;
     this.#sessionEndsAt = options.holder.sessionEndsAt;
+    this.#lastFrameAt = options.now();
   }
 
   /** The session the socket's ticket was issued to. */
@@ -162,6 +190,7 @@ export class GatewaySession implements RoomConnection {
 
   /** The socket is open: the room sends the first picture unasked. */
   open(): void {
+    this.#armLiveness(this.#options.livenessMs ?? LIVENESS_MS);
     void this.#options.room.join(this).then((joined) => {
       if (joined.ok) return;
       // With spectators off a connection without a seat is turned away; its next `connect` says why.
@@ -173,12 +202,14 @@ export class GatewaySession implements RoomConnection {
   /** The socket closed, from either side. */
   ended(): void {
     if (!this.#closed) this.#closed = true;
+    this.#stopTimers();
     void this.#options.room.leave(this);
   }
 
   /** One inbound frame. */
   frame(data: string | ArrayBufferLike | Blob): void {
     if (this.#closed) return;
+    this.#lastFrameAt = this.#options.now();
     if (this.#held !== null) {
       if (this.#held.length >= MAX_HELD_FRAMES) {
         this.#log('info', 'socket_closed', { reason: 'held_frames' });
@@ -269,18 +300,79 @@ export class GatewaySession implements RoomConnection {
   send(message: ServerMessage): void {
     if (this.#closed) return;
     if (message.t === 'lobby.state' || message.t === 'match.sync') this.#seated = message.d.you.seat !== null;
+    if (this.#lag !== 'none') {
+      // Behind: answers still go out (every command gets its one answer); the match does not,
+      // until the picture the room was asked for, which takes the place of what was dropped.
+      const answer = message.t === 'ack' || message.t === 'err' || message.t === 'pong';
+      const picture = this.#lag === 'resyncing' && message.t === 'match.sync';
+      if (!answer && !picture) return;
+      if (picture) {
+        this.#lag = 'none';
+        this.#log('info', 'socket_resynced');
+      }
+    }
     this.#options.socket.send(JSON.stringify(message));
     const status = this.#options.room.status;
-    if (!this.#seated && status !== 'waiting' && status !== 'closed' && this.#options.socket.bufferedAmount() > MAX_BUFFERED_BYTES) {
+    if (status === 'waiting' || status === 'closed' || this.#lag !== 'none') return;
+    if (this.#options.socket.bufferedAmount() <= MAX_BUFFERED_BYTES) return;
+    if (!this.#seated) {
       // A spectator that cannot keep up comes back later (section 7); it misses nothing it cannot sync.
       this.#log('info', 'socket_closed', { reason: 'behind' });
       this.close(CLOSE_TRY_LATER);
+      return;
     }
+    // A player is not closed: what is queued goes out, the rest is replaced by one picture (FR-020).
+    this.#lag = 'draining';
+    this.#log('info', 'socket_behind');
+    this.#drain = setInterval(() => this.#checkDrained(), DRAIN_POLL_MS);
+    this.#drain.unref?.();
+  }
+
+  /** A player's socket that fell behind: once its unsent data is down, the room sends its picture. */
+  #checkDrained(): void {
+    if (this.#closed || this.#lag !== 'draining') {
+      this.#stopDrain();
+      return;
+    }
+    if (this.#options.socket.bufferedAmount() > DRAINED_BYTES) return;
+    this.#stopDrain();
+    this.#lag = 'resyncing';
+    void this.#options.room.resync(this);
+  }
+
+  #stopDrain(): void {
+    if (this.#drain !== null) clearInterval(this.#drain);
+    this.#drain = null;
+  }
+
+  /** Closes the socket once it has been silent for `ms`. */
+  #armLiveness(ms: number): void {
+    const check = (): void => {
+      this.#liveness = null;
+      if (this.#closed) return;
+      const silent = this.#options.now() - this.#lastFrameAt;
+      if (silent >= ms) {
+        this.#log('info', 'socket_closed', { reason: 'silent' });
+        this.close(CLOSE_POLICY);
+        return;
+      }
+      this.#liveness = setTimeout(check, ms - silent);
+      this.#liveness.unref?.();
+    };
+    this.#liveness = setTimeout(check, ms);
+    this.#liveness.unref?.();
+  }
+
+  #stopTimers(): void {
+    if (this.#liveness !== null) clearTimeout(this.#liveness);
+    this.#liveness = null;
+    this.#stopDrain();
   }
 
   close(code: number): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#stopTimers();
     try {
       this.#options.socket.close(code);
     } finally {
@@ -384,6 +476,9 @@ export class OpenSockets {
   readonly #lookupMany: SessionsLookup;
   readonly #now: () => number;
   readonly #log: (line: string) => void;
+  readonly #emptied: Array<() => void> = [];
+  /** Set by `closeAll`: a socket that opens afterwards is closed with this at once. */
+  #closing: number | null = null;
 
   constructor(options: {
     readonly lookup: SessionLookup;
@@ -428,6 +523,7 @@ export class OpenSockets {
     slot.session = session;
     this.#slots.add(slot);
     if (slot.ended) session.sessionEnded();
+    else if (this.#closing !== null) session.close(this.#closing);
   }
 
   /** The socket closed. */
@@ -435,6 +531,30 @@ export class OpenSockets {
     if (slot.timer !== null) clearTimeout(slot.timer);
     slot.timer = null;
     this.#slots.delete(slot);
+    if (this.#slots.size === 0) for (const wake of this.#emptied.splice(0)) wake();
+  }
+
+  /** Sockets open or opening. */
+  get size(): number {
+    return this.#slots.size;
+  }
+
+  /**
+   * A graceful shutdown (T046): every socket is closed with `code` (1012: the server is restarting),
+   * one still opening as soon as it opens. Resolves when every socket has closed, or after
+   * `waitMs`, so the close frames go out before the process stops.
+   */
+  async closeAll(code: number, waitMs: number): Promise<void> {
+    this.#closing = code;
+    for (const slot of this.#slots) slot.session?.close(code);
+    if (this.#slots.size === 0) return;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, waitMs);
+      this.#emptied.push(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
   }
 
   /**
@@ -443,9 +563,22 @@ export class OpenSockets {
    * be read, the sockets are left to their own check at their next command.
    */
   async sessionsEnded(userId: string): Promise<void> {
+    await this.#recheck((slot) => slot.userId === userId);
+  }
+
+  /**
+   * Reads the session of every socket again, in one query, and closes those whose session has
+   * ended: after the session bus was away, when an ended-session message may have been lost
+   * (session-bus.ts; review of PR #51, finding 5).
+   */
+  async recheckSessions(): Promise<void> {
+    await this.#recheck(() => true);
+  }
+
+  async #recheck(which: (slot: Slot) => boolean): Promise<void> {
     const bySession = new Map<string, Slot[]>();
     for (const slot of this.#slots) {
-      if (slot.userId !== userId) continue;
+      if (!which(slot)) continue;
       const list = bySession.get(slot.sessionId) ?? [];
       list.push(slot);
       bySession.set(slot.sessionId, list);
@@ -485,6 +618,8 @@ export type GatewayOptions = Pick<LiveOptions, 'tickets' | 'allowedOrigins' | 's
   readonly obtain: (matchId: string) => Promise<ObtainResult>;
   readonly log: (line: string) => void;
   readonly chat?: ChatHandler | undefined;
+  /** A socket silent this long is closed; `LIVENESS_MS` unless a test server gives another. */
+  readonly livenessMs?: number | undefined;
 };
 
 /** The handler of `GET /ws/m/:node/:matchId`. */
@@ -543,6 +678,7 @@ export function matchSocket(options: GatewayOptions) {
           log: options.log,
           chat: options.chat,
           sessionLookup: options.open.lookup,
+          livenessMs: options.livenessMs,
           socket: {
             send: (text) => ws.send(text),
             close: (code) => ws.close(code),

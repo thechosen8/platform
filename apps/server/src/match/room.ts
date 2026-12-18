@@ -43,6 +43,10 @@ import { reduceLobby } from '@chosen8/platform/lobby';
 import type { Lobby, LobbyClosed, LobbyInput } from '@chosen8/platform/lobby';
 import type { ClientMessage, ErrorInfo, MatchEnd, ServerMessage, SocketErrorCode, You } from '@chosen8/protocol';
 import { carryOutBot, type RunBotEffect } from './bots.ts';
+import { PENDING_GRACE_MS, type PendingStore, type PendingSubmission } from './pending.ts';
+
+/** How long the room waits for the pending store before it goes on without it (review of PR #51, finding 1). */
+export const PENDING_WAIT_MS = 1000;
 import type { MatchPersistence, StoredMatch } from './persistence.ts';
 import { SpectatorFeed, type SpectatorPicture } from './spectators.ts';
 
@@ -68,6 +72,11 @@ export interface RoomDeps {
   /** The registry entry of the lobby's game and rules version. */
   readonly entry: AnyGameEntry;
   readonly persistence: MatchPersistence;
+  /**
+   * Accepted, unresolved submissions kept outside the process (T038). Without it a restart loses
+   * them, and the clients send them again (contracts/realtime-protocol.md, section 7).
+   */
+  readonly pending?: PendingStore | undefined;
   /** The server's time in epoch milliseconds. */
   now(): number;
   /** Calls `fire` at or after `at` (server time); the returned function cancels it. */
@@ -106,6 +115,8 @@ interface Turn {
   answered: boolean;
   /** Set while a match starts: the lobby and seed the start write stores, and what follows it. */
   start?: { lobby: Lobby; seed: string; at: number; stored(): void };
+  /** The host state the input was fed to: the decision a kept submission answers, and its deadline. */
+  before?: HostState<G>;
 }
 
 /** A write of an effect that failed. */
@@ -210,6 +221,17 @@ export class MatchRoom {
   #disposed = false;
   /** The stored end as `match.end` carried it; sent after the picture of an ended match (section 5). */
   #endMessage: MatchEnd | null = null;
+  /**
+   * Submissions kept in the pending store for the open decision, as `seat:cmdId`: a repeated command
+   * id is answered by the host as the first time and must not replace a later revision there.
+   */
+  readonly #kept = new Set<string>();
+  /**
+   * The pending submissions wait for the first decision: a match rebuilt before its first step
+   * resolved counts down again (host contract, section 11), and a `submit` fed during the countdown
+   * would be refused and its refusal remembered under its command id.
+   */
+  #refeedOnOpen = false;
 
   /**
    * A room for a waiting lobby, as `createLobby` made it and persistence stored it. With `'resumed'`,
@@ -321,6 +343,17 @@ export class MatchRoom {
   cancel(reason: string): Promise<void> {
     return this.#enqueue(async () => {
       if (this.#status === 'live') await this.#feedHost({ t: 'cancel', now: this.#now(), reason }, null);
+    }, undefined);
+  }
+
+  /**
+   * The connection's whole picture again, unasked: for a player's connection whose unsent data
+   * passed the limit and whose messages were dropped (FR-020; the gateway, T037). Its turn in the
+   * queue makes it newer than every message sent before it.
+   */
+  resync(conn: RoomConnection): Promise<void> {
+    return this.#enqueue(async () => {
+      if (this.#conns.has(conn.id)) this.#deliverPicture(conn);
     }, undefined);
   }
 
@@ -716,7 +749,7 @@ export class MatchRoom {
    * it starts from the live picture; with a delay `d`, from the match as it stood `d` steps back
    * (`resumeHost` over the stored steps up to there; ruling on PR #46) or, when the newest snapshot
    * is later than that, from a picture with the seats only, and what is sent from now on is held at
-   * the stored step. Feeding the pending submissions again (T038) is recovery's (T047).
+   * the stored step. The pending submissions are fed again last (T038, T047).
    */
   #resumeFrom(stored: StoredMatch): Promise<void> {
     return this.#enqueue(async () => {
@@ -728,29 +761,113 @@ export class MatchRoom {
       this.#resolved = run.steps.at(-1)?.step ?? run.snapshot.step;
       this.#status = 'live';
       const delay = this.#lobby.spectatorDelaySteps;
-      let picture: SpectatorPicture;
-      if (delay === 0) {
-        picture = hostSync(resumed.h, this.#def, 'spectator');
-      } else {
-        const upTo = this.#resolved - delay;
-        picture = this.#emptyPicture(run.snapshot.host.config);
-        if (upTo >= run.snapshot.step) {
-          const behind = resumeHost(this.#def, {
+      // The match as spectators may see it after `upTo` steps: `resumeHost` over the stored steps up to there.
+      const asOf = (upTo: number): SpectatorPicture =>
+        hostSync(
+          resumeHost(this.#def, {
             snapshot: run.snapshot,
             steps: run.steps.filter((record) => record.step <= upTo),
             leaves: run.leaves.filter((leave) => leave.step <= upTo),
             now,
-          });
-          picture = hostSync(behind.h, this.#def, 'spectator');
+          }).h,
+          this.#def,
+          'spectator',
+        );
+      let picture: SpectatorPicture;
+      const held: HostMessage<G>[] = [];
+      if (delay === 0) {
+        picture = hostSync(resumed.h, this.#def, 'spectator');
+      } else {
+        const upTo = this.#resolved - delay;
+        picture = upTo >= run.snapshot.step ? asOf(upTo) : this.#emptyPicture(run.snapshot.host.config);
+        // The steps spectators had not been shown yet are rebuilt from storage and held again (T047),
+        // each released `delay` steps after it, as the old room would have. Their events and
+        // `timedOut` are not stored, so these step messages carry none; the views carry the rounds.
+        for (let k = Math.max(upTo + 1, run.snapshot.step); k <= this.#resolved; k += 1) {
+          if (k === 0) continue;
+          const at = asOf(k);
+          held.push({ t: 'step', step: k, events: [], view: at.view, decision: at.decision, timedOut: [] });
         }
       }
       this.#feed = new SpectatorFeed(delay, picture);
+      for (const msg of held) this.#feed.offer(msg, msg.t === 'step' ? msg.step : this.#resolved);
       this.#feed.advance(this.#resolved);
       this.#log('info', 'room_resumed', { step: this.#resolved });
       await this.#carryOut(resumed.effects, { origin: null, input: null, answered: false });
       // `#carryOut` may have ended the match (stored steps that finish it); a failed write throws.
       this.#h = resumed.h;
+      await this.#refeed();
     }, undefined);
+  }
+
+  /**
+   * The pending submissions (T038) fed again to a host rebuilt from storage, in the order they were
+   * accepted (research R4; FR-022), or once the first decision opens when the match counts down
+   * again (`#refeedOnOpen`). The host checks each as it would a player's: an entry for
+   * another decision is refused (`STALE_STEP`) and changes nothing. Its replies go to nobody; the
+   * host remembers them, so a client that sends one again gets its first answer. A store that does
+   * not answer within `PENDING_WAIT_MS` is given up on, as one that fails: the clients send their
+   * moves again. Afterwards the key lives until the reopened decision's deadline plus the grace
+   * (review of PR #51, finding 6), so a second restart still finds the entries.
+   */
+  async #refeed(): Promise<void> {
+    const pending = this.#deps.pending;
+    if (pending === undefined || this.#status !== 'live' || this.#h === null) return;
+    if (this.#h.open === null) {
+      this.#refeedOnOpen = true;
+      return;
+    }
+    const read: { entries: readonly PendingSubmission[] | null } = { entries: null };
+    const reading = pending.list(this.matchId).then(
+      (listed) => {
+        read.entries = listed.reveal();
+      },
+      (error: unknown) => this.#log('warn', 'pending_read_failed', errorFields(error)),
+    );
+    if (!(await this.#within(reading, PENDING_WAIT_MS))) {
+      this.#log('warn', 'pending_read_failed', { reason: 'slow', waitedMs: PENDING_WAIT_MS });
+      return;
+    }
+    const entries = read.entries;
+    if (entries === null || this.#status !== 'live') return;
+    let fed = 0;
+    for (const entry of entries) {
+      if (this.#status !== 'live') break;
+      // The envelope is the room's to check (host contract, section 5): a seat of a player.
+      const seat = this.#lobby.seats.find((s) => s.seat === entry.seat);
+      if (seat === undefined || seat.occupant?.kind !== 'human') continue;
+      await this.#feedHost({ t: 'submit', now: this.#now(), seat: entry.seat, step: entry.step, cmdId: entry.cmdId, action: entry.action }, null);
+      this.#kept.add(`${entry.seat}:${entry.cmdId}`);
+      fed += 1;
+    }
+    if (entries.length === 0) return;
+    this.#log('info', 'pending_refed', { count: fed, step: this.#resolved });
+    const decision = this.#h === null || this.#status !== 'live' ? null : hostSync(this.#h, this.#def, 'spectator').decision;
+    if (decision !== null) {
+      const dueAt = Math.max(this.#now(), ...decision.clocks.map((clock) => clock.dueAt));
+      this.#pendingInBackground('extend', (store) => store.extend(this.matchId, dueAt + PENDING_GRACE_MS));
+    }
+  }
+
+  /**
+   * Waits for `work` (which never rejects) for at most `ms` on the room's clock: true when it
+   * settled in time. Work that is late goes on by itself; nothing waits for it any more.
+   */
+  #within(work: Promise<unknown>, ms: number): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      let done = false;
+      const cancel = this.#deps.setTimer(this.#now() + ms, () => {
+        if (done) return;
+        done = true;
+        resolve(false);
+      });
+      void work.then(() => {
+        if (done) return;
+        done = true;
+        cancel();
+        resolve(true);
+      });
+    });
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -785,7 +902,7 @@ export class MatchRoom {
     if (h === null) return;
     // A finished match still answers a command (`NOT_RUNNING`, or a remembered reply); nothing else reaches it.
     if (this.#status !== 'live' && !isCommandInput(input)) return;
-    await this.#apply(reduceHost(h, input, this.#def), { origin, input, answered: false });
+    await this.#apply(reduceHost(h, input, this.#def), { origin, input, answered: false, before: h });
   }
 
   /** Carries out a host result; keeps its state only once its writes have succeeded. */
@@ -800,6 +917,10 @@ export class MatchRoom {
       return;
     }
     if (this.#status !== 'failed') this.#h = result.h;
+    if (this.#refeedOnOpen && this.#status === 'live' && this.#h !== null && this.#h.open !== null) {
+      this.#refeedOnOpen = false;
+      await this.#refeed();
+    }
   }
 
   async #write(effect: string, write: () => Promise<unknown>): Promise<void> {
@@ -815,10 +936,16 @@ export class MatchRoom {
     const { persistence } = this.#deps;
     const deadline = nextDeadline(effects);
     for (const effect of effects) {
+      // A room let go (a lost lease, a shutdown) writes nothing more and sends nothing more (T048).
+      if (this.#disposed) return;
       switch (effect.t) {
         case 'persistStep':
           await this.#write('persistStep', () => persistence.persistStep(this.matchId, effect.record, deadline));
+          // Let go while the step was being written (a lost lease, a stop): nothing more, not even the store's clean-up.
+          if (this.#disposed) return;
           this.#resolved = effect.record.step;
+          this.#kept.clear();
+          this.#pendingInBackground('resolved', (pending) => pending.resolved(this.matchId, effect.record.step));
           this.#toSpectators(this.#feed!.advance(this.#resolved));
           break;
         case 'persistLeave':
@@ -837,6 +964,7 @@ export class MatchRoom {
           break;
         }
         case 'reply':
+          if (turn.origin !== null) await this.#keepPending(turn, effect.reply);
           this.#reply(turn, effect.reply);
           break;
         case 'send':
@@ -849,6 +977,7 @@ export class MatchRoom {
           const { result } = effect;
           await this.#write('finish', () => persistence.finish(this.matchId, result));
           this.#log('info', 'match_finished', { end: result.end, step: result.step });
+          this.#pendingInBackground('drop', (pending) => pending.drop(this.matchId));
           this.#end({ end: result.end, step: result.step, outcome: result.outcome, seed: result.seed }, { how: result.end, reason: result.outcome.reason });
           break;
         }
@@ -862,6 +991,7 @@ export class MatchRoom {
             reason: effect.reason,
             ...(effect.fault === undefined ? {} : { fn: effect.fault.fn }),
           });
+          this.#pendingInBackground('drop', (pending) => pending.drop(this.matchId));
           this.#end({ end: 'aborted', reason: effect.reason }, { how: 'aborted', reason: effect.reason });
           break;
         }
@@ -870,6 +1000,61 @@ export class MatchRoom {
           break;
       }
     }
+  }
+
+  /**
+   * An accepted submission to the open decision is kept in the pending store before it is
+   * acknowledged (T038), after the seat's earlier revisions, also the one that completes the decision:
+   * should the step's write fail, the rebuilt host gets it back. Not kept: a refused one, one whose
+   * decision was not the open one, and a command id the host
+   * answers from memory (it would come after a later revision). The key lives until the decision's
+   * latest deadline plus 10 minutes. A store that cannot be written, or does not answer within
+   * `PENDING_WAIT_MS`, is logged and the match goes on: the client sends the submission again after a
+   * restart (contracts/realtime-protocol.md, section 7).
+   */
+  async #keepPending(turn: Turn, reply: Reply): Promise<void> {
+    const pending = this.#deps.pending;
+    const input = turn.input;
+    if (pending === undefined || input === null || input.t !== 'submit' || !reply.ok || turn.before === undefined) return;
+    const key = `${input.seat}:${input.cmdId}`;
+    if (this.#kept.has(key)) return;
+    const decision = hostSync(turn.before, this.#def, input.seat).decision;
+    if (decision === null || decision.step !== input.step) return;
+    const dueAt = Math.max(input.now, ...decision.clocks.map((clock) => clock.dueAt));
+    this.#kept.add(key);
+    const fields = { step: input.step, seat: input.seat };
+    let write: Promise<void>;
+    try {
+      write = pending.put(this.matchId, { seat: input.seat, step: input.step, cmdId: input.cmdId, action: input.action, at: input.now }, dueAt + PENDING_GRACE_MS);
+    } catch (error) {
+      write = Promise.reject(error);
+    }
+    const settled = write.then(
+      () => undefined,
+      (error: unknown) => this.#log('warn', 'pending_write_failed', { ...fields, ...errorFields(error) }),
+    );
+    // A Redis that hangs must not hold the room (review of PR #51, finding 1): the `ack` goes out
+    // after `PENDING_WAIT_MS` whatever, as after a failed write.
+    if (!(await this.#within(settled, PENDING_WAIT_MS))) this.#log('warn', 'pending_write_failed', { ...fields, reason: 'slow', waitedMs: PENDING_WAIT_MS });
+  }
+
+  /** A write of the pending store that nothing waits for; one that fails is logged. */
+  #pendingInBackground(what: string, write: (pending: PendingStore) => Promise<void>): void {
+    const pending = this.#deps.pending;
+    if (pending === undefined) return;
+    let started: Promise<void>;
+    try {
+      started = write(pending);
+    } catch (error) {
+      started = Promise.reject(error);
+    }
+    const tracked: Promise<void> = started
+      .then(
+        () => undefined,
+        (error: unknown) => this.#log('warn', 'pending_write_failed', { reason: what, ...errorFields(error) }),
+      )
+      .finally(() => this.#background.delete(tracked));
+    this.#background.add(tracked);
   }
 
   #reply(turn: Turn, reply: Reply): void {
@@ -1017,6 +1202,9 @@ export class MatchRoom {
           if (seat !== null) online.add(seat);
         }
         for (const seat of [...online].sort((a, b) => a - b)) await this.#feedHost({ t: 'conn', now: this.#now(), seat, up: true }, null);
+        // What had been accepted for the open decision is fed again from the pending store (T038).
+        this.#kept.clear();
+        await this.#refeed();
       }
       for (const conn of [...this.#conns.values()]) this.#deliver(conn, this.#picture(conn));
       const pending = turn.input;

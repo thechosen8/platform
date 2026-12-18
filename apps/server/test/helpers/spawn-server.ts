@@ -14,6 +14,8 @@ export interface SpawnServerOptions {
   readonly readyTimeoutMs?: number;
   /** The file the process runs, from apps/server; `src/main.ts` unless given (a test server's entry). */
   readonly entry?: string;
+  /** A pipe to the process's standard input, for `askToStop` on Windows (the test entry reads it). */
+  readonly stdin?: 'pipe';
 }
 
 export interface SpawnedServer {
@@ -23,7 +25,19 @@ export interface SpawnedServer {
   readonly child: ChildProcess;
   getStdout(): string;
   getStderr(): string;
+  /** Stops the process and waits until its port is closed (on Windows by force; elsewhere SIGTERM, then SIGKILL after 3 s). */
   stop(): Promise<void>;
+  /**
+   * Kills the process without asking (SIGKILL; on Windows `taskkill /F`): nothing of its own runs
+   * after it, as in a crash. Resolves once it has exited and its port is closed.
+   */
+  kill(): Promise<void>;
+  /**
+   * Asks the process to stop, as a supervisor does (SIGTERM). Windows has no signal to send, so
+   * there the process must have been spawned with `stdin: 'pipe'` and run the test entry, which
+   * takes the line `SIGTERM` on its input for the signal. Resolves with the exit code.
+   */
+  askToStop(): Promise<number | null>;
 }
 
 /**
@@ -226,7 +240,11 @@ export async function spawnServer(options: SpawnServerOptions): Promise<SpawnedS
   const child = spawn(invocation.command, invocation.args, {
     cwd: serverDir,
     env,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [options.stdin ?? 'ignore', 'pipe', 'pipe'],
+  });
+  const exited = new Promise<number | null>((resolveExit) => {
+    if (child.exitCode !== null) resolveExit(child.exitCode);
+    else child.once('exit', (code) => resolveExit(code));
   });
 
   let stdout = '';
@@ -251,6 +269,33 @@ export async function spawnServer(options: SpawnServerOptions): Promise<SpawnedS
     await waitForPortClosed(port);
   };
 
+  const kill = async (): Promise<void> => {
+    if (child.exitCode === null && child.signalCode === null) {
+      if (process.platform === 'win32' && child.pid !== undefined) {
+        try {
+          execFileSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' });
+        } catch {
+          // It may have exited already.
+        }
+      } else {
+        child.kill('SIGKILL');
+      }
+      await exited;
+    }
+    await waitForPortClosed(port);
+  };
+
+  const askToStop = async (): Promise<number | null> => {
+    if (child.exitCode !== null || child.signalCode !== null) return child.exitCode;
+    if (process.platform === 'win32') {
+      if (child.stdin === null) throw new Error('askToStop on Windows needs a server spawned with stdin: pipe');
+      child.stdin.write('SIGTERM\n');
+    } else {
+      child.kill('SIGTERM');
+    }
+    return exited;
+  };
+
   return {
     runtime: options.runtime,
     port,
@@ -259,5 +304,7 @@ export async function spawnServer(options: SpawnServerOptions): Promise<SpawnedS
     getStdout: () => stdout,
     getStderr: () => stderr,
     stop,
+    kill,
+    askToStop,
   };
 }

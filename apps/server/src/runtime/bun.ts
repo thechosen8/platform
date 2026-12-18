@@ -56,6 +56,8 @@ export function createBunAdapter(limits?: SocketLimits): RuntimeAdapter {
         websocket: {
           ...websocket,
           ...(limits === undefined ? {} : { maxPayloadLength: limits.maxPayloadBytes, perMessageDeflate: limits.perMessageDeflate }),
+          // Bun pings a quiet socket shortly before this and closes one that does not answer.
+          ...(limits?.idleTimeoutMs === undefined ? {} : { idleTimeout: Math.min(960, Math.max(8, Math.ceil(limits.idleTimeoutMs / 1000))) }),
         },
       });
 

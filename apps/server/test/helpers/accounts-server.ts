@@ -119,7 +119,16 @@ export interface RequestInput {
 }
 
 export interface AccountsServer {
+  /** The server process `request` and `output` use: the first one, or the one `use` names. */
   readonly server: SpawnedServer;
+  /**
+   * Another server process over the same database, with the first one's settings and `env` over
+   * them, on `port` (a fresh one unless given: the first one's again once it was stopped). It is
+   * stopped by `stop()` with the rest.
+   */
+  spawn(env?: Record<string, string | undefined>, port?: number, options?: { readonly stdin?: 'pipe' }): Promise<SpawnedServer>;
+  /** Makes `server` the process that `server`, `request` and `output` stand for. */
+  use(server: SpawnedServer): void;
   readonly sql: ReturnType<typeof postgres>;
   readonly webOrigin: string;
   /** Everything handed out that must never show up in the server's output. */
@@ -154,7 +163,7 @@ export interface AccountsServer {
 export async function startAccountsServer(
   runtime: RuntimeName,
   env: Record<string, string | undefined> = {},
-  options: { readonly entry?: string } = {},
+  options: { readonly entry?: string; readonly stdin?: 'pipe' } = {},
 ): Promise<AccountsServer> {
   if (!baseDatabaseUrl) throw new Error('DATABASE_URL must be set in CI for the accounts tests');
   const scratch: ScratchDatabase = await createScratchDatabase(baseDatabaseUrl);
@@ -165,31 +174,35 @@ export async function startAccountsServer(
     sql = postgres(scratch.url, { max: 2, onnotice: () => {} });
     const port = await getFreePort();
     const webOrigin = `http://127.0.0.1:${port}`;
-    server = await spawnServer({
-      runtime,
-      port,
-      env: {
-        DATABASE_URL: scratch.url,
-        AUTH_SECRET,
-        ALLOWED_ORIGINS: `${webOrigin},${OTHER_CLIENT_ORIGIN}`,
-        NODE_ENV: 'production',
-        // Vitest sets TEST, with which the library takes a missing client address for 127.0.0.1.
-        TEST: undefined,
-        GOOGLE_CLIENT_ID: '',
-        GOOGLE_CLIENT_SECRET: '',
-        DISCORD_CLIENT_ID: '',
-        DISCORD_CLIENT_SECRET: '',
-        SMTP_USER: '',
-        SMTP_PASSWORD: '',
-        SMTP_SECURE: '',
-        // With a Mailpit at hand the server's mail goes there; it has no TLS and no login.
-        ...(hasMailpit ? { SMTP_HOST: '127.0.0.1', SMTP_PORT: mailpitSmtpPort, SMTP_REQUIRE_TLS: 'false' } : {}),
-        ...env,
-      },
-      readyTimeoutMs: 20_000,
-      ...(options.entry === undefined ? {} : { entry: options.entry }),
-    });
-    return build(scratch, sql, server, webOrigin);
+    const settings = {
+      DATABASE_URL: scratch.url,
+      AUTH_SECRET,
+      ALLOWED_ORIGINS: `${webOrigin},${OTHER_CLIENT_ORIGIN}`,
+      NODE_ENV: 'production',
+      // Vitest sets TEST, with which the library takes a missing client address for 127.0.0.1.
+      TEST: undefined,
+      GOOGLE_CLIENT_ID: '',
+      GOOGLE_CLIENT_SECRET: '',
+      DISCORD_CLIENT_ID: '',
+      DISCORD_CLIENT_SECRET: '',
+      SMTP_USER: '',
+      SMTP_PASSWORD: '',
+      SMTP_SECURE: '',
+      // With a Mailpit at hand the server's mail goes there; it has no TLS and no login.
+      ...(hasMailpit ? { SMTP_HOST: '127.0.0.1', SMTP_PORT: mailpitSmtpPort, SMTP_REQUIRE_TLS: 'false' } : {}),
+      ...env,
+    };
+    const spawnWith = (overrides: Record<string, string | undefined>, on: number, more: { readonly stdin?: 'pipe' } = {}): Promise<SpawnedServer> =>
+      spawnServer({
+        runtime,
+        port: on,
+        env: { ...settings, ...overrides },
+        readyTimeoutMs: 20_000,
+        ...(options.entry === undefined ? {} : { entry: options.entry }),
+        ...more,
+      });
+    server = await spawnWith({}, port, options.stdin === undefined ? {} : { stdin: options.stdin });
+    return build(scratch, sql, server, webOrigin, spawnWith);
   } catch (error) {
     await server?.stop();
     await sql?.end({ timeout: 5 });
@@ -198,7 +211,11 @@ export async function startAccountsServer(
   }
 }
 
-function build(scratch: ScratchDatabase, sql: ReturnType<typeof postgres>, server: SpawnedServer, webOrigin: string): AccountsServer {
+type SpawnWith = (overrides: Record<string, string | undefined>, port: number, more?: { readonly stdin?: 'pipe' }) => Promise<SpawnedServer>;
+
+function build(scratch: ScratchDatabase, sql: ReturnType<typeof postgres>, first: SpawnedServer, webOrigin: string, spawnWith: SpawnWith): AccountsServer {
+  let server = first;
+  const spawned = new Set<SpawnedServer>([first]);
   const secrets: string[] = [AUTH_SECRET, PASSWORD];
   let seq = 0;
 
@@ -244,7 +261,18 @@ function build(scratch: ScratchDatabase, sql: ReturnType<typeof postgres>, serve
   };
 
   return {
-    server,
+    get server() {
+      return server;
+    },
+    async spawn(env = {}, port, more) {
+      const child = await spawnWith(env, port ?? (await getFreePort()), more);
+      spawned.add(child);
+      return child;
+    },
+    use(next) {
+      spawned.add(next);
+      server = next;
+    },
     sql,
     webOrigin,
     secrets,
@@ -279,7 +307,8 @@ function build(scratch: ScratchDatabase, sql: ReturnType<typeof postgres>, serve
     },
     output: () => `${server.getStdout()}\n${server.getStderr()}`,
     async stop() {
-      await server.stop();
+      // Every process, also one a test failed to stop: none is left running.
+      await Promise.all([...spawned].map((child) => child.stop()));
       await sql.end({ timeout: 5 });
       await scratch.drop();
     },

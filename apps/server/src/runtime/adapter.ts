@@ -23,6 +23,12 @@ export interface SocketLimits {
   readonly maxPayloadBytes: number;
   /** permessage-deflate, when the client offers it. */
   readonly perMessageDeflate: boolean;
+  /**
+   * A socket that answers no protocol ping and sends nothing for this long is closed, so a client
+   * that vanished without a close does not stay connected (004 T037; ruling on PR #48). Bun takes
+   * whole seconds, at least 8; Node pings every half of it and ends a socket that did not answer.
+   */
+  readonly idleTimeoutMs?: number;
 }
 
 export interface RuntimeAdapter {

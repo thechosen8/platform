@@ -6,6 +6,7 @@ import type { GameFault, GameTypes, HostSettings, LeaveRecord, MatchResult, Snap
 import { refbidV1, type AnyGameEntry } from '@chosen8/games-registry';
 import { createLobby, type Lobby } from '@chosen8/platform/lobby';
 import type { ServerMessage } from '@chosen8/protocol';
+import type { PendingStore, PendingSubmission } from '../../src/match/pending.ts';
 import { ServerOnly, type MatchPersistence, type StoredMatch } from '../../src/match/persistence.ts';
 import { MatchRoom, type RoomCommand, type RoomConnection, type RoomDeps } from '../../src/match/room.ts';
 
@@ -17,7 +18,21 @@ export type Event =
   | { k: 'send'; conn: string; msg: ServerMessage }
   | { k: 'close'; conn: string; code: number };
 
-export type WriteKind = 'createRoom' | 'saveLobby' | 'closeRoom' | 'start' | 'persistStep' | 'persistLeave' | 'snapshot' | 'finish' | 'abort' | 'load';
+export type WriteKind =
+  | 'createRoom'
+  | 'saveLobby'
+  | 'closeRoom'
+  | 'start'
+  | 'persistStep'
+  | 'persistLeave'
+  | 'snapshot'
+  | 'finish'
+  | 'abort'
+  | 'load'
+  | 'pendingPut'
+  | 'pendingResolved'
+  | 'pendingExtend'
+  | 'pendingDrop';
 
 interface Gate {
   promise: Promise<void>;
@@ -201,6 +216,78 @@ export class FakePersistence implements MatchPersistence {
   }
 }
 
+/** The pending store in memory (T038): every entry in the order accepted, with the expiry of the last write. */
+export class FakePendingStore implements PendingStore {
+  /** Every kept entry, in the order accepted (every revision of a seat, like the real store). */
+  readonly entries: PendingSubmission[] = [];
+  expiresAt: number | null = null;
+  readonly calls: { what: 'put' | 'extend' | 'resolved' | 'list' | 'drop'; args: unknown[] }[] = [];
+  /** When set, every call fails. */
+  failing = false;
+  /** When set, every call is taken and never answered (a Redis that hangs). */
+  hanging = false;
+  readonly #events: Event[];
+  #gate: Promise<void> | null = null;
+
+  constructor(events: Event[]) {
+    this.#events = events;
+  }
+
+  /** The newest entry of a seat. */
+  of(seat: number): PendingSubmission | undefined {
+    return this.entries.filter((entry) => entry.seat === seat).at(-1);
+  }
+
+  /** Puts wait, from now, until the returned function is called. */
+  hold(): () => void {
+    let open!: () => void;
+    this.#gate = new Promise<void>((resolve) => (open = resolve));
+    return () => {
+      this.#gate = null;
+      open();
+    };
+  }
+
+  async #enter(what: 'put' | 'extend' | 'resolved' | 'list' | 'drop', args: unknown[]): Promise<void> {
+    this.calls.push({ what, args: clone(args) });
+    if (this.failing) throw new Error(`fake pending ${what} failure`);
+    if (this.hanging) await new Promise<never>(() => {});
+  }
+
+  async put(_matchId: string, submission: PendingSubmission, expiresAt: number): Promise<void> {
+    const gate = this.#gate;
+    await this.#enter('put', [submission, expiresAt]);
+    if (gate !== null) await gate;
+    this.entries.push(clone(submission));
+    this.expiresAt = expiresAt;
+    this.#events.push({ k: 'write', what: 'pendingPut', step: submission.step, seat: submission.seat });
+  }
+
+  async extend(_matchId: string, expiresAt: number): Promise<void> {
+    await this.#enter('extend', [expiresAt]);
+    if (this.entries.length > 0) this.expiresAt = expiresAt;
+    this.#events.push({ k: 'write', what: 'pendingExtend' });
+  }
+
+  async resolved(_matchId: string, resolved: number): Promise<void> {
+    await this.#enter('resolved', [resolved]);
+    const kept = this.entries.filter((entry) => entry.step >= resolved);
+    this.entries.splice(0, this.entries.length, ...kept);
+    this.#events.push({ k: 'write', what: 'pendingResolved', step: resolved });
+  }
+
+  async list(): Promise<ServerOnly<PendingSubmission[]>> {
+    await this.#enter('list', []);
+    return new ServerOnly(this.entries.map((entry) => clone(entry)));
+  }
+
+  async drop(): Promise<void> {
+    await this.#enter('drop', []);
+    this.entries.splice(0);
+    this.#events.push({ k: 'write', what: 'pendingDrop' });
+  }
+}
+
 /** A connection that keeps what it was sent. */
 export class FakeConnection implements RoomConnection {
   readonly inbox: ServerMessage[] = [];
@@ -259,12 +346,15 @@ export interface HarnessOptions {
   newSeed?: () => string;
   /** Leaves `hostSettings` out of the room's deps, so the engine's defaults apply (a 5 s countdown). */
   engineDefaults?: boolean;
+  /** Gives the room a pending store (T038). */
+  pending?: boolean;
 }
 
 /** A room over the fakes, with u0 as its host on seat 0. */
 export function harness(options: HarnessOptions = {}) {
   const events: Event[] = [];
   const persistence = new FakePersistence(events);
+  const pending = options.pending === true ? new FakePendingStore(events) : undefined;
   const lines: string[] = [];
   let now = T0;
   let nextTimer = 0;
@@ -289,6 +379,7 @@ export function harness(options: HarnessOptions = {}) {
   const deps: RoomDeps = {
     entry,
     persistence,
+    ...(pending === undefined ? {} : { pending }),
     now: () => now,
     setTimer: (at, fire) => {
       const id = (nextTimer += 1);
@@ -314,6 +405,7 @@ export function harness(options: HarnessOptions = {}) {
   const h = {
     room,
     persistence,
+    pending,
     events,
     lines,
     deps,

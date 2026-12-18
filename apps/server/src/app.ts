@@ -59,13 +59,15 @@ export function createApp(options: AppOptions) {
   const deletionHooks = options.accounts.deletionHooks ?? createDeletionHooks();
   const live = options.live;
   // The match sockets of this process: 003's routes tell it when sessions end (004, review of PR #48, finding 2).
-  const open = live === undefined ? undefined : new OpenSockets({
-          lookup: (sessionId) => live.queries.sessionEndsAt(sessionId),
-          lookupMany: (sessionIds) => live.queries.sessionsEndAt(sessionIds),
-          now: live.now,
-          log,
-        });
-  const sessionsEnded = open === undefined ? undefined : (userId: string) => void open.sessionsEnded(userId);
+  const open = live === undefined ? undefined : (live.open ?? openSockets(live, log));
+  // This node's sockets at once, and the other nodes' through Redis (T048).
+  const sessionsEnded =
+    open === undefined
+      ? undefined
+      : (userId: string) => {
+          void open.sessionsEnded(userId);
+          live?.announceSessionsEnded?.(userId);
+        };
 
   const app = new Hono<AppEnv>();
 
@@ -115,6 +117,16 @@ export function createApp(options: AppOptions) {
     .get('/ws/m/:node/:matchId', liveSocket(live, open, log));
 }
 
+/** The match sockets of this process, over the live options' session queries. */
+export function openSockets(live: Pick<LiveOptions, 'queries' | 'now'>, log: (line: string) => void): OpenSockets {
+  return new OpenSockets({
+    lookup: (sessionId) => live.queries.sessionEndsAt(sessionId),
+    lookupMany: (sessionIds) => live.queries.sessionsEndAt(sessionIds),
+    now: live.now,
+    log,
+  });
+}
+
 /** The match socket's handler; without the live options (tests of other routes) every upgrade is a 404. */
 function liveSocket(live: LiveOptions | undefined, open: OpenSockets | undefined, log: (line: string) => void): (c: Context) => Promise<Response> {
   if (live === undefined || open === undefined) return async (c: Context) => c.body(null, 404);
@@ -126,6 +138,7 @@ function liveSocket(live: LiveOptions | undefined, open: OpenSockets | undefined
     allowedOrigins: live.allowedOrigins,
     sockets: live.sockets,
     now: live.now,
+    livenessMs: live.livenessMs,
     log,
   });
 }

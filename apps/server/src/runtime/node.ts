@@ -6,6 +6,13 @@ import type { Hono } from 'hono';
 import { defineWebSocketHelper, type UpgradeWebSocket, type WSContext } from 'hono/ws';
 import type { RuntimeAdapter, ServerHandle, SocketLimits, UpgradeOptions } from './adapter.ts';
 
+/** What the heartbeat needs of a `ws` socket. */
+interface NodeSocket {
+  on(event: 'pong' | 'message', listener: () => void): void;
+  ping(): void;
+  terminate(): void;
+}
+
 /**
  * Node.js runtime adapter using `@hono/node-server` and `@hono/node-ws`.
  *
@@ -46,6 +53,39 @@ export function createNodeAdapter(limits?: SocketLimits): RuntimeAdapter {
     options.perMessageDeflate = limits.perMessageDeflate ? {} : false;
   }
 
+  // The idle timeout (ruling on PR #48): every half of it each socket is pinged, and one that has
+  // answered nothing since the last round (no pong, no message) is ended. `ws` has no timeout of its
+  // own, and a client that vanished without a close would otherwise stay connected for good.
+  const sockets = wss as unknown as { on(event: 'connection', listener: (socket: NodeSocket) => void): void; readonly clients: Set<NodeSocket> };
+  const heard = new WeakSet<NodeSocket>();
+  let heartbeat: ReturnType<typeof setInterval> | null = null;
+  const idleMs = limits?.idleTimeoutMs;
+  if (idleMs !== undefined) {
+    sockets.on('connection', (socket) => {
+      heard.add(socket);
+      const alive = (): void => {
+        heard.add(socket);
+      };
+      socket.on('pong', alive);
+      socket.on('message', alive);
+    });
+    heartbeat = setInterval(() => {
+      for (const socket of sockets.clients) {
+        if (!heard.has(socket)) {
+          socket.terminate();
+          continue;
+        }
+        heard.delete(socket);
+        try {
+          socket.ping();
+        } catch {
+          socket.terminate();
+        }
+      }
+    }, Math.max(1, Math.floor(idleMs / 2)));
+    heartbeat.unref();
+  }
+
   const upgradeWebSocket = defineWebSocketHelper<unknown, UpgradeOptions>((c, events, upgrade) => {
     if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') return undefined;
     const incoming = (c.env as { incoming?: IncomingMessage } | undefined)?.incoming;
@@ -76,6 +116,7 @@ export function createNodeAdapter(limits?: SocketLimits): RuntimeAdapter {
               port: info.port,
               close(): Promise<void> {
                 return new Promise<void>((resolveClose, rejectClose) => {
+                  if (heartbeat !== null) clearInterval(heartbeat);
                   for (const client of wss.clients) {
                     client.terminate();
                   }
