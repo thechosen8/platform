@@ -8,6 +8,7 @@ export { default as OrderTray } from './OrderTray.svelte';
 export { default as PlaybackBar } from './PlaybackBar.svelte';
 export { default as Recap } from './Recap.svelte';
 export { default as Scoreboard } from './Scoreboard.svelte';
+export { default as SoundToggle } from './SoundToggle.svelte';
 
 export * from './types.ts';
 export * from './labels.ts';
@@ -18,3 +19,6 @@ export * from './keyboard.ts';
 export * from './planner.ts';
 export * from './playback.ts';
 export * from './rulesText.ts';
+export * from './sound/engine.ts';
+export * from './sound/cues.ts';
+export * from './sound/theme.ts';

@@ -11,20 +11,29 @@
     Recap,
     Scoreboard,
     Sigil,
+    SoundToggle,
     battleSentence,
+    bellCue,
+    endCue,
     guild,
     isLastBell,
     multiplierTag,
     orderBattles,
     placeName,
+    planCue,
+    stepCue,
   } from '@chosen8/conquest-ui';
+  import type { SoundEngine } from '@chosen8/conquest-ui';
 
   interface Props {
     session: MatchSession;
+    sound: SoundEngine;
+    muted: boolean;
+    ontogglesound: () => void;
     onleave: () => void;
     onrestart: (newSky: boolean) => void;
   }
-  let { session, onleave, onrestart }: Props = $props();
+  let { session, sound, muted, ontogglesound, onleave, onrestart }: Props = $props();
   let helpOpen = $state(false);
   // Phones fill the width with the board and zoom it while planning so every shard is a 44 px target.
   const phone = new MediaQuery('(width < 760px)');
@@ -67,6 +76,110 @@
   // Expand the phone strip while a Bell is counted, so the moment is visible.
   $effect(() => {
     if (session.phase === 'bell') stripOpen = true;
+  });
+
+  // Sound cues wired at existing hooks of planning, playback, Bell and match end (T089, T091, FR-042, FR-043).
+  let prevSelected: number | null = null;
+  let prevKindleSum = 0;
+  let prevDriftSum = 0;
+  let prevBraces = 0;
+  let prevRekindle: number | null = null;
+  let prevPhase = '';
+  let prevStepKey = '';
+  let prevBellKey = '';
+
+  $effect(() => {
+    const phase = session.phase;
+    const isPlan = phase === 'plan' && session.mode === 'play';
+    const sel = session.selected;
+    const kindles = session.orders.kindles.reduce((n, k) => n + k.count, 0);
+    const drifts = session.orders.drifts.reduce((n, d) => n + d.count, 0);
+    const braces = session.orders.braces.length;
+    const rekindle = session.orders.rekindle?.shard ?? null;
+
+    if (prevPhase === 'plan' && phase === 'playback' && session.mode === 'play') {
+      sound.schedule(planCue('lock', session.reduced), 'plan');
+    } else if (isPlan && prevPhase === 'plan') {
+      const prevTotal = prevKindleSum + prevDriftSum + prevBraces + (prevRekindle !== null ? 1 : 0);
+      const curTotal = kindles + drifts + braces + (rekindle !== null ? 1 : 0);
+      if (prevTotal > 0 && curTotal === 0) {
+        sound.schedule(planCue('clear', session.reduced), 'plan');
+      } else if (rekindle !== null && rekindle !== prevRekindle) {
+        sound.schedule(planCue('rekindle', session.reduced), 'plan');
+      } else if (kindles > prevKindleSum) {
+        sound.schedule(planCue('kindle', session.reduced), 'plan');
+      } else if (drifts > prevDriftSum) {
+        sound.schedule(planCue('drift', session.reduced), 'plan');
+      } else if (braces > prevBraces) {
+        sound.schedule(planCue('brace', session.reduced), 'plan');
+      } else if (curTotal < prevTotal) {
+        sound.schedule(planCue('undo', session.reduced), 'plan');
+      } else if (sel !== null && sel !== prevSelected) {
+        sound.schedule(planCue('select', session.reduced), 'plan');
+      }
+    }
+
+    if (phase === 'over' && prevPhase !== 'over' && prevPhase !== '') {
+      sound.stopGroup('playback');
+      sound.stopGroup('bell');
+      sound.schedule(endCue(myRow?.place === 1, session.reduced), 'end');
+    }
+
+    prevSelected = sel;
+    prevKindleSum = kindles;
+    prevDriftSum = drifts;
+    prevBraces = braces;
+    prevRekindle = rekindle;
+    prevPhase = phase;
+  });
+
+  $effect(() => {
+    if (session.phase !== 'playback') {
+      prevStepKey = '';
+      sound.stopGroup('playback');
+      return;
+    }
+    if (session.paused || session.held) {
+      sound.stopGroup('playback');
+      return;
+    }
+    const key = `${session.tideNumber}:${session.stepIndex}:${session.step?.kind ?? ''}`;
+    if (key === prevStepKey) return;
+    prevStepKey = key;
+    sound.schedule(
+      stepCue(session.step, session.me, {
+        speed: session.speed,
+        paused: session.paused,
+        held: session.held,
+        reduced: session.reduced,
+      }),
+      'playback',
+    );
+  });
+
+  $effect(() => {
+    if (session.phase !== 'bell') {
+      prevBellKey = '';
+      sound.stopGroup('bell');
+      return;
+    }
+    if (session.paused || session.held) {
+      sound.stopGroup('bell');
+      return;
+    }
+    const key = `${session.bell?.bell ?? 0}:${session.bellPhase}`;
+    if (key === prevBellKey) return;
+    prevBellKey = key;
+    sound.schedule(
+      bellCue(session.bellPhase, {
+        speed: session.speed,
+        paused: session.paused,
+        held: session.held,
+        reduced: session.reduced,
+        isLast: session.bell ? isLastBell(session.bell.bell) : false,
+      }),
+      'bell',
+    );
   });
 
   // Phone: the order sheet is sticky at the bottom; keep the shard being worked on above it.
@@ -114,7 +227,10 @@
     {:else if session.me !== null}
       <p class="you-are"><Sigil seat={session.me} standalone size={18} /> You are <b style="color:{guild(session.me).color}">{guild(session.me).name}</b></p>
     {/if}
-    <button class="btn ghost small help" onclick={() => (helpOpen = true)} aria-label="How to play"><span class="help-long">How to play</span><span class="help-short" aria-hidden="true">?</span></button>
+    <div class="top-actions">
+      <SoundToggle {muted} ontoggle={ontogglesound} />
+      <button class="btn ghost small help" onclick={() => (helpOpen = true)} aria-label="How to play"><span class="help-long">How to play</span><span class="help-short" aria-hidden="true">?</span></button>
+    </div>
   </header>
 
   {#if session.phase === 'over'}
@@ -278,8 +394,11 @@
   .watching {
     font-style: italic;
   }
-  .help {
+  .top-actions {
     margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
   }
   .mini-bells {
     display: none;
@@ -353,22 +472,22 @@
   /* Phone portrait: map on top, scoreboard strip, order tray as a bottom sheet. */
   @media (width < 760px) {
     .top {
-      gap: 0.45rem;
+      gap: 0.3rem;
       flex-wrap: nowrap;
-      padding: 0.25rem 0.6rem;
+      padding: 0.25rem 0.45rem;
       min-height: 48px;
     }
     .wordmark {
-      font-size: 1.05rem;
+      font-size: 0.96rem;
     }
     .tide .caps {
-      font-size: 0.9rem;
+      font-size: 0.85rem;
     }
     .tide b {
-      font-size: 1.25rem;
+      font-size: 1.2rem;
     }
     .tide .of {
-      font-size: 0.9rem;
+      display: none;
     }
     .you-are,
     .watching {
@@ -377,6 +496,10 @@
     .mini-bells {
       display: block;
       margin-left: auto;
+    }
+    .top-actions {
+      margin-left: 0;
+      gap: 0.3rem;
     }
     .help {
       margin-left: 0;
