@@ -229,6 +229,32 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 
 ---
 
+## Phase 10b: User Story 10 - A long match (Priority: P3)
+
+**Goal**: a long-match preset beside the standard 16-Tide match, tuned to FR-027's targets before it is offered (Mihailo's decision of 2026-12-18, after a player's feedback).
+
+**Independent Test**: User Story 10's scenarios; the preset's balance report in RULES.md's tuning record.
+
+- [ ] T093 [US10] Lead: candidate long presets as rules parameters (for example 24 Tides with Bells every second Tide, and 24 or 32 Tides with other Bell spacings), each run for 10,000 seeded matches with the balance report, in tools/sim; the chosen preset and the rejected ones recorded with seeds in RULES.md's tuning record, and the preset added to RULES.md as its own rules option (FR-046, FR-047; Ask first: RULES.md and `DEFAULT_PARAMS`)
+- [ ] T094 [US10] The preset as a table option in the game's options schema (engine contract options, no engine change) and its own rules version, in games/conquest/rules/src; tests that a long table plays the preset's Tides and Bells and that the standard table is unchanged (golden replays still pass)
+- [ ] T095 [US10] The length choice in room settings and the length with an estimated duration on the lobby, join screen and match history, in games/conquest/ui and the platform's room pages (FR-048); the board's counters and help text read the preset's numbers (FR-018c)
+- [ ] T096 [US10] The demo offers the long preset; `demo:verify` plays one long match to its end with zero console errors
+
+---
+
+## Phase 10c: User Story 11 - A strategy look (Priority: P2)
+
+**Goal**: the game looks like a strategy game rather than a casual one, readable on a phone (Mihailo's decision of 2026-12-18, after a player's feedback).
+
+**Independent Test**: before-and-after screenshots at 390, 768 and 1440 px approved by Mihailo; `demo:verify` and the target-size check pass.
+
+- [ ] T097 [US11] Art direction in games/conquest/ui/ART-DIRECTION.md: palette (with contrast pairs), shard and sigil style, typography, density of the scoreboard and recap, motion; sketched for this game only, with no reference images from other games (FR-050, FR-052). Mihailo approves it on #2 before T098 starts
+- [ ] T098 [US11] Restyle the board (shards, links, sparks, sigils, markers) to the art direction in games/conquest/ui/src, keeping FR-016 and FR-017 (the label and marker sweeps of wave A3 still pass)
+- [ ] T099 [US11] Restyle the scoreboard, playback bar, recap, Bell screen, results and the opening screen in games/conquest/ui and apps/demo
+- [ ] T100 [US11] Screenshots at 390, 768 and 1440 px of the opening screen, planning, a busy playback, a Bell and the results, before and after, posted on #2 for Mihailo's sign-off; `demo:verify` and `measure-targets` pass; contrast checked against WCAG AA (FR-051)
+
+---
+
 ## Phase 11: Polish & Cross-Cutting Concerns
 
 - [ ] T066 [P] Rewrite help text in the game's own words from RULES.md, without numbers that can drift from the rules, in games/conquest/ui/src/HelpDialog.svelte
@@ -253,6 +279,8 @@ Monorepo per the constitution: `games/conquest/{rules,bots,ui}`, `apps/demo`, `a
 - **US7 (Phase 9)**: needs T015 and 006/007 contracts; T083-T084 use the strong bot of T081 (done).
 - **US8 (Phase 10)**: needs US1, US2, T047, T074 and 005-007 live.
 - **US9 (Phase 10a)**: after wave A3 (the same package and the same playback hooks); needs nothing from the platform.
+- **US10 (Phase 10b)**: T093 can start now (simulator only); T094-T096 after T093. Needs nothing from the platform except T095's room pages (004 wave 9).
+- **US11 (Phase 10c)**: T097 can start now; T098-T100 after Mihailo approves T097 and after wave A3 merges (the same package). Before the beta (US8).
 - **Polish (Phase 11)**: last.
 
 ### User Story Dependencies
