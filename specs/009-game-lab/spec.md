@@ -208,7 +208,7 @@ A member sees all their proposals in one place: each version, its status (checki
 
 Mihailo decided these on 2026-12-18, after his approval of the feature on 2026-12-17.
 
-1. **Publishing the engine contract and the kit.** The engine contract, the game kit and the reference game are published as a separate public package or repository under a permissive licence (MIT or Apache-2.0, chosen at publication). The platform itself stays private with all rights reserved.
+1. **Publishing the engine contract and the kit.** The engine contract, the game kit and the reference game are published as a separate public package or repository under a permissive licence (MIT or Apache-2.0, chosen at publication). The platform itself stays private; since 2026-12-18 its repository is also under MIT (Mihailo's decision), so the kit can be published under MIT too.
 2. **Contributor terms.** Contributors keep ownership of a submitted game and grant CHOSEN8 a perpetual licence to run and change it. They are credited as its authors. Any revenue share is decided before the lab opens, and the terms get legal advice before the lab opens.
 3. **Who may submit.** Accounts with a verified email address, older than 30 days and with no moderation action in the last 90 days, at most 3 submissions a month.
 
