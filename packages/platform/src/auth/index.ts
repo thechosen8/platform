@@ -13,11 +13,15 @@ import { endEmailLinks, endResetLinks } from './email-links.ts';
 import { EMAIL_CHANGE_FLOOR_MS, RESET_REQUEST_FLOOR_MS, RESET_REQUEST_PATH, withAnswerFloor } from './floor.ts';
 import { createGuestHooks, guestSignInInOneTransaction } from './guest.ts';
 import { createUserInfoGate, refuseBeforeRoute } from './guards.ts';
+import { createSessionGate } from './session-gate.ts';
 import { createLibraryLogger, type LogLine } from './log.ts';
 import { noteCreatedUser, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, signUpInOneTransaction, type SignUpRules } from './signup.ts';
 import type { StartedSession } from './upgrade.ts';
 
 export { ALREADY_SIGNED_IN, GUEST_USE_UPGRADE, ID_TOKEN_NOT_SUPPORTED, INVALID_EMAIL, UPGRADE_CONFLICT } from './guards.ts';
+export { isRecentSignIn, REAUTH_REQUIRED, REAUTH_WINDOW_MS } from './reauth.ts';
+export { createSessionGate } from './session-gate.ts';
+export type { SessionGate } from './session-gate.ts';
 export { createGuestProfile, GUEST_HANDLE_ATTEMPTS, GUEST_SIGN_IN_PATH, GuestHandleUnavailableError, guestSignInInOneTransaction, isGuestSignIn } from './guest.ts';
 export { AUTH_BASE_PATH, CLIENT_ADDRESS_HEADER, COOKIE_PREFIX, SESSION_LIFETIME_SECONDS, SESSION_REFRESH_SECONDS } from './constants.ts';
 export { createAccountMail, RESET_PAGE_PATH, SIGN_IN_PAGE_PATH, VERIFY_PAGE_PATH } from './account-mail.ts';
@@ -131,6 +135,8 @@ export function buildAuthOptions(config: AuthConfig, mail: AccountMail = createA
   const provider = (credentials: ProviderCredentials) => ({ ...credentials, disableImplicitSignUp: true, disableIdTokenSignIn: true });
   // A guest's `profiles` row is written with its `user` row, in one transaction (./guest.ts).
   const guest = createGuestHooks(config.db, { generateHandle: config.generateGuestHandle });
+  // No session is made, or kept, for a deleted identity (./session-gate.ts).
+  const sessionGate = createSessionGate(config.db);
 
   return {
     appName: 'CHOSEN8',
@@ -223,6 +229,9 @@ export function buildAuthOptions(config: AuthConfig, mail: AccountMail = createA
             data: { ...changes, ...('name' in changes ? { name: '' } : {}), ...('image' in changes ? { image: null } : {}) },
           }),
         },
+      },
+      session: {
+        create: { before: sessionGate.before, after: sessionGate.after },
       },
       account: {
         // A provider is used to sign in and for nothing else, so its tokens are never stored.

@@ -74,6 +74,40 @@ describe('the guest expiry schedule (T064)', () => {
     expect(active).toBe(0);
   });
 
+  it('stop asks a run in progress to end after its current deletion (review of PR #50, finding 5)', async () => {
+    let deletions = 0;
+    let nextDeletion: (() => void) | undefined;
+    const schedule = scheduleGuestExpiry(deps([]), {
+      firstRunDelayMs: 10,
+      // A run of many deletions, each waiting to be let through; it asks `shouldStop` before each.
+      run: async (_deps, shouldStop) => {
+        for (let index = 0; index < 1000; index += 1) {
+          if (shouldStop()) break;
+          await new Promise<void>((resolve) => {
+            nextDeletion = resolve;
+          });
+          deletions += 1;
+        }
+        return { deleted: deletions, failed: 0 };
+      },
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    nextDeletion?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deletions).toBe(1);
+    let stopped = false;
+    const stopping = schedule.stop().then(() => {
+      stopped = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stopped).toBe(false);
+    // The deletion in progress ends, and the run with it.
+    nextDeletion?.();
+    await stopping;
+    expect(stopped).toBe(true);
+    expect(deletions).toBe(2);
+  });
+
   it('logs what a run removed, and a run that throws, by the error name only, and goes on', async () => {
     const logs: string[] = [];
     const results: Array<GuestExpiryRun | Error> = [{ deleted: 3, failed: 1 }, new Error('made-up database detail'), { deleted: 0, failed: 0 }];

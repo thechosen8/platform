@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { boolean, check, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { user } from './auth.ts';
 
 const at = (name: string) => timestamp(name, { withTimezone: true });
@@ -43,6 +43,8 @@ export const profiles = pgTable(
     // list and the holds are the platform's to check; this only keeps malformed text out.
     check('profiles_handle_format', sql`${table.handle} ~ '^[A-Za-z][A-Za-z0-9_-]{2,19}$'`),
     check('profiles_display_name_length', sql`char_length(${table.displayName}) BETWEEN 1 AND 32`),
+    // The guest expiry looks for the oldest `last_seen_at` first, once an hour (review of PR #50, finding 9).
+    index('profiles_last_seen_at_idx').on(table.lastSeenAt),
   ],
 );
 

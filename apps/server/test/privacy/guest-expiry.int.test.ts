@@ -117,5 +117,37 @@ for (const runtime of selectedRuntimes()) {
       expect(result).toEqual({ deleted: 5, failed: 0 });
       for (const guest of guests) expect((await userRow(guest.userId))?.deleted_at).toBeInstanceOf(Date);
     });
+
+    it('one batch takes at most batchSize guests (review of PR #50, finding 9)', async () => {
+      const guests = await Promise.all(Array.from({ length: 5 }, () => app.newGuest()));
+      for (const guest of guests) await lastSeen(guest.userId, 100);
+      const result = await expireUnusedGuests({ db: database.db, hooks: createDeletionHooks(), log: (line) => logs.push(line) }, 2, 1);
+      expect(result).toEqual({ deleted: 2, failed: 0 });
+      const gone = [];
+      for (const guest of guests) if ((await userRow(guest.userId))?.deleted_at instanceof Date) gone.push(guest.userId);
+      expect(gone).toHaveLength(2);
+      // The rest go on the next run.
+      expect(await run()).toEqual({ deleted: 3, failed: 0 });
+    });
+
+    it('a stop ends the run after the deletion in progress; the rest wait for the next run (review of PR #50, finding 5)', async () => {
+      const guests = await Promise.all(Array.from({ length: 4 }, () => app.newGuest()));
+      for (const guest of guests) await lastSeen(guest.userId, 100);
+      let stopAsked = false;
+      const seen: string[] = [];
+      const hooks = createDeletionHooks();
+      hooks.onUserDeleted('shutdown-probe', ({ userId }) => {
+        seen.push(userId);
+        // The shutdown comes while the first deletion is under way.
+        stopAsked = true;
+      });
+      const result = await expireUnusedGuests({ db: database.db, hooks, log: (line) => logs.push(line) }, 100, 50, () => stopAsked);
+      expect(result).toEqual({ deleted: 1, failed: 0 });
+      expect(seen).toHaveLength(1);
+      let left = 0;
+      for (const guest of guests) if ((await userRow(guest.userId))?.deleted_at === null) left += 1;
+      expect(left).toBe(3);
+      expect(await run()).toEqual({ deleted: 3, failed: 0 });
+    });
   });
 }

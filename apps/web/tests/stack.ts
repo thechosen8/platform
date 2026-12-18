@@ -35,6 +35,9 @@ export const STAND_IN_URL_VARIABLE = 'C8_STAND_IN_URL';
 
 /** The session cookie line the stand-in hands out when it renews a session. */
 export const RENEWED_COOKIE_LINE = 'chosen8.session_token=renewed-fixture.made-up; Max-Age=7776000; Path=/; HttpOnly; SameSite=Lax';
+/** The session cookie (`name=value`) the stand-in's password sign-in hands out in the `deletefails` mode. */
+export const FRESH_COOKIE = 'chosen8.session_token=fresh-fixture.made-up';
+
 /** The identity the stand-in answers `GET /api/me` with. */
 export const STAND_IN_IDENTITY = {
   userId: 'fixture-user-1',
@@ -59,6 +62,9 @@ export interface RecordedRequest {
  * sends, `fixture-mode`:
  * - `drop`: the connection is closed without an answer, as when the server is down;
  * - `renew`: `GET /api/me` answers with an identity and a renewed session cookie;
+ * - `deletefails`: the account's address is known, a password sign-in answers 200 with a fresh
+ *   session cookie (`FRESH_COOKIE`), and the deletion then fails (any `POST /api/me/delete`
+ *   answers 500); `POST /api/auth/sign-out` answers 200 whatever the mode;
  * - anything else: `GET /api/me` answers 401, and guest sign-in answers 200 with a cookie.
  *
  * `GET /__recorded` gives the requests received since the last time it was asked, and
@@ -84,6 +90,12 @@ function standInServer(webLog: () => string): Promise<{ server: Server; url: str
     if (mode === 'drop') return void request.socket.destroy();
     if (path === '/api/me' && mode === 'renew') return json(200, STAND_IN_IDENTITY, { 'set-cookie': RENEWED_COOKIE_LINE });
     if (path === '/api/me') return json(401, { code: 'UNAUTHENTICATED', message: 'Sign in first.' });
+    if (path === '/api/me/account' && mode === 'deletefails') return json(200, { email: 'stand-in@example.test', emailVerified: true });
+    if (path === '/api/auth/sign-in/email' && request.method === 'POST' && mode === 'deletefails') {
+      return json(200, { token: 'made-up' }, { 'set-cookie': `${FRESH_COOKIE}; Max-Age=7776000; Path=/; HttpOnly; SameSite=Lax` });
+    }
+    if (path === '/api/me/delete' && request.method === 'POST') return json(500, { code: 'INTERNAL', message: 'Something went wrong.' });
+    if (path === '/api/auth/sign-out' && request.method === 'POST') return json(200, { success: true });
     if (path === '/api/auth/sign-in/anonymous' && request.method === 'POST') {
       return json(200, { token: 'made-up' }, { 'set-cookie': 'chosen8.session_token=stand-in-fixture.made-up; Max-Age=7776000; Path=/; HttpOnly; SameSite=Lax' });
     }

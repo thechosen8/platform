@@ -1,0 +1,1 @@
+CREATE INDEX "profiles_last_seen_at_idx" ON "profiles" USING btree ("last_seen_at");

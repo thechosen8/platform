@@ -39,21 +39,33 @@ function warn(log: (line: string) => void, line: Record<string, unknown>): void 
   }
 }
 
+/** Never asks the run to stop. */
+const NEVER = (): boolean => false;
+
 /**
  * Deletes every guest unused for 90 days, a batch at a time. A failed deletion is logged (the
  * error's name, or the callback's, never an id) and left for the next run; the run goes on.
+ * `shouldStop` is asked before each deletion: once it answers true the run ends after the
+ * deletion in progress, and the rest wait for the next run (review of PR #50, finding 5).
  */
-export async function expireUnusedGuests(deps: GuestExpiryDeps, batchSize = GUEST_EXPIRY_BATCH, maxBatches = GUEST_EXPIRY_MAX_BATCHES): Promise<GuestExpiryRun> {
+export async function expireUnusedGuests(
+  deps: GuestExpiryDeps,
+  batchSize = GUEST_EXPIRY_BATCH,
+  maxBatches = GUEST_EXPIRY_MAX_BATCHES,
+  shouldStop: () => boolean = NEVER,
+): Promise<GuestExpiryRun> {
   let deleted = 0;
   let failed = 0;
   const failedIds = new Set<string>();
   for (let batch = 0; batch < maxBatches; batch += 1) {
+    if (shouldStop()) break;
     // Those that failed in this run are skipped by asking for more than the batch.
     const asked = batchSize + failedIds.size;
     const rows = await findUnusedGuests(deps.db, asked);
-    const found = rows.filter((id) => !failedIds.has(id));
+    const found = rows.filter((id) => !failedIds.has(id)).slice(0, batchSize);
     if (found.length === 0) break;
     for (const userId of found) {
+      if (shouldStop()) return { deleted, failed };
       try {
         const outcome = await deleteIdentity({ db: deps.db, hooks: deps.hooks }, userId, 'guestExpired', 'unusedGuest');
         if (outcome.ok) deleted += 1;
@@ -73,7 +85,7 @@ export async function expireUnusedGuests(deps: GuestExpiryDeps, batchSize = GUES
 }
 
 export interface GuestExpirySchedule {
-  /** Stops the schedule and waits for a run in progress to end. */
+  /** Stops the schedule and waits for the deletion in progress, if any; the run ends after it. */
   stop(): Promise<void>;
 }
 
@@ -82,19 +94,25 @@ export interface GuestExpiryScheduleOptions {
   readonly intervalMs?: number | undefined;
   /** Before the first run, so a start is not slowed by it; a minute unless given. */
   readonly firstRunDelayMs?: number | undefined;
-  /** The run itself; `expireUnusedGuests` unless given (for tests of the schedule). */
-  readonly run?: ((deps: GuestExpiryDeps) => Promise<GuestExpiryRun>) | undefined;
+  /**
+   * The run itself; `expireUnusedGuests` unless given (for tests of the schedule). It is given
+   * `shouldStop`, which answers true once `stop()` was called.
+   */
+  readonly run?: ((deps: GuestExpiryDeps, shouldStop: () => boolean) => Promise<GuestExpiryRun>) | undefined;
 }
 
 /**
  * Runs the job on a timer: first after `firstRunDelayMs`, then `intervalMs` after each run ends,
- * so two runs of one process never overlap. A run that throws (the database away) is logged and
+ * so two runs of one process never overlap. `stop()` ends a run in progress after its current
+ * deletion, so a shutdown waits for one deletion, not for a whole run, and no callback runs after
+ * it. A run that throws (the database away) is logged and
  * the schedule goes on. The timers do not keep the process alive.
  */
 export function scheduleGuestExpiry(deps: GuestExpiryDeps, options: GuestExpiryScheduleOptions = {}): GuestExpirySchedule {
   const intervalMs = options.intervalMs ?? HOUR_MS;
-  const run = options.run ?? ((given: GuestExpiryDeps) => expireUnusedGuests(given));
+  const run = options.run ?? ((given: GuestExpiryDeps, shouldStop: () => boolean) => expireUnusedGuests(given, GUEST_EXPIRY_BATCH, GUEST_EXPIRY_MAX_BATCHES, shouldStop));
   let stopped = false;
+  const shouldStop = (): boolean => stopped;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running: Promise<void> | undefined;
 
@@ -104,7 +122,7 @@ export function scheduleGuestExpiry(deps: GuestExpiryDeps, options: GuestExpiryS
       timer = undefined;
       running = (async () => {
         try {
-          const result = await run(deps);
+          const result = await run(deps, shouldStop);
           if (result.deleted > 0 || result.failed > 0) warn(deps.log, { level: 'info', msg: 'guest_expiry_done', deleted: result.deleted, failed: result.failed });
         } catch (error) {
           warn(deps.log, { level: 'warn', msg: 'guest_expiry_run_failed', error: error instanceof Error ? error.name : 'unknown' });

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { AUTH_SECRET, freshHandle, OTHER_CLIENT_ORIGIN, PASSWORD, selectedRuntimes, skipAccountsTests, startAccountsServer, type AccountsServer } from '../helpers/accounts-server.ts';
+import { AUTH_SECRET, freshAddress, freshHandle, OTHER_CLIENT_ORIGIN, PASSWORD, selectedRuntimes, skipAccountsTests, startAccountsServer, type AccountsServer } from '../helpers/accounts-server.ts';
+import { relayTo, untilCounting } from '../helpers/redis-relay.ts';
 
 // T057 (SC-007): the data export, through the real server (spec FR-026; contracts/http-api.md
 // section 2, `GET /api/me/export`). It holds every field data-model.md "Exports registry" names,
@@ -181,6 +182,32 @@ for (const runtime of selectedRuntimes()) {
       await exportWith({ cookie: account.cookie });
       const output = app.output();
       for (const value of [account.email.toLowerCase(), account.displayName, account.providerAccountId, ...app.secrets]) expect(output.includes(value)).toBe(false);
+    });
+  });
+
+  describe.skipIf(skipAccountsTests)(`the data export while Redis is away on ${runtime} (review of PR #50, finding 6)`, () => {
+    let app: AccountsServer;
+    let redis: Awaited<ReturnType<typeof relayTo>>;
+
+    beforeAll(async () => {
+      redis = await relayTo(process.env['REDIS_URL'] ?? '');
+      app = await startAccountsServer(runtime, { REDIS_URL: redis.url });
+      // Wait for the server's first connection through the relay, so the 503 below comes from the relay being closed.
+      await untilCounting(() => app.request('/api/handles/warm-up/available', { headers: { 'x-forwarded-for': freshAddress() } }));
+    }, 60_000);
+
+    afterAll(async () => {
+      await app?.stop();
+      await redis?.close();
+    }, 30_000);
+
+    it('refuses an export it cannot count: 503 UNAVAILABLE, and no file', async () => {
+      const account = await app.newAccount();
+      await redis.close();
+      const response = await app.request('/api/me/export', { headers: { cookie: account.cookie } });
+      expect(response.status).toBe(503);
+      expect(((await response.json()) as { code: string }).code).toBe('UNAVAILABLE');
+      expect(response.headers.get('content-disposition')).toBeNull();
     });
   });
 }

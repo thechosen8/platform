@@ -1,9 +1,9 @@
 import { handleHolds, profiles, session, user } from '@chosen8/db/schema';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { resolveSession } from '../../src/auth/index.ts';
+import { createSessionGate, resolveSession } from '../../src/auth/index.ts';
 import { createDeletionHooks, deleteIdentity, DeletionHookError, findUnusedGuests, isRecentSignIn, REAUTH_WINDOW_MS } from '../../src/privacy/index.ts';
-import { createAuthFixture, skipDatabaseTests, type AuthFixture } from '../auth/helpers.ts';
+import { Browser, createAuthFixture, FIXTURE_PASSWORD, skipDatabaseTests, type AuthFixture } from '../auth/helpers.ts';
 
 // T062 and T066 against PostgreSQL, below the server: the deletion's callbacks run before its
 // transaction and a failing one deletes nothing; the guard of the guest expiry; and a session
@@ -125,6 +125,69 @@ describe.skipIf(skipDatabaseTests)('deleting an identity (T062, T066)', () => {
     const resolved = await resolveSession(fixture.auth, db(), new Headers({ cookie: account.browser.header() }), { refreshAfterMs: Number.POSITIVE_INFINITY });
     expect(resolved).toMatchObject({ identity: null, ended: true });
     expect(await db().select().from(session).where(eq(session.userId, account.id))).toEqual([]);
+  });
+
+  /** Waits until some statement on the scratch database waits for a row lock. */
+  const someoneWaitsForALock = async () => {
+    for (let waited = 0; waited < 20_000; waited += 25) {
+      const [row] = await db().execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+      if ((row?.n ?? 0) > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error('nobody waited for the lock');
+  };
+
+  it('a password sign-in that overlaps a deletion leaves no session row for the tombstone (review of PR #50, finding 2)', async () => {
+    const account = await fixture.newAccount();
+    let locked!: () => void;
+    const isLocked = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    let go!: () => void;
+    const mayGo = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    // The deletion holds the row from before the sign-in writes its session until it commits.
+    const deletion = db().transaction(async () => {
+      await db().select({ id: user.id }).from(user).where(eq(user.id, account.id)).for('update');
+      locked();
+      await mayGo;
+      expect((await deleteIdentity({ db: db(), hooks: createDeletionHooks() }, account.id, 'requested')).ok).toBe(true);
+    });
+    await isLocked;
+    const signIn = fixture.post(new Browser(), '/sign-in/email', { email: account.email, password: FIXTURE_PASSWORD });
+    await someoneWaitsForALock();
+    go();
+    await deletion;
+    const answer = await signIn;
+    expect(answer.status).toBe(401);
+    expect(answer.headers.getSetCookie().filter((line) => !/max-age=0/i.test(line))).toEqual([]);
+    expect(await db().select().from(session).where(eq(session.userId, account.id))).toEqual([]);
+  });
+
+  it('the session hooks refuse a tombstone before the insert, and remove a session written for one after it', async () => {
+    const gate = createSessionGate(db());
+    const live = await fixture.newAccount();
+    expect(await gate.before({ userId: live.id })).toBeUndefined();
+    expect(await gate.before({ userId: 'made-up-unknown-id' })).toBe(false);
+    expect(await gate.before({})).toBe(false);
+
+    const gone = await fixture.newAccount();
+    const [row] = await db().select().from(session).where(eq(session.userId, gone.id));
+    if (row === undefined) throw new Error('no session');
+    expect((await deleteIdentity({ db: db(), hooks: createDeletionHooks() }, gone.id, 'requested')).ok).toBe(true);
+    expect(await gate.before({ userId: gone.id })).toBe(false);
+
+    // A session written between the first look and a deletion's commit, as the insert would leave it.
+    await db().insert(session).values(row);
+    await gate.after({ id: row.id, userId: gone.id });
+    expect(await db().select().from(session).where(eq(session.userId, gone.id))).toEqual([]);
+
+    // A live identity's session stays.
+    const [kept] = await db().select().from(session).where(eq(session.userId, live.id));
+    if (kept === undefined) throw new Error('no session');
+    await gate.after({ id: kept.id, userId: live.id });
+    expect(await db().select().from(session).where(eq(session.userId, live.id))).toHaveLength(1);
   });
 
   it('counts a sign-in as recent for 5 minutes', () => {

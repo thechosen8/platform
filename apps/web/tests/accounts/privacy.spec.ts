@@ -1,6 +1,7 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { FRESH_COOKIE, type RecordedRequest } from '../stack.ts';
 
 // T065 (spec Story 6): the export and delete controls of the account settings, with JavaScript
 // off and on. The download is the server's file; the deletion asks for the password again, signs
@@ -11,6 +12,8 @@ const WEB = process.env['C8_WEB_URL'] ?? '';
 const PASSWORD = 'a made-up passphrase 1';
 const PAGE = { accept: 'text/html,application/xhtml+xml' };
 const SESSION_COOKIE = 'chosen8.session_token';
+const STAND_IN_WEB = process.env['C8_STAND_IN_WEB_URL'] ?? '';
+const STAND_IN = process.env['C8_STAND_IN_URL'] ?? '';
 
 test.use({ baseURL: WEB });
 
@@ -147,14 +150,54 @@ test('a signed-in account that just signed in may delete without typing the pass
   await context.close();
 });
 
-test('the export link of a visitor leads to sign-in, and a cross-site deletion post is refused', async ({ request }) => {
+test('the export link of a visitor leads to sign-in', async ({ request }) => {
   const visitor = await request.get(`${WEB}/settings/account/export`, { maxRedirects: 0 });
   expect(visitor.status()).toBe(303);
   expect(visitor.headers()['location']).toBe('/signin?done=account');
-  const crossSite = await request.post(`${WEB}/settings/account?/delete`, {
+});
+
+test('a cross-site deletion post with a signed-in cookie is refused, by the app itself when it is no form (review of PR #50, finding 7)', async ({ browser, request }) => {
+  const account = await newAccount(request);
+  const { context, page } = await signedIn(browser, account, false);
+  // The browser's own cookie goes with these posts: only the origin is wrong. A form post is
+  // refused by the framework's own check before the app sees it.
+  const asForm = await context.request.post(`${WEB}/settings/account?/delete`, {
     maxRedirects: 0,
     headers: { ...PAGE, origin: 'https://elsewhere.example' },
     form: { confirm: 'DELETE', deletePassword: PASSWORD },
   });
-  expect(crossSite.status()).toBe(403);
+  expect(asForm.status()).toBe(403);
+  // A content type that is no form's passes the framework's check: the app's own refusal (hooks.server.ts) answers.
+  for (const post of [
+    { headers: { ...PAGE, origin: 'https://elsewhere.example', 'content-type': 'application/json' }, data: JSON.stringify({ confirm: 'DELETE', deletePassword: PASSWORD }) },
+    // No origin at all, as no page of ours would post.
+    { headers: { ...PAGE, 'content-type': 'application/json' }, data: JSON.stringify({ confirm: 'DELETE' }) },
+  ]) {
+    const crossSite = await context.request.post(`${WEB}/settings/account?/delete`, { maxRedirects: 0, ...post });
+    expect(crossSite.status()).toBe(403);
+    expect(await crossSite.text()).toBe('Cross-site requests are refused.');
+  }
+  await page.goto('/settings/account');
+  await expect(page.getByTestId('identity-handle')).toHaveText(account.handle);
+  expect((await request.get(`${WEB}/u/${account.handle}`, { headers: PAGE })).status()).toBe(200);
+  await context.close();
+});
+
+test('a deletion that fails after the password sign-in signs that new session out, and never hands it to the browser (review of PR #50, finding 4)', async ({ request }) => {
+  test.skip(STAND_IN === '', 'needs the stand-in server of tests/stack.ts');
+  await request.get(`${STAND_IN}/__recorded`);
+  const answer = await request.post(`${STAND_IN_WEB}/settings/account?/delete`, {
+    maxRedirects: 0,
+    headers: { ...PAGE, origin: STAND_IN_WEB, cookie: 'fixture-mode=deletefails; chosen8.session_token=browser-fixture.made-up' },
+    form: { confirm: 'DELETE', deletePassword: PASSWORD },
+  });
+  expect(answer.headers()['location'] ?? '').not.toBe('/?done=deleted');
+  expect(answer.headersArray().filter((header) => header.name.toLowerCase() === 'set-cookie' && header.value.includes('fresh-fixture'))).toEqual([]);
+  const calls = (await (await request.get(`${STAND_IN}/__recorded`)).json()) as RecordedRequest[];
+  const posts = calls.filter((call) => call.method === 'POST').map((call) => ({ path: call.path, cookie: call.headers['cookie'] }));
+  expect(posts).toEqual([
+    { path: '/api/auth/sign-in/email', cookie: 'fixture-mode=deletefails; chosen8.session_token=browser-fixture.made-up' },
+    { path: '/api/me/delete', cookie: FRESH_COOKIE },
+    { path: '/api/auth/sign-out', cookie: FRESH_COOKIE },
+  ]);
 });

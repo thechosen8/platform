@@ -186,6 +186,10 @@ export const actions: Actions = {
     const answer = await post(event, '/api/me/delete', { confirm: 'DELETE' }, { cookie });
     // The server's answer removes the session cookie from the browser (passed on by the hook).
     if (answer.status === 204) redirect(303, '/?done=deleted');
+    // Refused or failed: the session made for the deletion ends here, so a retry does not leave
+    // one more unknown device in the account's list (review of PR #50, finding 4). Its answer's
+    // cookie lines are not the browser's either.
+    if (cookie !== undefined) await post(event, '/api/auth/sign-out', {}, { cookie, keepCookies: false });
     signedOut(answer);
     return refuse(answer.code, answer.status === 403 ? 403 : answer.status === 429 ? 429 : 400);
   },

@@ -30,23 +30,17 @@ import type { DeletionHooks, DeletionReason } from './hooks.ts';
 // The tombstone's id is never shown again: any later view that names the identity (a profile,
 // match history, a leaderboard) shows a deleted player (ruling on PR #47, 2026-12-17). Callbacks
 // registered with `onUserDeleted` (./hooks.ts) run before the transaction, so a feature that holds
-// the identity somewhere live (a seat in a running match) lets go of it first.
+// the identity somewhere live (a seat in a running match) lets go of it first. They run before the
+// locked re-check inside the transaction, so they can run for an identity that is then not
+// deleted: a guest used again in that moment (`NOT_ELIGIBLE`), a second deletion that won the
+// race (`GONE`), or a database error. A callback must therefore be safe to run for an identity
+// that stays (review of PR #50, finding 8).
 
 /** How long a guest may go unused before it is deleted (spec FR-005). */
 export const GUEST_UNUSED_DAYS = 90;
 
-/** A deletion asks for a sign-in at most this old (spec FR-027). */
-export const REAUTH_WINDOW_MS = 5 * 60 * 1000;
-
-/**
- * True when the session was made within the last 5 minutes (spec FR-027, research.md D3).
- * Entering the password again, or going through the provider again, signs in and makes a new
- * session, so one rule covers every sign-in method. A refresh does not change when a session was
- * made, so a session in use for longer is not "recent".
- */
-export function isRecentSignIn(sessionCreatedAt: Date, nowMs: number): boolean {
-  return nowMs - sessionCreatedAt.getTime() <= REAUTH_WINDOW_MS;
-}
+// The 5-minute rule is shared with the provider link (../auth/guards.ts).
+export { isRecentSignIn, REAUTH_WINDOW_MS } from '../auth/reauth.ts';
 
 /** Which identities a deletion may remove: any, or only a guest still unused for 90 days. */
 export type DeletionGuard = 'none' | 'unusedGuest';
@@ -110,8 +104,9 @@ export async function deleteIdentity(deps: DeletionDeps, userId: string, reason:
   try {
     return await db.transaction(async () => {
       // Locked first: an upgrade, an email link or a second deletion of the same identity waits,
-      // and so does a session being made for it (the library's session hook takes a share lock on
-      // this row and refuses a tombstone, packages/platform/src/auth/index.ts).
+      // and so does a session being made for it. The library's session hooks take a share lock on
+      // this row and refuse a tombstone before the insert, and remove a session that was written
+      // for one after it (../auth/session-gate.ts).
       const releasedAt = await eligible(db, userId, guard, true);
       if (!(releasedAt instanceof Date)) throw new Refused(releasedAt);
 
