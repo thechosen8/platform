@@ -152,6 +152,9 @@ describe('battle result labels and numbered-marker fallback (T037)', () => {
     const phoneCases: Array<[number, number, number]> = [
       [3, 14, 0], // round-4 repro: adjacent markers #1/#5 at scale 1.8
       [2, 11, 3], // round-4 repro: marker #5 badge on marker #4 body at 390 px
+      [4, 5, 0], // round-5 #2: exercises board-bound clamping at scale 1.8
+      [18, 11, 5], // round-5 #2: exercises board-bound clamping at scale 1.8
+      [348, 15, 3], // round-5 #4: fallback marker-vs-marker (#2 and #3) at scale 1.8
       ...Array.from({ length: 30 }, (_, i): [number, number, number] => [i + 1, 1, 0]),
     ];
     for (const [seed, tide, me] of phoneCases) {
@@ -408,8 +411,14 @@ describe('battle result labels and numbered-marker fallback (T037)', () => {
     );
     const barSrc = readFileSync(resolve('src', 'PlaybackBar.svelte'), 'utf8');
     assert.ok(
-      /\.ring\.took\s*\{[^}]*transform:\s*rotate\(45deg\)/.test(barSrc),
-      'PlaybackBar.svelte .ring.took must rotate 45deg to form a diamond',
+      /\.ring\.took\s*\{[^}]*border-radius:\s*1px[^}]*transform:\s*rotate\(45deg\)|\.ring\.took\s*\{[^}]*transform:\s*rotate\(45deg\)[^}]*border-radius:\s*1px/.test(
+        barSrc,
+      ),
+      'PlaybackBar.svelte .ring.took must have both square border-radius (1px) and rotate(45deg) to form a diamond',
+    );
+    assert.ok(
+      /\.ring\.tie\s*\{[^}]*border-style:\s*dashed/.test(barSrc),
+      'PlaybackBar.svelte .ring.tie must have a dashed border',
     );
   });
 });

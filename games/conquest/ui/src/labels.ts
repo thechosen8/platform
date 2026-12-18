@@ -187,16 +187,17 @@ export function layoutBattleLabels(geom: BoardGeom, battles: readonly BattleEven
     const mr = (chipResult(b) === 'took' ? MARKER_DIAMOND_R : MARKER_R) * o.scale;
     const br = MARKER_BADGE_R * o.scale;
     let best = markerPos(s);
-    let bestClear = -Infinity;
+    let bestHard = -Infinity;
+    let bestTotal = -Infinity;
     const angles = Array.from({ length: 24 }, (_, i) => -Math.PI / 4 + (i * Math.PI) / 12);
-    searchMarker: for (const mult of [1.05, 1.25, 1.48]) {
+    searchMarker: for (const mult of [1.05, 1.25, 1.48, 1.75]) {
       const dist = s.r * mult;
       for (const a of angles) {
         const mx = s.c.x + Math.cos(a) * dist;
         const my = s.c.y + Math.sin(a) * dist;
         const bx = mx + badgeDx;
         const by = my + badgeDy;
-        let clear = Math.min(
+        let hardClear = Math.min(
           o.halfX - 0.5 - (mx + mr),
           mx - mr + o.halfX - 0.5,
           o.halfY - 0.5 - (my + mr),
@@ -206,35 +207,41 @@ export function layoutBattleLabels(geom: BoardGeom, battles: readonly BattleEven
           o.halfY - 0.5 - (by + br),
           by - br + o.halfY - 0.5,
         );
+        let ownClear = Infinity;
         for (const other of geom.shards) {
           if (other.id === s.id) {
-            clear = Math.min(
-              clear,
+            ownClear = Math.min(
+              ownClear,
               Math.hypot(bx - s.c.x, by - s.c.y) - (br + s.r * 0.55),
               Math.hypot(mx - s.c.x, my - s.c.y) - (mr + s.r * 0.45),
             );
           } else {
-            clear = Math.min(
-              clear,
+            hardClear = Math.min(
+              hardClear,
               Math.hypot(bx - other.c.x, by - other.c.y) - (br + other.r * 0.8),
               Math.hypot(mx - other.c.x, my - other.c.y) - (mr + other.r * 0.72),
             );
           }
         }
         for (const pm of placedMarkers) {
-          clear = Math.min(
-            clear,
+          hardClear = Math.min(
+            hardClear,
             Math.hypot(mx - pm.mx, my - pm.my) - (mr + pm.mr),
             Math.hypot(mx - pm.bx, my - pm.by) - (mr + pm.br),
             Math.hypot(bx - pm.mx, by - pm.my) - (br + pm.mr),
             Math.hypot(bx - pm.bx, by - pm.by) - (br + pm.br),
           );
         }
-        if (clear > bestClear) {
-          bestClear = clear;
+        // Treat board bounds, other shards' spark numbers, and placed markers as hard limits;
+        // give way on own-shard margin only when no spot clears everything.
+        const hardScore = Math.min(hardClear, 0);
+        const totalScore = Math.min(hardClear, ownClear);
+        if (hardScore > bestHard + 1e-6 || (Math.abs(hardScore - bestHard) <= 1e-6 && totalScore > bestTotal)) {
+          bestHard = hardScore;
+          bestTotal = totalScore;
           best = { x: mx, y: my };
         }
-        if (clear >= 0) break searchMarker;
+        if (hardClear >= 0 && ownClear >= 0) break searchMarker;
       }
     }
     return {

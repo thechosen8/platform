@@ -700,9 +700,27 @@ async function desktop(browser: Browser): Promise<void> {
   if (ordersAfter !== ordersBefore) throw new Error(`desktop: clicking a Recap link changed planned orders (${ordersBefore} -> ${ordersAfter})`);
   const lit = await page.getAttribute(`.match .map [data-shard-id="${recapTarget}"]`, 'data-highlighted');
   if (lit !== 'true') throw new Error(`desktop: Recap link did not spotlight shard ${recapTarget}`);
-  // Move focus away and click the same Recap link a second time: spotlight must re-trigger focus and live announcement (round-3 #7 & round-4 #6).
+  // Wait for the first click's live-region announcement before testing the second click's clear -> re-announce cycle (round-5 #1).
+  await page.waitForFunction(
+    () => (document.querySelector('.sr-only[aria-live="polite"]')?.textContent ?? '').includes('Showing '),
+    null,
+    { timeout: 2000 },
+  );
+  // Move focus away and click the same Recap link a second time: spotlight must re-trigger focus and live announcement (round-3 #7, round-4 #6, round-5 #1).
   await page.getByRole('button', { name: 'Done' }).click();
   await page.evaluate(() => window.scrollTo(0, 300));
+  // Record every live-region text change from before the second click so we prove it clears to '' then re-sets the message.
+  await page.evaluate(() => {
+    const el = document.querySelector('.sr-only[aria-live="polite"]');
+    const seq: string[] = [];
+    (window as unknown as { __liveSeq: string[] }).__liveSeq = seq;
+    if (!el) return;
+    const mo = new MutationObserver(() => {
+      seq.push((el.textContent ?? '').trim());
+    });
+    mo.observe(el, { childList: true, characterData: true, subtree: true });
+    (window as unknown as { __liveMo?: MutationObserver }).__liveMo = mo;
+  });
   await recapLink.click();
   const refocused = await page.evaluate(
     (tid) => document.activeElement?.closest(`[data-shard-id="${tid}"]`) !== null,
@@ -710,13 +728,20 @@ async function desktop(browser: Browser): Promise<void> {
   );
   if (!refocused) throw new Error(`desktop: clicking the same Recap link a second time did not re-trigger spotlight on shard ${recapTarget}`);
   await page.waitForFunction(
-    () => (document.querySelector('.sr-only[aria-live="polite"]')?.textContent ?? '').includes('Showing '),
+    () => {
+      const seq = (window as unknown as { __liveSeq?: string[] }).__liveSeq ?? [];
+      const clearedAt = seq.indexOf('');
+      return clearedAt !== -1 && seq.slice(clearedAt + 1).some((t) => t.includes('Showing '));
+    },
     null,
     { timeout: 2000 },
   );
-  const announced = (await page.locator('.sr-only[aria-live="polite"]').textContent())?.trim() ?? '';
-  if (!announced.includes('Showing ')) throw new Error(`desktop: live region did not re-announce spotlight ("${announced}")`);
-  log(`desktop Recap link: spotlighted shard ${recapTarget} twice without modifying orders (live: "${announced}")`);
+  const liveSeq = await page.evaluate(() => {
+    (window as unknown as { __liveMo?: MutationObserver }).__liveMo?.disconnect();
+    return (window as unknown as { __liveSeq?: string[] }).__liveSeq ?? [];
+  });
+  const announced = liveSeq[liveSeq.length - 1] ?? '';
+  log(`desktop Recap link: spotlighted shard ${recapTarget} twice without modifying orders (live transitions: ${JSON.stringify(liveSeq)}, final: "${announced}")`);
 
   // Tide 2: manual orders again, then watch the first Bell.
   const t2 = await manualOrders(page, 1);
