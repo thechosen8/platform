@@ -257,6 +257,69 @@ describe('battle result labels and numbered-marker fallback (T037)', () => {
     }
   });
 
+  it('fallback treats board bounds, other shards, and placed markers as hard limits over own-shard margin (round-6 #4)', () => {
+    // Hand-made BoardGeom where no rim spot clears both hard limits and own-shard margin:
+    // - Shard 0 at (0, 0) with r = 5.0 at scale 1.8 (mr = 5.4, br = 3.78).
+    // - Diagonal neighbours at (±14, ±14) with r = 8.5 plus tight board halfX/halfY = 14.0:
+    //   1.75x spots clear own shard (+1.10) but clip a neighbour or board edge (-0.52),
+    //   while 1.25x/1.48x cardinal spots clear every hard limit (>= 0) and give way only on own-shard margin.
+    const state = createMatch(1);
+    const baseGeom = buildGeometry(state.map, state.seed, 0);
+    const mkShard = (id: number, x: number, y: number, r: number) => ({
+      ...baseGeom.shards[id]!,
+      id,
+      c: { x, y },
+      r,
+    });
+    const tightGeom = {
+      ...baseGeom,
+      shards: [
+        mkShard(0, 0, 0, 5.0),
+        mkShard(1, -12.5, 12.5, 8.5),
+        mkShard(2, 12.5, 12.5, 8.5),
+        mkShard(3, -12.5, -12.5, 8.5),
+        mkShard(4, 12.5, -12.5, 8.5),
+      ],
+    };
+    const HALF = 11.4;
+    const scale = 1.8;
+    // Battle on shard 0 (not involving me = 7) with compactOthers: true forces marker placement.
+    const battle = makeBattle(0, 1, 2, false);
+    const placed = layoutBattleLabels(tightGeom, [battle], {
+      me: 7,
+      compactOthers: true,
+      scale,
+      halfX: HALF,
+      halfY: HALF,
+    });
+    assert.equal(placed.length, 1);
+    const m = placed[0]!;
+    assert.equal(m.full, false);
+    const mr = MARKER_R * scale;
+    const br = MARKER_BADGE_R * scale;
+    const bx = m.x + MARKER_BADGE_OFFSET * scale;
+    const by = m.y - MARKER_BADGE_OFFSET * scale;
+
+    // Must clear board edge (with 0.5 margin) for both body and badge.
+    assert.ok(Math.abs(m.x) + mr <= HALF - 0.5 + 0.01 && Math.abs(m.y) + mr <= HALF - 0.5 + 0.01, 'marker body must clear board edge');
+    assert.ok(Math.abs(bx) + br <= HALF - 0.5 + 0.01 && Math.abs(by) + br <= HALF - 0.5 + 0.01, 'marker badge must clear board edge');
+    // Must clear every neighbouring shard's spark-number zone.
+    for (const other of tightGeom.shards.slice(1)) {
+      assert.ok(
+        Math.hypot(m.x - other.c.x, m.y - other.c.y) >= mr + other.r * 0.72 - 0.01,
+        `marker body overlapped neighbour shard ${other.id}`,
+      );
+      assert.ok(
+        Math.hypot(bx - other.c.x, by - other.c.y) >= br + other.r * 0.8 - 0.01,
+        `marker badge overlapped neighbour shard ${other.id}`,
+      );
+    }
+    // Confirm the fallback actually engaged (gave way on own-shard margin).
+    const ownBodyClear = Math.hypot(m.x, m.y) - (mr + 5.0 * 0.45);
+    const ownBadgeClear = Math.hypot(bx, by) - (br + 5.0 * 0.55);
+    assert.ok(Math.min(ownBodyClear, ownBadgeClear) < 0, 'test must exercise the fallback path where own-shard margin gives way');
+  });
+
   it('renders per-marker shapes for took, held and tie, keeps badge inside MARKER_COLLISION_R, and matches PlaybackBar legend & list 1..N (round-3 #1, #2, #3)', async () => {
     const state = createMatch(2027);
     const tieBattle: BattleEvent = {
