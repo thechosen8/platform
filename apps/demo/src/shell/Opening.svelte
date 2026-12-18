@@ -7,6 +7,7 @@
     GUILDS,
     SEATS,
     Sigil,
+    SoundToggle,
     dimScoresNothing,
     numberWord,
     tidesIn,
@@ -14,10 +15,12 @@
   } from '@chosen8/conquest-ui';
 
   interface Props {
+    muted: boolean;
+    ontogglesound: () => void;
     onplay: () => void;
     onwatch: () => void;
   }
-  let { onplay, onwatch }: Props = $props();
+  let { muted, ontogglesound, onplay, onwatch }: Props = $props();
 
   // A few Tides of a bot match, so the sky on the cover is already lit.
   const HERO_SEED = 20261217;
@@ -31,6 +34,9 @@
 </script>
 
 <div class="opening">
+  <div class="sound-bar">
+    <SoundToggle {muted} ontoggle={ontogglesound} />
+  </div>
   <div class="sky" aria-hidden="true">
     <Board map={hero.map} seed={hero.seed} viewSeat={0} me={null} shards={hero.shards} label="A lit sky" />
   </div>
@@ -79,6 +85,12 @@
     gap: clamp(1rem, 4vw, 4rem);
     padding: clamp(1rem, 4vw, 3.5rem);
     overflow: hidden;
+  }
+  .sound-bar {
+    position: absolute;
+    top: 1rem;
+    right: 1rem;
+    z-index: 4;
   }
   .sky {
     grid-column: 1;

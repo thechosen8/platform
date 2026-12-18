@@ -652,6 +652,25 @@ async function guildNamesOnMap(page: Page, label: string): Promise<void> {
 
 async function desktop(browser: Browser): Promise<void> {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  // Instrument AudioContext before page scripts run so we can prove no sound starts before the first gesture (FR-041, T092).
+  await ctx.addInitScript(() => {
+    const g = window as unknown as {
+      __audioCtxCreated?: number;
+      AudioContext?: typeof AudioContext;
+      webkitAudioContext?: typeof AudioContext;
+    };
+    g.__audioCtxCreated = 0;
+    const Orig = g.AudioContext ?? g.webkitAudioContext;
+    if (Orig) {
+      const Wrapped = function (this: unknown, ...args: ConstructorParameters<typeof AudioContext>) {
+        g.__audioCtxCreated = (g.__audioCtxCreated ?? 0) + 1;
+        return new Orig(...args);
+      } as unknown as typeof AudioContext;
+      Wrapped.prototype = Orig.prototype;
+      g.AudioContext = Wrapped;
+      g.webkitAudioContext = Wrapped;
+    }
+  });
   const page = await ctx.newPage();
   watchErrors(page, 'desktop');
   await page.goto(urlFor(SEED));
@@ -659,8 +678,42 @@ async function desktop(browser: Browser): Promise<void> {
   await page.waitForTimeout(1800);
   await page.screenshot({ path: join(shots, '01-opening.png') });
 
+  // Sound checks on opening screen (T091, T092, FR-041, FR-045):
+  // 1) Zero AudioContext instances created before the first click/tap.
+  const ctxBeforeGesture = await page.evaluate(() => (window as unknown as { __audioCtxCreated?: number }).__audioCtxCreated ?? 0);
+  if (ctxBeforeGesture !== 0) {
+    throw new Error(`desktop: AudioContext was created ${ctxBeforeGesture} time(s) before any user gesture (FR-041)`);
+  }
+  // 2) Mute toggle is visible on the opening screen, defaults to Sound: On, persists Sound: Off across reload.
+  const openingToggle = page.locator('[data-sound]');
+  if ((await openingToggle.getAttribute('data-sound')) !== 'on') {
+    throw new Error('desktop: opening screen sound toggle must default to on (FR-041)');
+  }
+  await openingToggle.click();
+  if ((await openingToggle.getAttribute('data-sound')) !== 'off') {
+    throw new Error('desktop: clicking sound toggle did not mute sound');
+  }
+  await page.reload();
+  await page.evaluate(() => document.fonts.ready);
+  if ((await page.locator('[data-sound]').getAttribute('data-sound')) !== 'off') {
+    throw new Error('desktop: muted sound preference did not persist across reload (FR-041)');
+  }
+  // 3) Unmuting via click restores Sound: On and lazily unlocks exactly one AudioContext.
+  await page.locator('[data-sound]').click();
+  if ((await page.locator('[data-sound]').getAttribute('data-sound')) !== 'on') {
+    throw new Error('desktop: clicking sound toggle a second time did not unmute sound');
+  }
+  const ctxAfterGesture = await page.evaluate(() => (window as unknown as { __audioCtxCreated?: number }).__audioCtxCreated ?? 0);
+  if (ctxAfterGesture !== 1) {
+    throw new Error(`desktop: expected 1 lazily created AudioContext after gesture, got ${ctxAfterGesture}`);
+  }
+  log('desktop sound: 0 AudioContext before gesture, mute persisted across reload, 1 AudioContext created on gesture');
+
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await phase(page, 'plan');
+  if ((await page.locator('header.top [data-sound]').count()) !== 1) {
+    throw new Error('desktop: match header must display the SoundToggle button (T091)');
+  }
   await expectSeed(page, SEED, 'desktop');
   await guildNamesOnMap(page, 'desktop');
 
