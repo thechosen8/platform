@@ -10,7 +10,7 @@ export { default as Recap } from './Recap.svelte';
 export { default as Scoreboard } from './Scoreboard.svelte';
 
 export * from './types.ts';
-export * from './chips.ts';
+export * from './labels.ts';
 export * from './describe.ts';
 export * from './geometry.ts';
 export * from './guilds.ts';

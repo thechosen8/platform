@@ -15,8 +15,8 @@
   import type { PlaybackStep } from './playback.ts';
   import type { BellForecast, BellPhase } from './types.ts';
   import { battleSentence, shardLabel } from './describe.ts';
-  import { CHIP_FONT, MARKER_R, layoutChips } from './chips.ts';
-  import type { ChipLayout } from './chips.ts';
+  import { CHIP_FONT, MARKER_BADGE_OFFSET, MARKER_BADGE_R, MARKER_DIAMOND_R, MARKER_R, layoutBattleLabels } from './labels.ts';
+  import type { BattleLabelLayout } from './labels.ts';
   import Sigil from './Sigil.svelte';
 
   interface BellView {
@@ -45,6 +45,10 @@
     rekindle?: number | null;
     drifts?: ReadonlyArray<{ from: number; to: number; count: number }>;
     selected?: number | null;
+    /** Read-only shard spotlight (e.g. from Recap links); never alters orders. */
+    highlightShard?: number | null;
+    /** Incremented each time a Recap link is clicked so re-clicking the same shard still scrolls/focuses. */
+    highlightSeq?: number;
     focusDrift?: { from: number; to: number } | null;
     targets?: readonly number[];
     targetKind?: 'drift' | 'rekindle';
@@ -80,6 +84,8 @@
     rekindle = null,
     drifts = [],
     selected = null,
+    highlightShard = null,
+    highlightSeq = 0,
     focusDrift = null,
     targets = [],
     targetKind = 'drift',
@@ -267,14 +273,32 @@
   // Small labels grow on a small board so they stay readable on a phone.
   const tagScale = $derived(Math.max(1, Math.min(1.7, 11 / (4.2 * ppu))));
 
-  // ---------------------------------------------------------------- battle chips
+  // Spotlight a shard (from a Recap link): focus it when interactive, scroll into view on narrow screens only,
+  // and re-trigger when highlightSeq increments (clicking the same link twice).
+  $effect(() => {
+    const id = highlightShard;
+    void highlightSeq;
+    if (id === null || !scroller) return;
+    const el = scroller.querySelector<SVGGElement>(`[data-shard-id="${id}"]`);
+    if (!el) return;
+    if (narrow) el.scrollIntoView({ block: 'center', inline: 'center', behavior: still ? 'instant' : 'smooth' });
+    if (interactive) {
+      focusId = id;
+      el.focus({ preventScroll: !narrow });
+    }
+  });
+
+  // ---------------------------------------------------------------- battle labels
   const chipScale = $derived(Math.max(1, Math.min(1.8, 11 / (CHIP_FONT * ppu))));
-  const chipLayout: ChipLayout[] = $derived(
-    chips.length ? layoutChips(geom, chips, { me, compactOthers: narrow, scale: chipScale, halfX, halfY }) : [],
+  const chipLayout: BattleLabelLayout[] = $derived(
+    chips.length ? layoutBattleLabels(geom, chips, { me, compactOthers: narrow, scale: chipScale, halfX, halfY }) : [],
   );
+  // At phone width (narrow), battle labels and numbered markers on the map are non-interactive
+  // visual indicators (FR-013: the battle list below provides >= 44 px tap targets for every sentence).
+  const chipsInteractive = $derived(chipsLive && !narrow);
   let hover: number | null = $state(null);
   let pinned: number | null = $state(null);
-  const noteFor = $derived(chipsLive ? (pinned ?? hover) : null);
+  const noteFor = $derived(chipsInteractive ? (pinned ?? hover) : null);
   const noteChip = $derived(noteFor === null ? null : (chipLayout.find((c) => c.battle.shard === noteFor) ?? null));
 
   // New results close any open note.
@@ -500,6 +524,7 @@
         data-kind={s.def.kind}
         data-links={s.def.links.join(',')}
         data-forecast={fc ?? undefined}
+        data-highlighted={highlightShard === s.id ? 'true' : undefined}
         role={interactive ? 'button' : 'img'}
         tabindex={interactive ? (s.id === tabStop ? 0 : -1) : undefined}
         data-rekindle={rekindle === s.id ? '' : undefined}
@@ -511,7 +536,7 @@
           rekindle: rekindle === s.id,
         }) +
           (isTarget ? (targetKind === 'rekindle' ? ', Rekindle target' : ', drift target') : '') +
-          (fc === 'scores' ? ', scores at the Bell' : fc === 'dims' ? ', scores, then goes Dim after the toll' : fc === 'dim' ? ', Dim, scores nothing at the Bell' : '')}
+          (fc === 'scores' ? ', scores at the Bell' : fc === 'dims' ? ', scores, then goes Dim after the Toll' : fc === 'dim' ? ', Dim, scores nothing at the Bell' : '')}
         aria-pressed={interactive ? isSel : undefined}
         onclick={() => onShardClick(s.id)}
         onkeydown={(e) => interactive && onKey(e, s.id)}
@@ -524,6 +549,9 @@
         {#if isSel || rekindle === s.id}
           <circle class="sel-halo" cx={s.c.x} cy={s.c.y} r={s.r + 3.2} />
           <circle class="sel-ring" cx={s.c.x} cy={s.c.y} r={s.r + 2.2} />
+        {/if}
+        {#if highlightShard === s.id}
+          <circle class="spotlight-ring" cx={s.c.x} cy={s.c.y} r={s.r + 3.8} />
         {/if}
         <circle class="focus-ring" cx={s.c.x} cy={s.c.y} r={s.r + 3.6} />
         <g class="lift">
@@ -714,7 +742,7 @@
 
   <!-- Battle results -->
   {#if chipLayout.length}
-    <g class="chips" class:live={chipsLive} aria-hidden="true">
+    <g class="chips" class:live={chipsInteractive} aria-hidden="true">
       {#each chipLayout as c (c.battle.shard)}
         {#if c.leader}
           <line class="chip-leader" x1={c.leader.x1} y1={c.leader.y1} x2={c.leader.x2} y2={c.leader.y2} />
@@ -722,7 +750,7 @@
       {/each}
       {#each chipLayout as c (c.battle.shard)}
         {@const open = noteFor === c.battle.shard}
-        <!-- Pointer shortcut only: the same sentences are in the playback bar's battle list. -->
+        <!-- Pointer shortcut on desktop/tablet; non-interactive at phone width (the battle list gives every sentence). -->
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <g
           class="chip"
@@ -733,16 +761,20 @@
           class:tie={c.result === 'tie'}
           class:took={c.result === 'took'}
           data-battle-shard={c.battle.shard}
+          data-battle-index={c.index}
           data-chip={c.full ? 'full' : 'marker'}
+          data-interactive={chipsInteractive ? 'true' : 'false'}
           transform="translate({fmt(c.x)} {fmt(c.y)}) scale({fmt(c.scale)})"
-          onpointerenter={(e) => e.pointerType === 'mouse' && (hover = c.battle.shard)}
-          onpointerleave={(e) => e.pointerType === 'mouse' && hover === c.battle.shard && (hover = null)}
-          onclick={() => togglePin(c.battle.shard)}
+          onpointerenter={(e) => chipsInteractive && e.pointerType === 'mouse' && (hover = c.battle.shard)}
+          onpointerleave={(e) => chipsInteractive && e.pointerType === 'mouse' && hover === c.battle.shard && (hover = null)}
+          onclick={() => chipsInteractive && togglePin(c.battle.shard)}
         >
           {#if c.full}
             <rect class="chip-bg" x={-c.w / 2} y={-c.h / 2} width={c.w} height={c.h} rx={c.h / 2} />
             {#each c.parts as part, i (i)}
-              {#if part.kind === 'sigil'}
+              {#if part.kind === 'num'}
+                <text class="chip-num" x={part.x - c.w / 2} y="0.15">{part.text}</text>
+              {:else if part.kind === 'sigil'}
                 {#if part.seat === null}
                   <path d="M{fmt(part.x - c.w / 2)} -1.9 l1.6 1.9 l-1.6 1.9 l-1.6 -1.9Z" class="neutral-pip" />
                 {:else}
@@ -754,7 +786,15 @@
             {/each}
           {:else}
             <circle class="marker-hit" r={MARKER_R + 1.4} />
-            <circle class="marker-bg" r={MARKER_R} />
+            {#if c.result === 'took'}
+              <!-- Diamond frame for captures so took vs held never depends on colour alone (FR-016) -->
+              <polygon
+                class="marker-bg marker-took"
+                points="0,{fmt(-MARKER_DIAMOND_R)} {fmt(MARKER_DIAMOND_R)},0 0,{fmt(MARKER_DIAMOND_R)} {fmt(-MARKER_DIAMOND_R)},0"
+              />
+            {:else}
+              <circle class="marker-bg" r={MARKER_R} />
+            {/if}
             {#if c.result === 'tie'}
               <text class="marker-tie" y="0.1">=</text>
             {:else if c.winner === null}
@@ -762,6 +802,10 @@
             {:else}
               <Sigil seat={c.winner} size={3.2} />
             {/if}
+            <g class="marker-badge" transform="translate({fmt(MARKER_BADGE_OFFSET)} {fmt(-MARKER_BADGE_OFFSET)})">
+              <circle class="marker-badge-bg" r={MARKER_BADGE_R} />
+              <text class="marker-num" y="0.15">{c.index}</text>
+            </g>
           {/if}
         </g>
       {/each}
@@ -1216,6 +1260,13 @@
     stroke: var(--gold);
     stroke-width: 0.8;
   }
+  .spotlight-ring {
+    fill: none;
+    stroke: #9fe3ff;
+    stroke-width: 1.1;
+    stroke-dasharray: 2.2 1.4;
+    pointer-events: none;
+  }
   .sel-halo {
     fill: rgb(235 190 90 / 0.16);
   }
@@ -1370,6 +1421,28 @@
   .chip.took .marker-bg {
     stroke: var(--gold);
     stroke-width: 0.6;
+  }
+  .chip-num {
+    fill: var(--gold-hi);
+    font-family: var(--font-ui);
+    font-size: 3.1px;
+    font-weight: 700;
+    dominant-baseline: central;
+    pointer-events: none;
+  }
+  .marker-badge-bg {
+    fill: #15122b;
+    stroke: var(--gold);
+    stroke-width: 0.35;
+  }
+  .marker-num {
+    fill: var(--gold-hi);
+    font-family: var(--font-ui);
+    font-size: 3.0px;
+    font-weight: 700;
+    text-anchor: middle;
+    dominant-baseline: central;
+    pointer-events: none;
   }
   .marker-tie {
     fill: #ffffff;

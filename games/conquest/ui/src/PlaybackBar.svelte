@@ -1,9 +1,11 @@
 <script lang="ts">
   import type { ConquestSession } from './types.ts';
   import { ROMAN } from './guilds.ts';
-  import { battleSentence, joinList, placeName, sparksWord } from './describe.ts';
+  import { battleSentence, sparksWord } from './describe.ts';
+  import { orderBattles } from './labels.ts';
+  import { buildTollSummary } from './playback.ts';
   import Sigil from './Sigil.svelte';
-  import { BELLS, isLastBell, multiplierOf, scoringRule, tollRule } from './rulesText.ts';
+  import { BELLS, isLastBell, multiplierOf, scoringRule, tollOn, tollRule } from './rulesText.ts';
 
   interface Props {
     session: ConquestSession;
@@ -15,8 +17,8 @@
   const current = $derived(session.step);
   const P = $derived(session.rules);
   const myToll = $derived(bell && session.me !== null ? bell.toll.filter((e) => e.owner === session.me) : []);
-  const myDimmed = $derived(myToll.filter((e) => e.dimmed));
-  const battles = $derived(session.phase === 'playback' ? session.chips : []);
+  const tollSummary = $derived(bell ? buildTollSummary(session.state.map, bell, session.me) : null);
+  const battles = $derived(session.phase === 'playback' ? orderBattles(session.chips, session.me) : []);
   const myScore = $derived(bell && session.me !== null ? bell.scores[session.me] : undefined);
 </script>
 
@@ -26,16 +28,16 @@
       <p class="kicker caps">{isLastBell(bell.bell) ? 'The Last Bell' : `Bell ${ROMAN[bell.bell - 1]} of ${ROMAN[BELLS - 1]}`}</p>
       <p class="caption bell-cap" aria-live="polite">
         {#if session.bellPhase === 'toll'}
-          <b>The toll.</b> {tollRule(P)}
-          {#if session.me !== null}
-            {#if myToll.length}
-              You give {sparksWord(myToll.reduce((n, e) => n + e.lost, 0))}{myDimmed.length ? `; ${joinList(myDimmed.map((e) => placeName(session.state.map, e.shard, session.me)))} ${myDimmed.length === 1 ? 'goes' : 'go'} Dim` : ''}.
+          {#if tollOn(P)}
+            <b>The Toll.</b> {tollRule(P)}
+            {#if tollSummary}
+              {tollSummary.caption}
             {/if}
           {/if}
         {:else if session.bellPhase === 'settled' && myScore}
           You scored <b>{myScore.glow} Glow</b> from {myScore.scoringShards} lit shard{myScore.scoringShards === 1 ? '' : 's'}{myScore.dimShards
             ? `; ${myScore.dimShards} Dim scored nothing`
-            : ''}{myToll.length ? `. The toll took ${sparksWord(myToll.reduce((n, e) => n + e.lost, 0))}` : ''}.
+            : ''}{myToll.length ? `. The Toll took ${sparksWord(myToll.reduce((n, e) => n + e.lost, 0))}` : ''}.
         {:else}
           {#if multiplierOf(P, bell.bell) !== 1}<b>This Bell counts ×{multiplierOf(P, bell.bell)}.</b>{/if}
           Every guild scores Glow for its light: {scoringRule(P)}{isLastBell(bell.bell) ? ' Then the match ends.' : ''}
@@ -54,18 +56,19 @@
       {#if battles.length}
         <p class="legend">
           <span class="key"><i class="mini-chip took"><Sigil seat={1} standalone size={12} /> took <Sigil seat={4} standalone size={12} /> <b>· 3 left</b></i> winner, losers, sparks left</span>
-          <span class="key"><i class="ring took"></i>changed hands</span>
-          <span class="key"><i class="ring"></i>held</span>
-          <span class="key"><i class="ring tie"></i>tie</span>
-          <span class="tip">{session.held ? 'Paused while the note is open.' : 'Tap or hover a result for the full story.'}</span>
+          <span class="key"><i class="ring took" aria-hidden="true"></i>changed hands</span>
+          <span class="key"><i class="ring" aria-hidden="true"></i>held</span>
+          <span class="key"><i class="ring tie" aria-hidden="true">=</i>tie</span>
+          <span class="tip tip-desktop">{session.held ? 'Paused while the note is open.' : 'Tap or hover a result for the full story.'}</span>
+          <span class="tip tip-phone">Open All battles below for every battle sentence.</span>
         </p>
         <details class="all">
           <summary>All battles ({battles.length})</summary>
-          <ul>
-            {#each battles as b (b.shard)}
-              <li>{battleSentence(session.state.map, b, session.me)}</li>
+          <ol class="battle-list">
+            {#each battles as b, i (b.shard)}
+              <li><b>{i + 1}.</b> {battleSentence(session.state.map, b, session.me)}</li>
             {/each}
-          </ul>
+          </ol>
         </details>
       {/if}
     {/if}
@@ -185,22 +188,47 @@
     color: var(--gold);
   }
   .ring {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 12px;
     height: 12px;
     border-radius: 50%;
     background: #120f26;
     border: 1.5px solid #fff;
+    font-style: normal;
+  }
+  .ring.took {
+    width: 10px;
+    height: 10px;
+    border-radius: 1px;
+    transform: rotate(45deg);
+    border-color: var(--gold);
   }
   .took {
     border-color: var(--gold);
   }
   .ring.tie {
     border-style: dashed;
+    font-weight: 700;
+    font-size: 0.68rem;
+    line-height: 1;
+    color: #fff;
   }
   .tip {
     color: var(--text-3);
     font-style: italic;
+  }
+  .tip-phone {
+    display: none;
+  }
+  @media (width < 760px) {
+    .tip-desktop {
+      display: none;
+    }
+    .tip-phone {
+      display: inline;
+    }
   }
   .all {
     margin-top: 0.3rem;
@@ -213,9 +241,10 @@
     display: inline-flex;
     align-items: center;
   }
-  .all ul {
+  .all ol.battle-list {
     margin: 0.2rem 0 0;
-    padding-left: 1.1rem;
+    padding-left: 0;
+    list-style: none;
     max-height: 9rem;
     overflow-y: auto;
   }

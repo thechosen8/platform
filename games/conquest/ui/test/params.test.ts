@@ -254,9 +254,9 @@ describe('the panels show the match\'s own rule numbers (T086, render test with 
     assert.ok(attrValues(html, 'aria-label').includes('5 of 8 sparks of income left'), html);
     assert.ok(text.includes('6 base'), text);
     assert.ok(text.includes('+2 Tailwind'), text);
-    assert.ok(attrValues(html, 'title').includes('Your Glow is in the bottom half of the table, so the Tailwind adds 2 income.'), html);
+    assert.ok(text.includes('Your Glow is below the fourth-highest Glow, so the Tailwind adds 2 income.'), html);
     assert.ok(text.includes('Bell IV rings at the end of this Tide and counts ×2.'), text);
-    assert.ok(text.includes('score, then go Dim in the toll'), text);
+    assert.ok(text.includes('score, then go Dim in the Toll'), text);
     // Taken out before the search: the forecast counts, the two meters (5 of 8 left, 1 of 4 orders) and
     // "+0 for 1 shard" (the fixture holds one shard, fewer than one income step).
     assert.deepEqual(unexplainedNumbers(text, [/\+0 for 1 shard\b/, /\b0 (score|Dim)/g, /5 \/8/, /1 \/4/]), [], text);
@@ -286,8 +286,8 @@ describe('the panels show the match\'s own rule numbers (T086, render test with 
     assert.equal(/This Bell counts/.test(plain), false, plain);
 
     const toll = visibleText(await renderComponent('PlaybackBar', { session: stubSession(state, { phase: 'bell', bell: bellEvent(2), bellPhase: 'toll' }) }));
-    assert.ok(toll.includes('The toll. After a Bell scores, every lit shard you hold holding 2 or more gives 2 sparks to the Bell; a shard left at 0 goes Dim.'), toll);
-    assert.ok(toll.includes('You give 2 sparks.'), toll);
+    assert.ok(toll.includes('The Toll. After a Bell scores, every lit shard you hold holding 2 or more gives 2 sparks to the Bell; a shard left at 0 goes Dim.'), toll);
+    assert.ok(toll.includes('You give 2 sparks to the Toll.'), toll);
     assert.deepEqual(unexplainedNumbers(toll, [/left at 0 goes Dim/, /1×/, /2×/]), [], toll);
   });
 

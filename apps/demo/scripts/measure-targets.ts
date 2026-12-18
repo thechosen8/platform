@@ -184,24 +184,36 @@ try {
   if ((await page.getByRole('button', { name: 'Drift one more' }).count()) !== 1) throw new Error('measure-targets: the Drift stepper is not shown');
   log(`planning, with ${chips.join('; ')}:`, await measureControls(page, 'planning'));
 
-  // Playback with a battle note open (its close button), the speed buttons and the list of battles.
+  // Playback: probe real behaviour of battle labels/markers on the map at 360 px (T037 / FR-013).
+  // Any map battle label smaller than 44 x 44 px must be non-interactive (a real tap must NOT open a battle note).
   await page.getByRole('button', { name: 'Lock in' }).click();
   await page.waitForSelector('.match .map [data-battle-shard]', { timeout: 20000 });
-  // Reported, not judged: the battle chips on the map are a pointer shortcut to sentences that the
-  // list of battles below also gives; the compact markers of other guilds' battles are small.
-  const chipSizes = await page.$$eval('.match .map [data-battle-shard]', (els) =>
+  const chipInfo = await page.$$eval('.match .map [data-battle-shard]', (els) =>
     els.map((e) => {
       const r = (e.querySelector('.chip-bg, .marker-hit') ?? e).getBoundingClientRect();
-      return { kind: e.getAttribute('data-chip'), size: Math.min(r.width, r.height) };
+      return { shard: e.getAttribute('data-battle-shard'), kind: e.getAttribute('data-chip'), w: r.width, h: r.height };
     }),
   );
-  for (const kind of ['full', 'marker']) {
-    const of = chipSizes.filter((c) => c.kind === kind);
-    if (of.length) log(`battle chips on the map (${kind}): ${of.length}, smallest side ${Math.min(...of.map((c) => c.size)).toFixed(1)} px (not judged: the list of battles gives the same sentences)`);
+  const firstSmall = chipInfo.find((c) => c.w < MIN || c.h < MIN);
+  if (firstSmall) {
+    await page.locator(`.match .map [data-battle-shard="${firstSmall.shard}"]`).tap({ force: true });
+    if ((await page.locator('[data-battle-note]').count()) > 0) {
+      failures.push(
+        `playback: tapping sub-${MIN}px battle ${firstSmall.kind} on shard ${firstSmall.shard} (${firstSmall.w.toFixed(1)}x${firstSmall.h.toFixed(1)} px) opened a battle note`,
+      );
+    } else {
+      log(
+        `battle labels on map (360 px): ${chipInfo.length} total, real tap on sub-${MIN}px label (shard ${firstSmall.shard}) opened no note (All battles list provides >= ${MIN} px targets)`,
+      );
+    }
+  } else {
+    log(`battle labels on map (360 px): ${chipInfo.length} total, all >= ${MIN} px`);
   }
-  await page.locator('.match .map [data-battle-shard]').first().tap({ timeout: 2500 });
-  await page.waitForSelector('[data-battle-note]', { timeout: 2500 });
-  log('playback, battle note open:', await measureControls(page, 'playback'));
+  const allBattles = page.locator('details.all > summary').first();
+  if ((await allBattles.count()) > 0) {
+    await allBattles.tap({ timeout: 2500 });
+  }
+  log('playback controls:', await measureControls(page, 'playback'));
   await ctx.close();
 } catch (e) {
   failures.push(`script failure: ${(e as Error).stack ?? String(e)}`);

@@ -33,6 +33,7 @@ import {
   bellRecap,
   buildSteps,
   defaultDrift,
+  dimScoresNothing,
   isBraced,
   kindleOn,
   recapFor,
@@ -260,19 +261,25 @@ export class MatchSession implements ConquestSession {
   }
 
   /**
-   * On a Tide that ends with a Bell: for each of my shards, what the Bell will make of it if nobody
-   * attacks (sparks after my kindles and drifts). A forecast for the planning screen only.
+   * During planning: on a Bell Tide, mark every owned shard as scoring / scoring-then-Dim / Dim;
+   * on non-Bell Tides (e.g. right after a Toll), still mark owned Dim shards as scoring nothing (T071).
    */
   get bellForecast(): Array<BellForecast | null> {
     const out = new Array<BellForecast | null>(48).fill(null);
-    if (this.phase !== 'plan' || this.me === null || this.bellAhead === null) return out;
+    if (this.phase !== 'plan' || this.me === null) return out;
     const sum = summarise(this.state, this.me, this.orders);
     const arriving = new Array<number>(48).fill(0);
     for (const d of this.orders.drifts) if (this.state.shards[d.to]?.owner === this.me) arriving[d.to] = (arriving[d.to] ?? 0) + d.count;
+    const onBell = this.bellAhead !== null;
+    const dimZero = dimScoresNothing(this.rules);
     this.state.shards.forEach((s, i) => {
       if (s.owner !== this.me) return;
       const n = Math.min(SPARK_CAP, (sum.afterKindle[i] ?? 0) - (sum.leaving[i] ?? 0) + (arriving[i] ?? 0));
-      out[i] = n <= 0 ? 'dim' : afterToll(this.rules, n) <= 0 ? 'dims' : 'scores';
+      if (onBell) {
+        out[i] = n <= 0 ? 'dim' : afterToll(this.rules, n) <= 0 ? 'dims' : 'scores';
+      } else if (dimZero && n <= 0) {
+        out[i] = 'dim';
+      }
     });
     return out;
   }
@@ -589,7 +596,10 @@ export class MatchSession implements ConquestSession {
     this.next = null;
     this.recapTide = next.tide;
     const bell = this.pendingEvents.find((e): e is BellEvent => e.type === 'bell') ?? null;
-    this.recap = this.me !== null ? [...recapFor(next.map, this.pendingEvents, this.me), ...(bell ? bellRecap(next.map, bell, this.me, rulesOf(next)) : [])] : [];
+    this.recap =
+      this.me !== null
+        ? [...recapFor(next.map, this.pendingEvents, this.me, next.shards), ...(bell ? bellRecap(next.map, bell, this.me, rulesOf(next), next.shards) : [])]
+        : [];
     if (bell) {
       this.chips = [];
       this.bell = bell;
