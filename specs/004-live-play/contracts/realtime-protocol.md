@@ -28,7 +28,7 @@ Web routes: `/play/new` (create a room), `/r/[code]` (resolve a code, then go to
 - Frames are JSON text. An inbound frame larger than 16 KB closes the connection with code 1009; a binary frame or text that is not JSON gets `err BAD_MESSAGE` without `re`, and the third such frame within a minute closes the connection with code 1008.
 - When a match starts in a room with spectators off, every visitor's connection is closed with 1000; its next `connect` is answered `SPECTATORS_OFF`.
 - permessage-deflate when both the runtime and the client support it.
-- Close codes the server uses: 1000 (the match's connection is no longer needed), 1008 (policy: bad frames, session ended), 1009 (frame too large), 1012 (the server is restarting, or the room could not store a step and was stopped: reconnect; a command left unanswered is sent again on the new connection), 1013 (a spectator that cannot keep up: reconnect later).
+- Close codes the server uses: 1000 (the match's connection is no longer needed), 1008 (policy: bad frames, session ended, nothing received for 40 s), 1009 (frame too large), 1012 (the server is restarting, or the room could not store a step and was stopped: reconnect; a command left unanswered is sent again on the new connection), 1013 (a spectator that cannot keep up: reconnect later).
 
 ## 3. Envelope
 
@@ -170,5 +170,6 @@ A room can be made for the newest rules version of an entry that the registry of
 - **From the review of PR #46 (2026-12-17), wording only, no schema change.** Close code 1012 also for a room stopped after a failed write; visitors closed with 1000 when a match starts with spectators off; the step-0 `match.step` takes the place of a `match.sync` at the start.
 - **From the review of PR #45 (2026-12-17), wording only, no schema change.** The reconnect delay's bounds and when it resets, 1013's wait of at least 5 s, the 20 s liveness rule for clients, `Retry-After` on `connect`, chat and 1009-closed commands not resent, unknown answer payloads still settle their command, `match.end` after the `match.sync` of an ended match, `NOT_RUNNING` for chat before the start.
 - **From the review of PR #48 (2026-12-17), wording only, no schema change.** `connect` is limited (30 a minute per identity and per address, at most 5 open sockets per identity and match), and a socket is closed with 1008 when the session its ticket was issued for ends (sign-out, revocation, a password change or reset, deletion).
+- **From the review of PR #51 (2026-12-18), wording only, no schema change.** Close code 1008 also for a socket that sent nothing for 40 s.
 - **Document `match.json`**: SHA-256 `bd817e76f5c9adc30a9297d09cf8f9f5f10b67defe48cfc1d52502a72fcf627f`
 - **Document `http.json`**: SHA-256 `a023e187697fb51ae12c0a2e8c7696775619f097c3306a717a3aea65c977c35e`
