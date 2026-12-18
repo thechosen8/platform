@@ -360,14 +360,15 @@ describe('Opening theme controller (T090, FR-043, FR-044)', () => {
   });
 
   it('SoundToggle renders a real button with its state in words and aria-pressed (T091)', async () => {
+    const plain = (html: string): string => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
     const onHtml = await renderComponent('SoundToggle', { muted: false, ontoggle: () => undefined });
     assert.ok(onHtml.includes('<button type="button"'), onHtml);
     assert.ok(onHtml.includes('aria-pressed="true"'), onHtml);
-    assert.ok(onHtml.includes('Sound: On'), onHtml);
+    assert.equal(plain(onHtml), 'Sound: On');
 
     const offHtml = await renderComponent('SoundToggle', { muted: true, ontoggle: () => undefined });
     assert.ok(offHtml.includes('<button type="button"'), offHtml);
     assert.ok(offHtml.includes('aria-pressed="false"'), offHtml);
-    assert.ok(offHtml.includes('Sound: Off'), offHtml);
+    assert.equal(plain(offHtml), 'Sound: Off');
   });
 });

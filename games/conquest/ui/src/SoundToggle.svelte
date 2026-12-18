@@ -23,7 +23,7 @@
       <path d="M13.8 7.2a4.2 4.2 0 0 1 0 5.6M16 4.8a7.4 7.4 0 0 1 0 10.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" />
     {/if}
   </svg>
-  <span class="label"><span class="prefix">Sound: </span>{muted ? 'Off' : 'On'}</span>
+  <span class="label"><span class="prefix">Sound:</span> {muted ? 'Off' : 'On'}</span>
 </button>
 
 <style>
