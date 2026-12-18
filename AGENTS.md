@@ -89,7 +89,7 @@ Each issue and PR gets its feature's `feature/NNN` label and one type label (`en
 
 ### Privacy
 
-This repository is private and licensed under MIT (LICENSE, Mihailo, 2026-12-18); it stays private until Mihailo decides otherwise. Never put a secret, a token, a server's address or anyone's private details in an issue, a PR, a commit or test output; use made-up fixtures. Never copy the code outside the repository. Report a security problem privately to Mihailo, not in an issue.
+Never put a secret, a token, a server's address or anyone's private details in an issue, a PR, a commit or test output; use made-up fixtures. Report a security problem privately to Mihailo, not in an issue.
 
 ## Checks
 

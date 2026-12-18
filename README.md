@@ -86,4 +86,4 @@ TypeScript throughout. Planned for the platform: Bun with Node as the maintained
 
 ## Rights
 
-Private repository, licensed under the MIT licence (see [LICENSE](LICENSE); Mihailo's decision of 2026-12-18). The licence covers the code and documentation; it grants no right to the names CHOSEN8 and Lanternreach. All game content is original work, and those names have not been checked for trademark conflicts yet.
+Licensed under the MIT licence (see [LICENSE](LICENSE); Mihailo's decision of 2026-12-18). The licence covers the code and documentation; it grants no right to the names CHOSEN8 and Lanternreach. All game content is original work, and those names have not been checked for trademark conflicts yet.
