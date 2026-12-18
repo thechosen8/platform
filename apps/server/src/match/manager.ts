@@ -13,10 +13,17 @@
 //   longer (`endedGraceMs`), so that a connection that arrives late still gets the picture and the
 //   stored `match.end`; `connect` already answers `MATCH_OVER` for it. When it goes, the connections
 //   still open are closed with 1000 (review of PR #48, finding 1).
-// - Leases are renewed every 5 seconds. What happens when a renewal finds the lease gone (the room
-//   is dropped without writing) is T048's; until then a lost lease is logged.
+// - Leases are renewed every 5 seconds. A renewal that finds the lease gone or held by another node,
+//   or a lease that could not be confirmed for as long as a lease lives, means the room may be run
+//   elsewhere now: the room is let go without writing anything more (its connections are closed
+//   with 1012, so the clients come back through `connect`), and the lease is not taken again here.
+//   The next connection takes the match up from storage on whichever node holds it then, this one
+//   included (T048; research, wave 7).
+// - A stop (a graceful shutdown, T046) lets every room go: their connections are closed with 1012,
+//   the input being carried out finishes its write, and the leases are released, so the next
+//   process takes the rooms over at once.
 //
-// Boot recovery (T047) is not here: it finds the open matches whose lease is free and takes each up
+// Boot recovery (recovery.ts, T047) finds the open matches whose lease is free and takes each up
 // through `obtain`.
 
 import { randomBytes } from 'node:crypto';
@@ -24,12 +31,16 @@ import type { HostSettings } from '@chosen8/engine';
 import type { AnyGameEntry } from '@chosen8/games-registry';
 import type { Lobby } from '@chosen8/platform/lobby';
 import { LEASE_RENEW_MS, type RoomDirectory } from './directory.ts';
+import type { PendingStore } from './pending.ts';
 import type { MatchPersistence } from './persistence.ts';
 import type { RoomQueries } from './queries.ts';
-import { CLOSE_DONE, MatchRoom, type RoomDeps } from './room.ts';
+import { CLOSE_DONE, CLOSE_RESTARTING, MatchRoom, type RoomDeps } from './room.ts';
 
 /** How long a room whose match ended stays for late connections. */
 export const ENDED_ROOM_GRACE_MS = 60_000;
+
+/** How long a stop waits for the input a room is carrying out to finish its write. */
+const STOP_SETTLE_MS = 2_000;
 
 /** The longest delay a Node or Bun timer takes; a room's tick that comes early is harmless. */
 const MAX_TIMER_MS = 2_147_483_647;
@@ -38,6 +49,8 @@ export interface RoomManagerOptions {
   /** The registered entries (the registry's `games`; a test server adds a faster clock). */
   readonly entries: readonly AnyGameEntry[];
   readonly persistence: MatchPersistence;
+  /** The pending submissions of the rooms' matches (T038). */
+  readonly pending?: PendingStore | undefined;
   readonly queries: RoomQueries;
   readonly directory: RoomDirectory;
   /** Host settings for new matches; the engine's defaults when left out. */
@@ -64,6 +77,8 @@ export class RoomManager {
   readonly #rooms = new Map<string, MatchRoom>();
   readonly #pending = new Map<string, Promise<ObtainResult>>();
   readonly #graceTimers = new Set<ReturnType<typeof setTimeout>>();
+  /** When the lease of each room held here was last confirmed (taken or renewed). */
+  readonly #confirmed = new Map<string, number>();
   #renewTimer: ReturnType<typeof setInterval> | null = null;
   #stopped = false;
 
@@ -108,6 +123,7 @@ export class RoomManager {
       await this.#release(lobby.matchId);
       return created;
     }
+    this.#confirmed.set(lobby.matchId, this.#now());
     const room = this.#hold(entry, (deps) => new MatchRoom(deps, lobby));
     await this.#mirrorNode(lobby.matchId, this.nodeId);
     return { ok: true, room };
@@ -151,14 +167,31 @@ export class RoomManager {
     return [...this.#rooms.values()];
   }
 
-  /** Stops renewing, lets every room go and releases their leases. */
+  /**
+   * Stops renewing and lets every room go (T046): each stops taking inputs, its connections are
+   * closed with 1012 (the server is restarting: reconnect), the input it is carrying out finishes
+   * its write (for up to 2 seconds), and its lease is released, so the next process takes it over
+   * at once.
+   */
   async stop(): Promise<void> {
     this.#stopped = true;
     if (this.#renewTimer !== null) clearInterval(this.#renewTimer);
     this.#renewTimer = null;
     for (const timer of this.#graceTimers) clearTimeout(timer);
     this.#graceTimers.clear();
-    await Promise.all([...this.#rooms.entries()].map(([matchId, room]) => this.#drop(matchId, room)));
+    const rooms = [...this.#rooms.entries()];
+    for (const [matchId, room] of rooms) {
+      this.#rooms.delete(matchId);
+      room.dispose(CLOSE_RESTARTING);
+    }
+    await Promise.all(
+      rooms.map(async ([matchId, room]) => {
+        await settledWithin(room, STOP_SETTLE_MS);
+        this.#confirmed.delete(matchId);
+        await this.#release(matchId);
+        await this.#mirrorNode(matchId, null);
+      }),
+    );
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -182,6 +215,7 @@ export class RoomManager {
     const deps: RoomDeps = {
       entry,
       persistence: this.#options.persistence,
+      pending: this.#options.pending,
       now,
       setTimer: (at, fire) => {
         const timer = setTimeout(fire, Math.min(MAX_TIMER_MS, Math.max(0, at - now())));
@@ -214,6 +248,7 @@ export class RoomManager {
     }
     const leased = await directory.acquire(matchId);
     if (!leased.ok) return { ok: false, reason: 'elsewhere', node: leased.holder };
+    this.#confirmed.set(matchId, this.#now());
     try {
       const lobby = await queries.loadLobby(matchId, entry);
       if (lobby === null) {
@@ -258,10 +293,13 @@ export class RoomManager {
     void this.#drop(matchId, room);
   }
 
-  async #drop(matchId: string, room: MatchRoom, closeWith: number | null = null): Promise<void> {
+  async #drop(matchId: string, room: MatchRoom, closeWith: number | null = null, leaseLost = false): Promise<void> {
     if (this.#rooms.get(matchId) !== room) return;
     this.#rooms.delete(matchId);
+    this.#confirmed.delete(matchId);
     room.dispose(closeWith);
+    // A lost lease may be another node's now: it is not released and the mirror is not touched.
+    if (leaseLost) return;
     await this.#release(matchId);
     await this.#mirrorNode(matchId, null);
   }
@@ -284,13 +322,41 @@ export class RoomManager {
     }
   }
 
+  /**
+   * Renews every lease held here. A room whose lease is gone or another node's, or could not be
+   * confirmed for as long as a lease lives, is let go without writing (T048): `lease_lost` is
+   * logged once, its connections are closed with 1012, and the lease is not taken again here.
+   */
   async #renewAll(): Promise<void> {
-    for (const matchId of [...this.#rooms.keys()]) {
+    const { directory } = this.#options;
+    for (const [matchId, room] of [...this.#rooms.entries()]) {
+      let held: boolean;
       try {
-        if (!(await this.#options.directory.renew(matchId))) this.#log('error', 'lease_lost', matchId);
+        held = await directory.renew(matchId);
       } catch (error) {
         this.#log('warn', 'lease_renew_failed', matchId, { error: error instanceof Error ? error.name : 'unknown' });
+        const since = this.#confirmed.get(matchId) ?? 0;
+        if (this.#now() - since < directory.leaseTtlMs) continue;
+        held = false;
       }
+      if (this.#rooms.get(matchId) !== room) continue;
+      if (held) {
+        this.#confirmed.set(matchId, this.#now());
+        continue;
+      }
+      this.#log('error', 'lease_lost', matchId);
+      await this.#drop(matchId, room, CLOSE_RESTARTING, true);
     }
   }
+}
+
+/** Resolves when the room has carried out what it was doing, or after `ms`, whichever comes first. */
+function settledWithin(room: MatchRoom, ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    void room.settled().finally(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }

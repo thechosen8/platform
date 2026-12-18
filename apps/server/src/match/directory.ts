@@ -23,6 +23,8 @@ export type AcquireResult = { ok: true } | { ok: false; holder: string };
 
 export interface RoomDirectory {
   readonly nodeId: string;
+  /** How long a lease lives without renewal. */
+  readonly leaseTtlMs: number;
   /** Takes the lease of a match for this node, or renews it when this node holds it already. */
   acquire(matchId: string): Promise<AcquireResult>;
   /** Renews a lease this node holds: false when the lease is gone or another node holds it. */
@@ -41,6 +43,8 @@ export interface RoomDirectoryOptions {
   readonly nodeId: string;
   /** The site's public origin (the first of `ALLOWED_ORIGINS`), from which the socket address is made. */
   readonly webOrigin: string;
+  /** How long a lease lives without renewal; `LEASE_TTL_MS` unless a test server gives a shorter one. */
+  readonly leaseTtlMs?: number | undefined;
 }
 
 export function leaseKey(matchId: string): string {
@@ -90,18 +94,20 @@ export function socketOrigin(webOrigin: string): string {
 export function createRoomDirectory(options: RoomDirectoryOptions): RoomDirectory {
   const { redis, nodeId } = options;
   const origin = socketOrigin(options.webOrigin);
+  const ttl = options.leaseTtlMs ?? LEASE_TTL_MS;
 
   return {
     nodeId,
+    leaseTtlMs: ttl,
 
     async acquire(matchId) {
-      const answer = await redis.eval(ACQUIRE, 1, leaseKey(matchId), nodeId, LEASE_TTL_MS);
+      const answer = await redis.eval(ACQUIRE, 1, leaseKey(matchId), nodeId, ttl);
       if (answer === 1) return { ok: true };
       return { ok: false, holder: typeof answer === 'string' ? answer : String(answer) };
     },
 
     async renew(matchId) {
-      return (await redis.eval(RENEW, 1, leaseKey(matchId), nodeId, LEASE_TTL_MS)) === 1;
+      return (await redis.eval(RENEW, 1, leaseKey(matchId), nodeId, ttl)) === 1;
     },
 
     async release(matchId) {

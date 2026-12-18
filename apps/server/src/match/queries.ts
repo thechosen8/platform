@@ -48,6 +48,8 @@ export interface RoomQueries {
    * started match gives the lobby as it started (status `started`); an ended one gives null.
    */
   loadLobby(matchId: string, entry: AnyGameEntry): Promise<Lobby | null>;
+  /** Every match that is waiting, counting down or running, oldest first: what boot recovery looks at (T047). */
+  openMatchIds(): Promise<string[]>;
   /** Mirrors the lease in `matches.node_id`, for inspection (data-model.md). */
   setNode(matchId: string, nodeId: string | null): Promise<void>;
   /**
@@ -191,6 +193,11 @@ export function createRoomQueries(db: Database): RoomQueries {
         closesAt: changedAt + LOBBY_IDLE_MS,
         startedAt: row.startedAt?.getTime() ?? null,
       };
+    },
+
+    async openMatchIds() {
+      const rows = await db.select({ id: matches.id }).from(matches).where(inArray(matches.status, OPEN_ROOM)).orderBy(asc(matches.createdAt));
+      return rows.map((row) => row.id);
     },
 
     async setNode(matchId, nodeId) {

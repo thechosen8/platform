@@ -8,6 +8,12 @@ import type { ServerEnv } from './env.ts';
 import type { MatchPersistence } from './match/persistence.ts';
 
 const SHUTDOWN_TIMEOUT_MS = 5000;
+/** How long the boot recovery may hold the server back from listening (T047). */
+const RECOVERY_WAIT_MS = 3000;
+/** How long a shutdown waits for the match sockets to finish closing, so their 1012 reaches the clients. */
+const SOCKETS_CLOSE_WAIT_MS = 1000;
+/** A protocol ping unanswered this long ends a socket (the adapters' idle timeout, T037). */
+const SOCKET_IDLE_TIMEOUT_MS = 60_000;
 
 /** What a test server changes; the real server gives none of these. */
 export interface ServerOverrides {
@@ -17,6 +23,11 @@ export interface ServerOverrides {
   readonly hostSettings?: HostSettings;
   /** Wraps the persistence of matches, to watch the order of writes. */
   readonly wrapPersistence?: (persistence: MatchPersistence) => MatchPersistence;
+  /** A match socket silent this long is closed; 40 s otherwise. */
+  readonly livenessMs?: number;
+  /** How long a room lease lives and how often it is renewed; 15 s and 5 s otherwise. */
+  readonly leaseTtlMs?: number;
+  readonly leaseRenewMs?: number;
 }
 
 export async function startServer(env: ServerEnv, overrides: ServerOverrides = {}): Promise<void> {
@@ -24,7 +35,7 @@ export async function startServer(env: ServerEnv, overrides: ServerOverrides = {
     { createDatabase },
     { createAuth },
     { createMailerForEnvironment },
-    { createApp },
+    { createApp, openSockets },
     { createHealthChecker },
     { loadAdapter, resolveRuntime },
     { Redis },
@@ -38,6 +49,10 @@ export async function startServer(env: ServerEnv, overrides: ServerOverrides = {
     { RoomManager },
     { createDeletionHooks },
     { scheduleGuestExpiry },
+    { createPendingStore },
+    { recoverRooms },
+    { createSessionBus },
+    { CLOSE_RESTARTING },
   ] = await Promise.all([
     import('@chosen8/db/client'),
     import('@chosen8/platform/auth'),
@@ -56,10 +71,15 @@ export async function startServer(env: ServerEnv, overrides: ServerOverrides = {
     import('./match/manager.ts'),
     import('@chosen8/platform/privacy'),
     import('./jobs/guest-expiry.ts'),
+    import('./match/pending.ts'),
+    import('./match/recovery.ts'),
+    import('./match/session-bus.ts'),
+    import('./ws/match-gateway.ts'),
   ]);
   const runtime = resolveRuntime(env.SERVER_RUNTIME);
   // Every socket: frames over 16 KB close it with 1009, and permessage-deflate when the client offers it (004 R2).
-  const adapter = await loadAdapter(runtime, { maxPayloadBytes: MAX_FRAME_BYTES, perMessageDeflate: true });
+  // A socket that answers no protocol ping for 60 s is ended by the runtime (T037).
+  const adapter = await loadAdapter(runtime, { maxPayloadBytes: MAX_FRAME_BYTES, perMessageDeflate: true, idleTimeoutMs: SOCKET_IDLE_TIMEOUT_MS });
   const healthChecker = createHealthChecker({
     databaseUrl: env.DATABASE_URL,
     redisUrl: env.REDIS_URL,
@@ -122,11 +142,54 @@ export async function startServer(env: ServerEnv, overrides: ServerOverrides = {
   const basePersistence = createMatchPersistence(database);
   const persistence = overrides.wrapPersistence?.(basePersistence) ?? basePersistence;
   const queries = createRoomQueries(database.db);
-  const directory = createRoomDirectory({ redis: liveRedis, nodeId: env.NODE_ID, webOrigin });
+  const directory = createRoomDirectory({ redis: liveRedis, nodeId: env.NODE_ID, webOrigin, leaseTtlMs: overrides.leaseTtlMs });
   const tickets = createTicketStore({ redis: liveRedis });
+  const pending = createPendingStore({ redis: liveRedis });
   const entries = overrides.entries ?? games;
-  const manager = new RoomManager({ entries, persistence, queries, directory, hostSettings: overrides.hostSettings, log });
+  const manager = new RoomManager({
+    entries,
+    persistence,
+    pending,
+    queries,
+    directory,
+    hostSettings: overrides.hostSettings,
+    log,
+    renewEveryMs: overrides.leaseRenewMs,
+  });
   manager.start();
+  const open = openSockets({ queries }, log);
+  // Sessions ended on another node close this node's sockets of them (T048). The subscriber is a
+  // connection of its own, as Redis asks of one in subscriber mode.
+  // Its subscription waits for Redis while Redis is away (and ioredis subscribes again after every
+  // reconnect), so the server starts without it and the health check reports the outage.
+  const busRedis = new Redis(env.REDIS_URL, { connectTimeout: 2000, maxRetriesPerRequest: null });
+  busRedis.on('error', () => {});
+  const bus = createSessionBus({
+    nodeId: env.NODE_ID,
+    publisher: liveRedis,
+    subscriber: busRedis,
+    ended: (userId) => void open.sessionsEnded(userId),
+    log,
+  });
+  bus.start().catch((error: unknown) => {
+    log(JSON.stringify({ level: 'warn', msg: 'session_bus_failed', error: error instanceof Error ? error.name : 'unknown' }));
+  });
+
+  // Boot recovery (T047), before the server listens: the open matches whose lease is free. With
+  // storage or Redis away it would wait for them, so the server listens after `RECOVERY_WAIT_MS`
+  // whatever is left (the health check reports the outage) and the recovery goes on behind it; a
+  // match not taken up yet is taken up by its next `connect`, through the same `obtain`.
+  const recovery = recoverRooms({
+    openMatchIds: () => queries.openMatchIds(),
+    holder: (matchId) => directory.holder(matchId),
+    nodeId: env.NODE_ID,
+    obtain: (matchId) => manager.obtain(matchId),
+    log,
+  }).then(() => true);
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+  const finished = await Promise.race([recovery, new Promise<false>((resolve) => (waiting = setTimeout(() => resolve(false), RECOVERY_WAIT_MS)))]);
+  clearTimeout(waiting);
+  if (!finished) log(JSON.stringify({ level: 'warn', msg: 'recovery_continues', waitedMs: RECOVERY_WAIT_MS }));
 
   // What other features do before an identity is deleted (003 tasks T066): one registry for the
   // account's own deletion and for the guest expiry job.
@@ -146,6 +209,9 @@ export async function startServer(env: ServerEnv, overrides: ServerOverrides = {
       webOrigin,
       allowedOrigins: env.ALLOWED_ORIGINS,
       sockets: adapter,
+      open,
+      announceSessionsEnded: (userId) => bus.announce(userId),
+      livenessMs: overrides.livenessMs,
     },
     log,
   });
@@ -184,12 +250,12 @@ export async function startServer(env: ServerEnv, overrides: ServerOverrides = {
     }, SHUTDOWN_TIMEOUT_MS);
     timer.unref();
 
-    // The rooms let go of their leases first, while Redis is still there. Closing every connection
-    // with 1012 and handing the rooms over at once is T046's.
-    void manager
-      .stop()
-      .catch(() => undefined)
+    // T046: every match socket is closed with 1012 (the server is restarting: reconnect), the rooms
+    // finish the write they are on and release their leases while Redis is still there, so the next
+    // process takes them over at once; then the rest stops.
+    void Promise.all([manager.stop().catch(() => undefined), open.closeAll(CLOSE_RESTARTING, SOCKETS_CLOSE_WAIT_MS)])
       .then(() => {
+        bus.stop();
         limiterRedis.disconnect();
         liveRedis.disconnect();
         return Promise.all([handle.close(), healthChecker.close(), guestExpiry.stop().then(() => database.close())]);

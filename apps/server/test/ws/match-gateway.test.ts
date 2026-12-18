@@ -1,7 +1,7 @@
 import { MAX_FRAME_BYTES, ServerMessage, SUBPROTOCOL, TICKET_SUBPROTOCOL_PREFIX, type ServerMessage as Message } from '@chosen8/protocol';
 import { Hono } from 'hono';
 import type { WSContext, WSEvents } from 'hono/ws';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ObtainResult } from '../../src/match/manager.ts';
 import type { MatchRoom, JoinResult, RoomCommand, RoomConnection, RoomStatus } from '../../src/match/room.ts';
 import type { TicketHolder, TicketStore } from '../../src/match/tickets.ts';
@@ -10,6 +10,7 @@ import {
   BAD_FRAMES_PER_MINUTE,
   COMMANDS_PER_SECOND,
   GatewaySession,
+  LIVENESS_MS,
   MAX_BUFFERED_BYTES,
   MAX_SOCKETS_PER_MATCH,
   matchSocket,
@@ -70,9 +71,15 @@ class FakeRoom {
   async command(_conn: RoomConnection, msg: RoomCommand): Promise<void> {
     this.commands.push(msg);
   }
+
+  readonly resyncs: RoomConnection[] = [];
+
+  async resync(conn: RoomConnection): Promise<void> {
+    this.resyncs.push(conn);
+  }
 }
 
-function session(options: { chat?: ChatHandler; sessionLookup?: SessionLookup; holder?: TicketHolder } = {}) {
+function session(options: { chat?: ChatHandler; sessionLookup?: SessionLookup; holder?: TicketHolder; livenessMs?: number } = {}) {
   const socket = new FakeSocket();
   const room = new FakeRoom();
   const lines: string[] = [];
@@ -86,6 +93,7 @@ function session(options: { chat?: ChatHandler; sessionLookup?: SessionLookup; h
     log: (line) => lines.push(line),
     chat: options.chat,
     sessionLookup: options.sessionLookup,
+    livenessMs: options.livenessMs,
   });
   return {
     s,
@@ -571,5 +579,106 @@ describe('the upgrade (T022)', () => {
     expect(t.room.left).toHaveLength(1);
     expect(closed).toBeUndefined();
     expect(t.open.count(HOLDER.userId, HOLDER.matchId)).toBe(0);
+  });
+});
+
+describe('liveness (T037)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('closes a socket that has sent nothing for 40 s with 1008, and the room hears that it left', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    expect(LIVENESS_MS).toBe(40_000);
+    const t = session();
+    t.s.open();
+    await vi.advanceTimersByTimeAsync(0);
+    t.advance(39_999);
+    await vi.advanceTimersByTimeAsync(39_999);
+    expect(t.socket.closedWith).toBeNull();
+    t.advance(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.socket.closedWith).toBe(1008);
+    expect(t.room.left).toEqual([t.s]);
+    expect(t.lines.some((line) => line.includes('"silent"'))).toBe(true);
+  });
+
+  it('counts from the last frame: a ping, or any frame, keeps the socket open', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const t = session();
+    t.s.open();
+    for (let i = 0; i < 5; i += 1) {
+      t.advance(30_000);
+      await vi.advanceTimersByTimeAsync(30_000);
+      t.frame({ id: `p${i}`, t: 'ping', d: { t0: i } });
+    }
+    expect(t.socket.closedWith).toBeNull();
+    // A frame that is refused counts as a frame too: the client is there.
+    t.advance(30_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    t.frame('not json');
+    t.advance(30_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.socket.closedWith).toBeNull();
+    t.advance(10_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(t.socket.closedWith).toBe(1008);
+  });
+
+  it('takes a shorter limit from a test server, and stops counting once the socket has closed', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const t = session({ livenessMs: 1_000 });
+    t.s.open();
+    t.advance(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.socket.closedWith).toBe(1008);
+
+    const u = session();
+    u.s.open();
+    u.s.close(1000);
+    u.advance(LIVENESS_MS * 2);
+    await vi.advanceTimersByTimeAsync(LIVENESS_MS * 2);
+    expect(u.socket.closedWith).toBe(1000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('a graceful shutdown of the sockets (T046)', () => {
+  function sockets() {
+    const open = new OpenSockets({ lookup: async () => SESSION_ENDS, lookupMany: async () => new Map(), now: () => T0, log: () => {} });
+    const opened = (n: number) => {
+      const slot = open.reserve({ ...HOLDER, userId: `user-fixture-${n}` })!;
+      const socket = new FakeSocket();
+      const room = new FakeRoom();
+      const s = new GatewaySession({ id: `s${n}`, holder: { ...HOLDER, userId: `user-fixture-${n}` }, room, socket, now: () => T0, log: () => {} });
+      open.opened(slot, s);
+      return { slot, socket, s, room };
+    };
+    return { open, opened };
+  }
+
+  it('closes every socket with 1012 and resolves once they have all closed, or after the wait', async () => {
+    const { open, opened } = sockets();
+    const one = opened(1);
+    const two = opened(2);
+    let done = false;
+    const closing = open.closeAll(1012, 5_000).then(() => {
+      done = true;
+    });
+    expect([one.socket.closedWith, two.socket.closedWith]).toEqual([1012, 1012]);
+    expect([one.room.left, two.room.left]).toEqual([[one.s], [two.s]]);
+    open.release(one.slot);
+    await flush();
+    expect(done).toBe(false);
+    open.release(two.slot);
+    await closing;
+    expect(open.size).toBe(0);
+
+    // A socket that opens afterwards is closed at once; one that never closes is waited for no longer than said.
+    const late = opened(3);
+    expect(late.socket.closedWith).toBe(1012);
+    const started = Date.now();
+    await open.closeAll(1012, 30);
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });

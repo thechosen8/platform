@@ -73,15 +73,23 @@ describe('the room taken up from storage (T019)', () => {
     const b2 = h.conn('b2', 'u1', 'player-one');
     await room.join(a2);
     await room.join(b2);
-    // Nothing newer than two steps back reaches a spectator. The messages of steps 3 and 4 were the
-    // failed room's and are gone: spectators see step 2, then step 5 once step 7 has resolved
-    // (rebuilding the steps in between is recovery's, T047).
+    // Nothing newer than two steps back reaches a spectator. The steps 3 and 4 that the old room had
+    // not shown yet are rebuilt from storage and held again (T047): each comes out two steps after
+    // it, as it would have, with the view of its step and no events (they are not stored).
     for (const resolved of [5, 6, 7]) {
       await round(h, [a2, b2], room);
       expect(h.persistence.steps.at(-1)!.step).toBe(resolved);
       for (const msg of s.of('match.step')) expect(msg.d.step).toBeLessThanOrEqual(resolved - 2);
+      if (resolved === 5) {
+        const three = s.last('match.step')!;
+        expect(three.d).toMatchObject({ step: 3, events: [], timedOut: [] });
+        await room.command(s, { id: 'spectator-sync', t: 'sync', d: {} } as RoomCommand);
+        expect(s.last('match.sync')!.d).toMatchObject({ step: 3, view: three.d.view, mine: null });
+        // No hand of any seat is in what a spectator is shown.
+        expect((three.d.view as { hand: unknown }).hand).toBeNull();
+      }
     }
-    expect(s.of('match.step').map((msg) => msg.d.step)).toEqual([5]);
+    expect(s.of('match.step').map((msg) => msg.d.step)).toEqual([3, 4, 5]);
   });
 
   it('is made only for a started match, and a waiting room is never resumed', async () => {

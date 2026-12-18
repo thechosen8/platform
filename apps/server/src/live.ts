@@ -8,6 +8,7 @@ import type { RoomManager } from './match/manager.ts';
 import type { RoomQueries } from './match/queries.ts';
 import type { TicketStore } from './match/tickets.ts';
 import type { RuntimeAdapter } from './runtime/adapter.ts';
+import type { OpenSockets } from './ws/match-gateway.ts';
 
 export interface LiveOptions {
   readonly manager: RoomManager;
@@ -27,4 +28,10 @@ export interface LiveOptions {
   readonly sockets: Pick<RuntimeAdapter, 'upgradeWebSocket' | 'bufferedAmount'>;
   /** The server's time; `Date.now` unless a test gives another. */
   readonly now?: (() => number) | undefined;
+  /** This process's match sockets; made by the app when left out. The server's start keeps it, to close them on shutdown (T046). */
+  readonly open?: OpenSockets | undefined;
+  /** Tells the other nodes that sessions of an account ended (session-bus.ts, T048). */
+  readonly announceSessionsEnded?: ((userId: string) => void) | undefined;
+  /** A match socket silent this long is closed; 40 s unless a test server gives another. */
+  readonly livenessMs?: number | undefined;
 }

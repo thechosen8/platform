@@ -8,6 +8,7 @@ import type { CreateRoomResponse } from '@chosen8/protocol';
 import { Redis } from 'ioredis';
 import { expect } from 'vitest';
 import type { RuntimeName } from '../../src/runtime/adapter.ts';
+import type { SpawnedServer } from '../helpers/spawn-server.ts';
 import {
   freshAddress,
   OTHER_CLIENT_ORIGIN,
@@ -75,6 +76,18 @@ export interface LiveServer {
   connect(player: Player, matchId: string, via?: 'cookie' | 'bearer'): Promise<Response>;
   /** Everything the server process has written. */
   output(): string;
+  /** The server process now running (a restart replaces it). */
+  readonly process: SpawnedServer;
+  /**
+   * Kills the server process without asking (as a crash does) and starts it again on the same port,
+   * over the same database and Redis, with `env` over its settings (T045). Resolves once it answers
+   * and has logged the end of its boot recovery.
+   */
+  restart(env?: Record<string, string | undefined>): Promise<SpawnedServer>;
+  /** Starts the server again after its process stopped, on the same port, with `env` over its settings. */
+  startAgain(env?: Record<string, string | undefined>): Promise<SpawnedServer>;
+  /** Another server process over the same database and Redis, on a port of its own (another node). */
+  sibling(env: Record<string, string | undefined>): Promise<SpawnedServer>;
   stop(): Promise<void>;
 }
 
@@ -88,9 +101,11 @@ export async function startLiveServer(runtime: RuntimeName, options: LiveServerO
     TEST_TURN_MS: String(options.turnMs ?? 3000),
     TEST_BANK_MS: String(options.bankMs ?? 0),
     TEST_PERSIST_DELAY_MS: String(options.persistDelayMs ?? 0),
+    // The entry takes `SIGTERM` on its input, for a test on Windows that asks it to stop (T046).
+    TEST_SIGNAL_STDIN: '1',
     ...options.env,
   };
-  const accounts = await startAccountsServer(runtime, env, { entry: 'test/live/entry.ts' });
+  const accounts = await startAccountsServer(runtime, env, { entry: 'test/live/entry.ts', stdin: 'pipe' });
   const redisUrl = process.env['REDIS_URL'];
   if (redisUrl === undefined) throw new Error('REDIS_URL must be set for the live tests');
   const redis = new Redis(redisUrl, { maxRetriesPerRequest: 1 });
@@ -111,6 +126,17 @@ export async function startLiveServer(runtime: RuntimeName, options: LiveServerO
       headers: { 'content-type': 'application/json', origin: accounts.webOrigin, cookie: who.cookie, 'x-forwarded-for': who.address, ...headers },
       body: JSON.stringify({ gameId: 'refbid', options: SEALED, seatCount: 4, clockPreset: FAST, ...request }),
     });
+
+  // The server listens once its boot recovery is done, or after 3 s whatever is left (start.ts): a
+  // test that looks at what the recovery did waits for its line.
+  const recovered = async (child: SpawnedServer): Promise<SpawnedServer> => {
+    const deadline = Date.now() + 20_000;
+    while (!/"msg":"recovery_(done|failed)"/.test(child.getStdout())) {
+      if (Date.now() > deadline) throw new Error('the server did not finish its boot recovery');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return child;
+  };
 
   return {
     accounts,
@@ -136,6 +162,21 @@ export async function startLiveServer(runtime: RuntimeName, options: LiveServerO
             : { origin: OTHER_CLIENT_ORIGIN, authorization: `Bearer ${who.bearer}`, 'x-forwarded-for': who.address },
       }),
     output: () => accounts.output(),
+    get process() {
+      return accounts.server;
+    },
+    async restart(more = {}) {
+      await accounts.server.kill();
+      const next = await accounts.spawn(more, accounts.server.port, { stdin: 'pipe' });
+      accounts.use(next);
+      return recovered(next);
+    },
+    async startAgain(more = {}) {
+      const next = await accounts.spawn(more, accounts.server.port, { stdin: 'pipe' });
+      accounts.use(next);
+      return recovered(next);
+    },
+    sibling: async (more) => recovered(await accounts.spawn(more, undefined, { stdin: 'pipe' })),
     async stop() {
       redis.disconnect();
       await accounts.stop();

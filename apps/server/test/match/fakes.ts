@@ -6,6 +6,7 @@ import type { GameFault, GameTypes, HostSettings, LeaveRecord, MatchResult, Snap
 import { refbidV1, type AnyGameEntry } from '@chosen8/games-registry';
 import { createLobby, type Lobby } from '@chosen8/platform/lobby';
 import type { ServerMessage } from '@chosen8/protocol';
+import type { PendingStore, PendingSubmission } from '../../src/match/pending.ts';
 import { ServerOnly, type MatchPersistence, type StoredMatch } from '../../src/match/persistence.ts';
 import { MatchRoom, type RoomCommand, type RoomConnection, type RoomDeps } from '../../src/match/room.ts';
 
@@ -17,7 +18,20 @@ export type Event =
   | { k: 'send'; conn: string; msg: ServerMessage }
   | { k: 'close'; conn: string; code: number };
 
-export type WriteKind = 'createRoom' | 'saveLobby' | 'closeRoom' | 'start' | 'persistStep' | 'persistLeave' | 'snapshot' | 'finish' | 'abort' | 'load';
+export type WriteKind =
+  | 'createRoom'
+  | 'saveLobby'
+  | 'closeRoom'
+  | 'start'
+  | 'persistStep'
+  | 'persistLeave'
+  | 'snapshot'
+  | 'finish'
+  | 'abort'
+  | 'load'
+  | 'pendingPut'
+  | 'pendingResolved'
+  | 'pendingDrop';
 
 interface Gate {
   promise: Promise<void>;
@@ -201,6 +215,49 @@ export class FakePersistence implements MatchPersistence {
   }
 }
 
+/** The pending store in memory (T038): seat → entry, with the expiry of the last write. */
+export class FakePendingStore implements PendingStore {
+  readonly entries = new Map<number, PendingSubmission>();
+  expiresAt: number | null = null;
+  readonly calls: { what: 'put' | 'resolved' | 'list' | 'drop'; args: unknown[] }[] = [];
+  /** When set, every call fails. */
+  failing = false;
+  readonly #events: Event[];
+
+  constructor(events: Event[]) {
+    this.#events = events;
+  }
+
+  #enter(what: 'put' | 'resolved' | 'list' | 'drop', args: unknown[]): void {
+    this.calls.push({ what, args: clone(args) });
+    if (this.failing) throw new Error(`fake pending ${what} failure`);
+  }
+
+  async put(_matchId: string, submission: PendingSubmission, expiresAt: number): Promise<void> {
+    this.#enter('put', [submission, expiresAt]);
+    this.entries.set(submission.seat, clone(submission));
+    this.expiresAt = expiresAt;
+    this.#events.push({ k: 'write', what: 'pendingPut', step: submission.step, seat: submission.seat });
+  }
+
+  async resolved(_matchId: string, resolved: number): Promise<void> {
+    this.#enter('resolved', [resolved]);
+    for (const [seat, entry] of this.entries) if (entry.step < resolved) this.entries.delete(seat);
+    this.#events.push({ k: 'write', what: 'pendingResolved', step: resolved });
+  }
+
+  async list(): Promise<ServerOnly<PendingSubmission[]>> {
+    this.#enter('list', []);
+    return new ServerOnly([...this.entries.values()].sort((a, b) => a.at - b.at).map((entry) => clone(entry)));
+  }
+
+  async drop(): Promise<void> {
+    this.#enter('drop', []);
+    this.entries.clear();
+    this.#events.push({ k: 'write', what: 'pendingDrop' });
+  }
+}
+
 /** A connection that keeps what it was sent. */
 export class FakeConnection implements RoomConnection {
   readonly inbox: ServerMessage[] = [];
@@ -259,12 +316,15 @@ export interface HarnessOptions {
   newSeed?: () => string;
   /** Leaves `hostSettings` out of the room's deps, so the engine's defaults apply (a 5 s countdown). */
   engineDefaults?: boolean;
+  /** Gives the room a pending store (T038). */
+  pending?: boolean;
 }
 
 /** A room over the fakes, with u0 as its host on seat 0. */
 export function harness(options: HarnessOptions = {}) {
   const events: Event[] = [];
   const persistence = new FakePersistence(events);
+  const pending = options.pending === true ? new FakePendingStore(events) : undefined;
   const lines: string[] = [];
   let now = T0;
   let nextTimer = 0;
@@ -289,6 +349,7 @@ export function harness(options: HarnessOptions = {}) {
   const deps: RoomDeps = {
     entry,
     persistence,
+    ...(pending === undefined ? {} : { pending }),
     now: () => now,
     setTimer: (at, fire) => {
       const id = (nextTimer += 1);
@@ -314,6 +375,7 @@ export function harness(options: HarnessOptions = {}) {
   const h = {
     room,
     persistence,
+    pending,
     events,
     lines,
     deps,

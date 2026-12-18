@@ -19,6 +19,7 @@ const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 class FakeDirectory implements RoomDirectory {
   readonly nodeId = 'a';
+  readonly leaseTtlMs = 15_000;
   readonly leases = new Map<string, string>();
   renewals = 0;
   lost = false;
@@ -56,6 +57,7 @@ function fakeQueries(persistence: FakePersistence, counts: { basics: number }, n
     handleOf: () => Promise.reject(new Error('not used')),
     sessionEndsAt: () => Promise.reject(new Error('not used')),
     sessionsEndAt: () => Promise.reject(new Error('not used')),
+    openMatchIds: () => Promise.reject(new Error('not used')),
     async basics(matchId) {
       counts.basics += 1;
       await new Promise((resolve) => setImmediate(resolve));
@@ -89,7 +91,7 @@ function lobby(): Lobby {
 
 const managers: RoomManager[] = [];
 
-function setup(options: { endedGraceMs?: number; renewEveryMs?: number } = {}) {
+function setup(options: { endedGraceMs?: number; renewEveryMs?: number; now?: () => number } = {}) {
   const events: Event[] = [];
   const persistence = new FakePersistence(events);
   const directory = new FakeDirectory();
@@ -273,16 +275,93 @@ describe('the room manager (T019)', () => {
     expect([ea.closed, eb.closed, late.closed]).toEqual([1000, 1000, 1000]);
   });
 
-  it('renews the leases it holds, logs a lost one, and lets everything go when stopped', async () => {
+  it('renews the leases it holds; a lost lease lets the room go without writing, closing its connections with 1012 (T048)', async () => {
     const t = setup({ renewEveryMs: 10 });
-    await t.manager.create(lobby());
+    const { room, a, b } = await runningMatch(t);
     t.manager.start();
     await until(() => t.directory.renewals >= 2, 'renewals');
-    t.directory.lost = true;
-    await until(() => t.lines.some((line) => line.includes('"lease_lost"')), 'the lost lease logged');
-    await t.manager.stop();
-    expect(t.manager.list()).toEqual([]);
+    expect(t.manager.find(MATCH)).toBe(room);
+    const writes = t.persistence.calls.length;
+    // Another node holds the lease now.
+    t.directory.leases.set(MATCH, 'b');
+    await until(() => t.manager.list().length === 0, 'the room let go');
+    expect([a.closed, b.closed]).toEqual([1012, 1012]);
+    // Logged once: the room is gone, and nothing renews it again.
+    const renewals = t.directory.renewals;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(t.lines.filter((line) => line.includes('"lease_lost"'))).toHaveLength(1);
+    expect(t.directory.renewals).toBe(renewals);
+    // Nothing written, the other node's lease left alone, the mirror untouched.
+    expect(t.persistence.calls.length).toBe(writes);
+    expect(t.directory.leases.get(MATCH)).toBe('b');
+    expect(t.nodes.at(-1)).toBe('a');
+    // A command or a timer that comes late does nothing.
+    await room.command(a, { id: 'late', t: 'act', d: { step: 1, action: { bid: hand(a)[0] } } } as RoomCommand);
+    expect(t.persistence.calls.length).toBe(writes);
+    // The lease is not taken again here while the other node holds it.
+    expect(await t.manager.obtain(MATCH)).toEqual({ ok: false, reason: 'elsewhere', node: 'b' });
+  });
+
+  it('a lease that cannot be confirmed for as long as a lease lives counts as lost; a shorter outage does not', async () => {
+    // The manager's clock moves only when the test moves it, so a slow machine changes nothing.
+    let clock = 1_800_000_000_000;
+    const t = setup({ renewEveryMs: 10, now: () => clock });
+    const { room } = await runningMatch(t);
+    const directory = t.directory as FakeDirectory & { leaseTtlMs: number };
+    (directory as { leaseTtlMs: number }).leaseTtlMs = 120;
+    let failing = true;
+    const renew = directory.renew.bind(directory);
+    directory.renew = async (matchId) => {
+      if (failing) {
+        directory.renewals += 1;
+        throw new Error('redis away');
+      }
+      return renew(matchId);
+    };
+    t.manager.start();
+    clock += 100;
+    await until(() => directory.renewals >= 3, 'failed renewals');
+    expect(t.manager.find(MATCH)).toBe(room);
+    expect(t.lines.some((line) => line.includes('"lease_renew_failed"'))).toBe(true);
+    failing = false;
+    await until(() => directory.renewals >= 6, 'renewals again');
+    // Confirmed again: another 100 ms of failures is still shorter than a lease.
+    failing = true;
+    const before = directory.renewals;
+    clock += 100;
+    await until(() => directory.renewals >= before + 3, 'failed renewals again');
+    expect(t.manager.find(MATCH)).toBe(room);
+    clock += 30;
+    await until(() => t.manager.list().length === 0, 'the room let go');
+    expect(t.lines.filter((line) => line.includes('"lease_lost"'))).toHaveLength(1);
+    // A lease this node could not confirm is not released (it runs out by itself, or is already
+    // another node's), and the mirror is not touched.
+    expect(directory.leases.get(MATCH)).toBe('a');
+    expect(t.nodes.at(-1)).toBe('a');
+  });
+
+  it('a stop closes every connection with 1012, lets the write in progress finish, then releases the leases (T046)', async () => {
+    const t = setup({ renewEveryMs: 10 });
+    const { room, a, b } = await runningMatch(t);
+    t.manager.start();
+    // The second step's write is in progress when the stop comes.
+    const release = t.persistence.hold('persistStep');
+    await room.command(a, { id: 's-a', t: 'act', d: { step: 1, action: { bid: hand(a)[0] } } } as RoomCommand);
+    void room.command(b, { id: 's-b', t: 'act', d: { step: 1, action: { bid: hand(b)[0] } } } as RoomCommand);
+    await until(() => t.persistence.count('persistStep') === 2, 'the write started');
+    const stopped = t.manager.stop();
+    expect([a.closed, b.closed]).toEqual([1012, 1012]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The lease is held until the write is done.
+    expect(t.directory.leases.get(MATCH)).toBe('a');
+    release();
+    await stopped;
+    expect(t.persistence.steps.map((step) => step.step)).toEqual([1, 2]);
     expect(t.directory.leases.size).toBe(0);
+    expect(t.nodes.at(-1)).toBeNull();
+    expect(t.manager.list()).toEqual([]);
+    // Nothing after the stored step went out, and nothing is taken up any more.
+    expect(a.of('match.step').some((msg) => msg.d.step === 2)).toBe(false);
     expect(await t.manager.obtain(MATCH)).toEqual({ ok: false, reason: 'unavailable' });
     const renewals = t.directory.renewals;
     await new Promise((resolve) => setTimeout(resolve, 40));
