@@ -166,6 +166,34 @@ A player hears the game: short sound cues for what they do while planning, for w
 4. **Given** the device asks for reduced motion, **When** a playback runs, **Then** cues play without fast repeated loops.
 5. **Given** a headless browser or a browser that refuses audio, **When** a match is played, **Then** the game works and logs no error.
 
+### User Story 10 - A long match (Priority: P3)
+
+A table can be set up for a long match: more Tides, with Bells spaced so the balance targets still hold, for players who want a longer game. The 16-Tide match stays the standard, quick choice. Whoever sets up the table picks the length, and everyone sees it, with an estimated duration, before they join.
+
+**Why this priority**: A friend who played the demo found a match over too soon (feedback relayed by Mihailo, 2026-12-18). Against bots a Tide ends as soon as the player locks in, so 16 Tides can take a few minutes. A longer option answers that without taking quick matches away.
+
+**Independent Test**: Set up a long table in the demo and on the platform. The match runs the long preset's number of Tides and Bells, the Tide and Bell counters and the help text show the long preset's numbers, and the balance report for the preset meets FR-027's targets.
+
+**Acceptance Scenarios**:
+
+1. **Given** a table being set up, **When** the host picks "Long match", **Then** the lobby and the join screen show the length in Tides and an estimated duration, and the match plays that many Tides.
+2. **Given** a long match, **When** a Bell comes, **Then** it comes at the long preset's Tides, and the board, the scoreboard and the help text show those numbers (FR-018c).
+3. **Given** the long preset, **When** its 10,000-match balance run is read, **Then** it meets FR-027's targets, and the run is recorded in RULES.md's tuning record with its seed.
+
+### User Story 11 - A strategy look (Priority: P2)
+
+The game looks like a strategy game rather than a casual one. The board reads as a map of the sky: deeper colours, richer shard art, a denser scoreboard and calmer motion, while staying readable on a phone. The look follows a written art direction that Mihailo approves before the restyle starts.
+
+**Why this priority**: The same friend found the game looked like a casual game (2026-12-18). The look sets players' expectations before the first Tide, and it has to be settled before the beta (US8) shows the game to testers.
+
+**Independent Test**: Screenshots of the opening screen, planning, a busy playback, a Bell and the results, at 390, 768 and 1440 px wide, before and after the restyle, approved by Mihailo against the art direction. `demo:verify` and the target-size check still pass.
+
+**Acceptance Scenarios**:
+
+1. **Given** the approved art direction, **When** the restyle is done, **Then** the board, sigils, typography, scoreboard, playback and results follow it on every screen size.
+2. **Given** a phone at 390 px, **When** a player plans and watches a busy Tide, **Then** every control is still at least 44 px and every text still meets the contrast target, as before the restyle.
+3. **Given** the new look, **When** the originality review runs, **Then** every element is original to this game and the theme stays non-military (FR-035, FR-036).
+
 ### Edge Cases
 
 - Two guilds' orders produce a tie at the top on a third guild's shard: the result follows RULES.md and the battle explanation says why the shard did not change hands.
@@ -264,6 +292,16 @@ A player hears the game: short sound cues for what they do while planning, for w
 - **FR-044**: The opening theme and every cue MUST be original (FR-035): melody, harmony and titles stay clearly away from well-known film and game scores, checked by ear and recorded in games/conquest/ORIGINALITY.md.
 - **FR-045**: A browser that refuses or lacks audio MUST play the game normally with no error in the console.
 
+*Match length and look (User Stories 10 and 11; Mihailo's decisions of 2026-12-18, after a player's feedback)*
+
+- **FR-046**: Besides the standard 16-Tide match, the game MUST offer a long-match preset: a set of rules parameters (number of Tides and Tides per Bell, and any other number the tuning needs) chosen by whoever sets up the table. The standard match stays the default.
+- **FR-047**: The long preset MUST NOT be offered until a 10,000-match balance run of it meets FR-027's targets, recorded with its seed in RULES.md's tuning record (FR-024). It is published as its own rules version.
+- **FR-048**: The match length MUST be shown in Tides with an estimated duration in the lobby, on the join screen and in match history.
+- **FR-049**: A long match MUST be rated in the game's own rating, like a standard one. If the tuning shows the two lengths reward different play, the lead raises it with the owner before the preset is published.
+- **FR-050**: The game's look MUST follow a written art direction for a strategy game (palette, shard and sigil style, typography, density of information, motion), approved by Mihailo before the restyle starts.
+- **FR-051**: The restyle MUST keep every readability rule of this spec: 44 px targets on phones, text contrast at least WCAG AA, identity by sigil and name as well as colour (FR-016), and readable battle results (FR-017).
+- **FR-052**: Every element of the new look MUST be original to this game (FR-035), and the theme MUST stay non-military (FR-036).
+
 ### Key Entities
 
 - **Rules version**: a frozen, published version of the game's rules and tuning numbers, identified by a number; every match records which one it used.
@@ -290,6 +328,8 @@ A player hears the game: short sound cues for what they do while planning, for w
 - **SC-008**: Bots produce zero invalid orders across 10,000 simulated matches, and 99% of bot decisions take under 50 ms on the production server.
 - **SC-009**: Every finished beta match replays to its stored result.
 - **SC-010**: The originality review finds zero uses of another game's trademarks, terms, map or art in the game's texts, metadata and assets, and the trademark check report exists before public launch.
+- **SC-011**: The long-match preset meets every FR-027 target over 10,000 seeded matches, and a long match with people takes between 1.5 and 2.5 times as long as a standard one.
+- **SC-012**: Mihailo approves the restyled screens against the art direction, and the readability checks (target sizes, contrast, `demo:verify`) pass on the restyled game.
 
 ## Assumptions
 
@@ -302,5 +342,5 @@ A player hears the game: short sound cues for what they do while planning, for w
 - One pace (the planning time in RULES.md) and one rating pool for the game at launch.
 - RULES.md may keep changing as drafts until the game is published on the platform; only then does a draft become rules version 1 (FR-009).
 - The ladder bots stay measurement and reference tools unless the owner later decides to offer difficulty levels; that would be a separate decision with its own requirements (for example how a stronger bot in a rated match affects ratings).
-- The rule options that are off in the base game (the Tailwind, a heavier final Bell, more Tides per Bell) are not offered at launch. A casual mode that switches some of them on is an open question in RULES.md; if the owner adopts it, it gets its own rules parameters, its own balance report and its own rating treatment, decided then.
+- The rule options that are off in the base game (the Tailwind, a heavier final Bell, more Tides per Bell) are not offered at launch, except as part of the long-match preset if its tuning chooses them (FR-046, FR-047). A casual mode that switches some of them on is an open question in RULES.md; if the owner adopts it, it gets its own rules parameters, its own balance report and its own rating treatment, decided then.
 - The board's tablet and desktop layout and reading rule numbers from the match's parameters (FR-018b, FR-018c) come from the owner's first feedback and are being built in the interface round in progress on 2026-12-17.
