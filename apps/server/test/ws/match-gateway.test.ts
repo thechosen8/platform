@@ -546,6 +546,24 @@ describe('the upgrade (T022)', () => {
     expect(t.reads).toHaveLength(2);
   });
 
+  it('after the session bus was away, reads the session of every socket again in one query and closes those that ended (review of PR #51, finding 5)', async () => {
+    const gone = new Set<string>();
+    const OTHER = 'C'.repeat(43);
+    const t = upgradeApp({
+      gone,
+      redeem: async (ticket) => (ticket === GOOD ? HOLDER : { ...HOLDER, userId: 'user-fixture-2', sessionId: 'session-fixture-3' }),
+    });
+    for (const ticket of [GOOD, OTHER]) await t.ask(offer(SUBPROTOCOL, `${TICKET_SUBPROTOCOL_PREFIX}${ticket}`));
+    const [mine, theirs] = [fakeWs(), fakeWs()];
+    t.upgrades[0]!.events.onOpen!(new Event('open'), mine.ws);
+    t.upgrades[1]!.events.onOpen!(new Event('open'), theirs.ws);
+    // The other account signed out on another node while the bus was away: no message came.
+    gone.add('session-fixture-3');
+    await t.open.recheckSessions();
+    expect(t.reads).toEqual([['session-fixture-1', 'session-fixture-3']]);
+    expect([mine.state.closed, theirs.state.closed]).toEqual([undefined, 1008]);
+  });
+
   it('never logs a ticket', async () => {
     const t = upgradeApp();
     const other = 'C'.repeat(43);

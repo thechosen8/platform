@@ -36,7 +36,8 @@
 //   account's sessions with a socket again in one query and closes those of the sessions that are
 //   gone with 1008. A command that comes after the session's end, as it stood at `connect`, has the session
 //   read again first: still there, it goes on; gone or expired, the socket is closed with 1008.
-//   Sessions ended on another node reach this one through Redis (match/session-bus.ts, T048).
+//   Sessions ended on another node reach this one through Redis (match/session-bus.ts, T048);
+//   after the bus was away, every socket's session is read again (`recheckSessions`).
 
 import { MAX_FRAME_BYTES, readClientFrame, SUBPROTOCOL, TICKET_SUBPROTOCOL_PREFIX } from '@chosen8/protocol';
 import type { ClientMessage, ErrorInfo, ServerMessage, SocketErrorCode } from '@chosen8/protocol';
@@ -562,9 +563,22 @@ export class OpenSockets {
    * be read, the sockets are left to their own check at their next command.
    */
   async sessionsEnded(userId: string): Promise<void> {
+    await this.#recheck((slot) => slot.userId === userId);
+  }
+
+  /**
+   * Reads the session of every socket again, in one query, and closes those whose session has
+   * ended: after the session bus was away, when an ended-session message may have been lost
+   * (session-bus.ts; review of PR #51, finding 5).
+   */
+  async recheckSessions(): Promise<void> {
+    await this.#recheck(() => true);
+  }
+
+  async #recheck(which: (slot: Slot) => boolean): Promise<void> {
     const bySession = new Map<string, Slot[]>();
     for (const slot of this.#slots) {
-      if (slot.userId !== userId) continue;
+      if (!which(slot)) continue;
       const list = bySession.get(slot.sessionId) ?? [];
       list.push(slot);
       bySession.set(slot.sessionId, list);

@@ -6,8 +6,11 @@
 // The node whose route ended sessions closes its own sockets at once (`OpenSockets.sessionsEnded`)
 // and publishes the account's public id on one Redis channel; every other node, subscribed to it,
 // does the same for the sockets it holds. A message says nothing but the account and the node that
-// sent it, and a node ignores its own. When Redis cannot carry the message, each socket still checks
-// its session again at its first command after the session's end as it stood at `connect`.
+// sent it, and a node ignores its own. A message published while a node's subscriber was away is
+// lost to it, so each time the subscriber connects again (`ready`), the node reads the session of
+// every socket it holds again in one query and closes those whose session has ended (review of
+// PR #51, finding 5). Apart from that, a socket checks its session only at its first command after
+// the session's end as it stood at `connect`.
 
 /** The Redis channel of ended sessions. */
 export const SESSIONS_ENDED_CHANNEL = 'c8:sessions-ended';
@@ -20,7 +23,8 @@ export interface BusPublisher {
 /** What listening needs: an `ioredis` client in subscriber mode, of its own. */
 export interface BusSubscriber {
   subscribe(channel: string): Promise<unknown>;
-  on(event: 'message', listener: (channel: string, message: string) => void): unknown;
+  /** `message` gives the channel and the message; `ready`, after each connect, gives nothing. */
+  on(event: 'message' | 'ready', listener: (...args: string[]) => void): unknown;
   disconnect(): void;
 }
 
@@ -30,6 +34,8 @@ export interface SessionBusOptions {
   readonly subscriber: BusSubscriber;
   /** Closes this node's sockets of the account's sessions that have ended. */
   readonly ended: (userId: string) => void;
+  /** Reads the session of every socket this node holds again: messages may have been lost meanwhile. */
+  readonly recheck: () => void;
   readonly log: (line: string) => void;
 }
 
@@ -69,6 +75,15 @@ export function createSessionBus(options: SessionBusOptions): SessionBus {
     async start() {
       if (!listening) {
         listening = true;
+        // Also the first connect: with Redis away at boot, sockets may have opened before it.
+        subscriber.on('ready', () => {
+          try {
+            options.log(JSON.stringify({ level: 'info', msg: 'sessions_rechecked' }));
+            options.recheck();
+          } catch (error) {
+            warn('sessions_recheck_failed', error);
+          }
+        });
         subscriber.on('message', (channel, text) => {
           if (channel !== SESSIONS_ENDED_CHANNEL) return;
           const message = readBusMessage(text);

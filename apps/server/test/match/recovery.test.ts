@@ -64,7 +64,7 @@ describe('boot recovery (T047)', () => {
 });
 
 describe('ended sessions across nodes (T048)', () => {
-  function bus(nodeId: string, wire: { listeners: Array<(channel: string, message: string) => void>; published: string[] }, ended: string[]) {
+  function bus(nodeId: string, wire: { listeners: Array<(channel: string, message: string) => void>; published: string[]; ready?: Array<() => void> }, ended: string[], rechecks: string[] = []) {
     return createSessionBus({
       nodeId,
       publisher: {
@@ -79,12 +79,14 @@ describe('ended sessions across nodes (T048)', () => {
           expect(channel).toBe(SESSIONS_ENDED_CHANNEL);
           return 1;
         },
-        on(_event, listener) {
-          wire.listeners.push(listener);
+        on(event, listener) {
+          if (event === 'ready') (wire.ready ??= []).push(() => listener());
+          else wire.listeners.push((channel, message) => listener(channel, message));
         },
         disconnect() {},
       },
       ended: (userId) => ended.push(userId),
+      recheck: () => rechecks.push(nodeId),
       log: () => {},
     });
   }
@@ -111,6 +113,18 @@ describe('ended sessions across nodes (T048)', () => {
     expect(readBusMessage(JSON.stringify({ node: 'c', userId: 'x'.repeat(65) }))).toBeNull();
   });
 
+  it('each time its subscriber connects, the node reads every socket\'s session again (review of PR #51, finding 5)', async () => {
+    const wire = { listeners: [] as Array<(channel: string, message: string) => void>, published: [] as string[], ready: [] as Array<() => void> };
+    const rechecks: string[] = [];
+    const a = bus('a', wire, [], rechecks);
+    await a.start();
+    expect(wire.ready).toHaveLength(1);
+    // Redis comes back after an outage, twice.
+    wire.ready[0]!();
+    wire.ready[0]!();
+    expect(rechecks).toEqual(['a', 'a']);
+  });
+
   it('a publish that fails is logged and thrown nowhere', async () => {
     const lines: string[] = [];
     const failing = createSessionBus({
@@ -118,6 +132,7 @@ describe('ended sessions across nodes (T048)', () => {
       publisher: { publish: () => Promise.reject(new Error('redis away')) },
       subscriber: { subscribe: async () => 1, on: () => undefined, disconnect: () => {} },
       ended: () => {},
+      recheck: () => {},
       log: (line) => lines.push(line),
     });
     failing.announce('user-fixture-1');
@@ -129,16 +144,15 @@ describe('ended sessions across nodes (T048)', () => {
 describe('a stored pending entry (T038)', () => {
   it('is read only when every field has its form', () => {
     const good = JSON.stringify({ action: { bid: 3 }, cmdId: 'c-1', step: 4, at: 1_900_000_000_000 });
-    expect(readPending('2', good)).toEqual({ seat: 2, step: 4, cmdId: 'c-1', action: { bid: 3 }, at: 1_900_000_000_000 });
-    expect(readPending('8', good)).toBeNull();
-    expect(readPending('-1', good)).toBeNull();
-    expect(readPending('1.5', good)).toBeNull();
-    expect(readPending('1', 'not json')).toBeNull();
-    expect(readPending('1', JSON.stringify({ cmdId: 'c-1', step: 4, at: 1 }))).toBeNull();
-    expect(readPending('1', JSON.stringify({ action: null, cmdId: '', step: 4, at: 1 }))).toBeNull();
-    expect(readPending('1', JSON.stringify({ action: null, cmdId: 'c', step: -1, at: 1 }))).toBeNull();
-    expect(readPending('1', JSON.stringify({ action: null, cmdId: 'c', step: 1.5, at: 1 }))).toBeNull();
-    expect(readPending('1', JSON.stringify({ action: null, cmdId: 'c'.repeat(65), step: 1, at: 1 }))).toBeNull();
-    expect(readPending('1', JSON.stringify({ action: null, cmdId: 'c', step: 1, at: 1 }))).toMatchObject({ action: null });
+    expect(readPending('2:17', good)).toEqual({ order: 17, submission: { seat: 2, step: 4, cmdId: 'c-1', action: { bid: 3 }, at: 1_900_000_000_000 } });
+    // The field is `{seat}:{n}`; the count `#seq` and a field of another form are not entries.
+    for (const field of ['2', '#seq', '8:1', '-1:1', '1.5:1', '1:0', '1:-2', '1:01', '1:1.5', ' 1:1', '1:1 ']) expect(readPending(field, good), field).toBeNull();
+    expect(readPending('1:1', 'not json')).toBeNull();
+    expect(readPending('1:1', JSON.stringify({ cmdId: 'c-1', step: 4, at: 1 }))).toBeNull();
+    expect(readPending('1:1', JSON.stringify({ action: null, cmdId: '', step: 4, at: 1 }))).toBeNull();
+    expect(readPending('1:1', JSON.stringify({ action: null, cmdId: 'c', step: -1, at: 1 }))).toBeNull();
+    expect(readPending('1:1', JSON.stringify({ action: null, cmdId: 'c', step: 1.5, at: 1 }))).toBeNull();
+    expect(readPending('1:1', JSON.stringify({ action: null, cmdId: 'c'.repeat(65), step: 1, at: 1 }))).toBeNull();
+    expect(readPending('1:1', JSON.stringify({ action: null, cmdId: 'c', step: 1, at: 1 }))?.submission).toMatchObject({ action: null });
   });
 });

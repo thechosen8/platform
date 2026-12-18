@@ -8,6 +8,8 @@ import type { ServerEnv } from './env.ts';
 import type { MatchPersistence } from './match/persistence.ts';
 
 const SHUTDOWN_TIMEOUT_MS = 5000;
+/** How long a command of the live-play Redis connection may go unanswered before it fails. */
+const LIVE_COMMAND_TIMEOUT_MS = 2000;
 /** How long the boot recovery may hold the server back from listening (T047). */
 const RECOVERY_WAIT_MS = 3000;
 /** How long a shutdown waits for the match sockets to finish closing, so their 1012 reaches the clients. */
@@ -135,9 +137,11 @@ export async function startServer(env: ServerEnv, overrides: ServerOverrides = {
     allowSignUpNotice: async (email) => (await rateLimiter.take('signUpNotice', `email:${email}`)).allowed,
   });
 
-  // Live play (004): connect tickets and room leases share one connection, which, like the
-  // limiter's, fails a command at once while Redis is away (`connect` then answers 503).
-  const liveRedis = new Redis(env.REDIS_URL, { enableOfflineQueue: false, maxRetriesPerRequest: 0, connectTimeout: 2000 });
+  // Live play (004): connect tickets, room leases and the pending store share one connection,
+  // which, like the limiter's, fails a command at once while Redis is away (`connect` then answers
+  // 503), and fails one that has no answer within 2 s (a Redis that hangs; review of PR #51,
+  // finding 1).
+  const liveRedis = new Redis(env.REDIS_URL, { enableOfflineQueue: false, maxRetriesPerRequest: 0, connectTimeout: 2000, commandTimeout: LIVE_COMMAND_TIMEOUT_MS });
   liveRedis.on('error', () => {});
   const basePersistence = createMatchPersistence(database);
   const persistence = overrides.wrapPersistence?.(basePersistence) ?? basePersistence;
@@ -169,6 +173,7 @@ export async function startServer(env: ServerEnv, overrides: ServerOverrides = {
     publisher: liveRedis,
     subscriber: busRedis,
     ended: (userId) => void open.sessionsEnded(userId),
+    recheck: () => void open.recheckSessions(),
     log,
   });
   bus.start().catch((error: unknown) => {

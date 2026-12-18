@@ -44,6 +44,9 @@ import type { Lobby, LobbyClosed, LobbyInput } from '@chosen8/platform/lobby';
 import type { ClientMessage, ErrorInfo, MatchEnd, ServerMessage, SocketErrorCode, You } from '@chosen8/protocol';
 import { carryOutBot, type RunBotEffect } from './bots.ts';
 import { PENDING_GRACE_MS, type PendingStore, type PendingSubmission } from './pending.ts';
+
+/** How long the room waits for the pending store before it goes on without it (review of PR #51, finding 1). */
+export const PENDING_WAIT_MS = 1000;
 import type { MatchPersistence, StoredMatch } from './persistence.ts';
 import { SpectatorFeed, type SpectatorPicture } from './spectators.ts';
 
@@ -802,7 +805,10 @@ export class MatchRoom {
    * accepted (research R4; FR-022), or once the first decision opens when the match counts down
    * again (`#refeedOnOpen`). The host checks each as it would a player's: an entry for
    * another decision is refused (`STALE_STEP`) and changes nothing. Its replies go to nobody; the
-   * host remembers them, so a client that sends one again gets its first answer.
+   * host remembers them, so a client that sends one again gets its first answer. A store that does
+   * not answer within `PENDING_WAIT_MS` is given up on, as one that fails: the clients send their
+   * moves again. Afterwards the key lives until the reopened decision's deadline plus the grace
+   * (review of PR #51, finding 6), so a second restart still finds the entries.
    */
   async #refeed(): Promise<void> {
     const pending = this.#deps.pending;
@@ -811,13 +817,19 @@ export class MatchRoom {
       this.#refeedOnOpen = true;
       return;
     }
-    let entries: readonly PendingSubmission[];
-    try {
-      entries = (await pending.list(this.matchId)).reveal();
-    } catch (error) {
-      this.#log('warn', 'pending_read_failed', errorFields(error));
+    const read: { entries: readonly PendingSubmission[] | null } = { entries: null };
+    const reading = pending.list(this.matchId).then(
+      (listed) => {
+        read.entries = listed.reveal();
+      },
+      (error: unknown) => this.#log('warn', 'pending_read_failed', errorFields(error)),
+    );
+    if (!(await this.#within(reading, PENDING_WAIT_MS))) {
+      this.#log('warn', 'pending_read_failed', { reason: 'slow', waitedMs: PENDING_WAIT_MS });
       return;
     }
+    const entries = read.entries;
+    if (entries === null || this.#status !== 'live') return;
     let fed = 0;
     for (const entry of entries) {
       if (this.#status !== 'live') break;
@@ -828,7 +840,34 @@ export class MatchRoom {
       this.#kept.add(`${entry.seat}:${entry.cmdId}`);
       fed += 1;
     }
-    if (entries.length > 0) this.#log('info', 'pending_refed', { count: fed, step: this.#resolved });
+    if (entries.length === 0) return;
+    this.#log('info', 'pending_refed', { count: fed, step: this.#resolved });
+    const decision = this.#h === null || this.#status !== 'live' ? null : hostSync(this.#h, this.#def, 'spectator').decision;
+    if (decision !== null) {
+      const dueAt = Math.max(this.#now(), ...decision.clocks.map((clock) => clock.dueAt));
+      this.#pendingInBackground('extend', (store) => store.extend(this.matchId, dueAt + PENDING_GRACE_MS));
+    }
+  }
+
+  /**
+   * Waits for `work` (which never rejects) for at most `ms` on the room's clock: true when it
+   * settled in time. Work that is late goes on by itself; nothing waits for it any more.
+   */
+  #within(work: Promise<unknown>, ms: number): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      let done = false;
+      const cancel = this.#deps.setTimer(this.#now() + ms, () => {
+        if (done) return;
+        done = true;
+        resolve(false);
+      });
+      void work.then(() => {
+        if (done) return;
+        done = true;
+        cancel();
+        resolve(true);
+      });
+    });
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -902,6 +941,8 @@ export class MatchRoom {
       switch (effect.t) {
         case 'persistStep':
           await this.#write('persistStep', () => persistence.persistStep(this.matchId, effect.record, deadline));
+          // Let go while the step was being written (a lost lease, a stop): nothing more, not even the store's clean-up.
+          if (this.#disposed) return;
           this.#resolved = effect.record.step;
           this.#kept.clear();
           this.#pendingInBackground('resolved', (pending) => pending.resolved(this.matchId, effect.record.step));
@@ -963,12 +1004,13 @@ export class MatchRoom {
 
   /**
    * An accepted submission to the open decision is kept in the pending store before it is
-   * acknowledged (T038), replacing the seat's earlier one, also the one that completes the decision:
+   * acknowledged (T038), after the seat's earlier revisions, also the one that completes the decision:
    * should the step's write fail, the rebuilt host gets it back. Not kept: a refused one, one whose
    * decision was not the open one, and a command id the host
-   * answers from memory (it would put back what a later revision replaced). The key lives until the decision's latest deadline plus 10
-   * minutes. A store that cannot be written is logged and the match goes on: the client sends the
-   * submission again after a restart (contracts/realtime-protocol.md, section 7).
+   * answers from memory (it would come after a later revision). The key lives until the decision's
+   * latest deadline plus 10 minutes. A store that cannot be written, or does not answer within
+   * `PENDING_WAIT_MS`, is logged and the match goes on: the client sends the submission again after a
+   * restart (contracts/realtime-protocol.md, section 7).
    */
   async #keepPending(turn: Turn, reply: Reply): Promise<void> {
     const pending = this.#deps.pending;
@@ -980,11 +1022,20 @@ export class MatchRoom {
     if (decision === null || decision.step !== input.step) return;
     const dueAt = Math.max(input.now, ...decision.clocks.map((clock) => clock.dueAt));
     this.#kept.add(key);
+    const fields = { step: input.step, seat: input.seat };
+    let write: Promise<void>;
     try {
-      await pending.put(this.matchId, { seat: input.seat, step: input.step, cmdId: input.cmdId, action: input.action, at: input.now }, dueAt + PENDING_GRACE_MS);
+      write = pending.put(this.matchId, { seat: input.seat, step: input.step, cmdId: input.cmdId, action: input.action, at: input.now }, dueAt + PENDING_GRACE_MS);
     } catch (error) {
-      this.#log('warn', 'pending_write_failed', { step: input.step, seat: input.seat, ...errorFields(error) });
+      write = Promise.reject(error);
     }
+    const settled = write.then(
+      () => undefined,
+      (error: unknown) => this.#log('warn', 'pending_write_failed', { ...fields, ...errorFields(error) }),
+    );
+    // A Redis that hangs must not hold the room (review of PR #51, finding 1): the `ack` goes out
+    // after `PENDING_WAIT_MS` whatever, as after a failed write.
+    if (!(await this.#within(settled, PENDING_WAIT_MS))) this.#log('warn', 'pending_write_failed', { ...fields, reason: 'slow', waitedMs: PENDING_WAIT_MS });
   }
 
   /** A write of the pending store that nothing waits for; one that fails is logged. */

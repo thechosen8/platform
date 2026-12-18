@@ -31,6 +31,7 @@ export type WriteKind =
   | 'load'
   | 'pendingPut'
   | 'pendingResolved'
+  | 'pendingExtend'
   | 'pendingDrop';
 
 interface Gate {
@@ -215,45 +216,74 @@ export class FakePersistence implements MatchPersistence {
   }
 }
 
-/** The pending store in memory (T038): seat → entry, with the expiry of the last write. */
+/** The pending store in memory (T038): every entry in the order accepted, with the expiry of the last write. */
 export class FakePendingStore implements PendingStore {
-  readonly entries = new Map<number, PendingSubmission>();
+  /** Every kept entry, in the order accepted (every revision of a seat, like the real store). */
+  readonly entries: PendingSubmission[] = [];
   expiresAt: number | null = null;
-  readonly calls: { what: 'put' | 'resolved' | 'list' | 'drop'; args: unknown[] }[] = [];
+  readonly calls: { what: 'put' | 'extend' | 'resolved' | 'list' | 'drop'; args: unknown[] }[] = [];
   /** When set, every call fails. */
   failing = false;
+  /** When set, every call is taken and never answered (a Redis that hangs). */
+  hanging = false;
   readonly #events: Event[];
+  #gate: Promise<void> | null = null;
 
   constructor(events: Event[]) {
     this.#events = events;
   }
 
-  #enter(what: 'put' | 'resolved' | 'list' | 'drop', args: unknown[]): void {
+  /** The newest entry of a seat. */
+  of(seat: number): PendingSubmission | undefined {
+    return this.entries.filter((entry) => entry.seat === seat).at(-1);
+  }
+
+  /** Puts wait, from now, until the returned function is called. */
+  hold(): () => void {
+    let open!: () => void;
+    this.#gate = new Promise<void>((resolve) => (open = resolve));
+    return () => {
+      this.#gate = null;
+      open();
+    };
+  }
+
+  async #enter(what: 'put' | 'extend' | 'resolved' | 'list' | 'drop', args: unknown[]): Promise<void> {
     this.calls.push({ what, args: clone(args) });
     if (this.failing) throw new Error(`fake pending ${what} failure`);
+    if (this.hanging) await new Promise<never>(() => {});
   }
 
   async put(_matchId: string, submission: PendingSubmission, expiresAt: number): Promise<void> {
-    this.#enter('put', [submission, expiresAt]);
-    this.entries.set(submission.seat, clone(submission));
+    const gate = this.#gate;
+    await this.#enter('put', [submission, expiresAt]);
+    if (gate !== null) await gate;
+    this.entries.push(clone(submission));
     this.expiresAt = expiresAt;
     this.#events.push({ k: 'write', what: 'pendingPut', step: submission.step, seat: submission.seat });
   }
 
+  async extend(_matchId: string, expiresAt: number): Promise<void> {
+    await this.#enter('extend', [expiresAt]);
+    if (this.entries.length > 0) this.expiresAt = expiresAt;
+    this.#events.push({ k: 'write', what: 'pendingExtend' });
+  }
+
   async resolved(_matchId: string, resolved: number): Promise<void> {
-    this.#enter('resolved', [resolved]);
-    for (const [seat, entry] of this.entries) if (entry.step < resolved) this.entries.delete(seat);
+    await this.#enter('resolved', [resolved]);
+    const kept = this.entries.filter((entry) => entry.step >= resolved);
+    this.entries.splice(0, this.entries.length, ...kept);
     this.#events.push({ k: 'write', what: 'pendingResolved', step: resolved });
   }
 
   async list(): Promise<ServerOnly<PendingSubmission[]>> {
-    this.#enter('list', []);
-    return new ServerOnly([...this.entries.values()].sort((a, b) => a.at - b.at).map((entry) => clone(entry)));
+    await this.#enter('list', []);
+    return new ServerOnly(this.entries.map((entry) => clone(entry)));
   }
 
   async drop(): Promise<void> {
-    this.#enter('drop', []);
-    this.entries.clear();
+    await this.#enter('drop', []);
+    this.entries.splice(0);
     this.#events.push({ k: 'write', what: 'pendingDrop' });
   }
 }

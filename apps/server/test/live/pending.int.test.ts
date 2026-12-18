@@ -61,7 +61,7 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('the pending store on %s
     const probe = 'pending-probe-5c1e';
     expect((await a.request('act', { step: 0, action: { bid } }, probe)).t).toBe('ack');
     const kept = await server.redis.hgetall(`m:${matchId}:pending`);
-    expect(kept['0']).toContain(probe);
+    expect(Object.entries(kept).filter(([field]) => field.startsWith('0:')).map(([, text]) => text).join('\n')).toContain(probe);
 
     // Every route, as each of them, with the move kept.
     const players: Player[] = [a.player, b.player, watcherPlayer];

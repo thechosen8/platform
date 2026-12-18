@@ -5,9 +5,10 @@ import type { ServerMessage } from '@chosen8/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AcquireResult, RoomDirectory } from '../../src/match/directory.ts';
 import { RoomManager } from '../../src/match/manager.ts';
+import type { PendingStore } from '../../src/match/pending.ts';
 import type { RoomQueries } from '../../src/match/queries.ts';
 import type { MatchRoom, RoomCommand } from '../../src/match/room.ts';
-import { FakeConnection, FakePersistence, T0, type Event } from './fakes.ts';
+import { FakeConnection, FakePendingStore, FakePersistence, T0, type Event } from './fakes.ts';
 
 // T019: the rooms a process holds, over fake storage, a fake lease directory and real timers.
 // Identities and handles are made up.
@@ -91,7 +92,7 @@ function lobby(): Lobby {
 
 const managers: RoomManager[] = [];
 
-function setup(options: { endedGraceMs?: number; renewEveryMs?: number; now?: () => number } = {}) {
+function setup(options: { endedGraceMs?: number; renewEveryMs?: number; now?: () => number; pending?: PendingStore } = {}) {
   const events: Event[] = [];
   const persistence = new FakePersistence(events);
   const directory = new FakeDirectory();
@@ -302,8 +303,9 @@ describe('the room manager (T019)', () => {
     expect(await t.manager.obtain(MATCH)).toEqual({ ok: false, reason: 'elsewhere', node: 'b' });
   });
 
-  it('a lease that cannot be confirmed for as long as a lease lives counts as lost; a shorter outage does not', async () => {
+  it('a lease not confirmed for its time to live less one interval and a margin counts as lost; a shorter outage does not', async () => {
     // The manager's clock moves only when the test moves it, so a slow machine changes nothing.
+    // Time to live 120 ms, renewed every 10 ms: let go after 120 − 10 − 10 = 100 ms unconfirmed.
     let clock = 1_800_000_000_000;
     const t = setup({ renewEveryMs: 10, now: () => clock });
     const { room } = await runningMatch(t);
@@ -319,19 +321,19 @@ describe('the room manager (T019)', () => {
       return renew(matchId);
     };
     t.manager.start();
-    clock += 100;
+    clock += 90;
     await until(() => directory.renewals >= 3, 'failed renewals');
     expect(t.manager.find(MATCH)).toBe(room);
     expect(t.lines.some((line) => line.includes('"lease_renew_failed"'))).toBe(true);
     failing = false;
     await until(() => directory.renewals >= 6, 'renewals again');
-    // Confirmed again: another 100 ms of failures is still shorter than a lease.
+    // Confirmed again: another 90 ms of failures is still short of the limit.
     failing = true;
     const before = directory.renewals;
-    clock += 100;
+    clock += 90;
     await until(() => directory.renewals >= before + 3, 'failed renewals again');
     expect(t.manager.find(MATCH)).toBe(room);
-    clock += 30;
+    clock += 10;
     await until(() => t.manager.list().length === 0, 'the room let go');
     expect(t.lines.filter((line) => line.includes('"lease_lost"'))).toHaveLength(1);
     // A lease this node could not confirm is not released (it runs out by itself, or is already
@@ -339,6 +341,154 @@ describe('the room manager (T019)', () => {
     expect(directory.leases.get(MATCH)).toBe('a');
     expect(t.nodes.at(-1)).toBe('a');
   });
+
+  it('a renewal that hangs gets no second one beside it, and its lease is let go once unconfirmed too long (review of PR #51, finding 1)', async () => {
+    let clock = 1_800_000_000_000;
+    const t = setup({ renewEveryMs: 10, now: () => clock });
+    const { room, a } = await runningMatch(t);
+    const directory = t.directory as FakeDirectory & { leaseTtlMs: number };
+    (directory as { leaseTtlMs: number }).leaseTtlMs = 120;
+    let sent = 0;
+    directory.renew = () => {
+      sent += 1;
+      return new Promise<boolean>(() => {});
+    };
+    t.manager.start();
+    await until(() => t.lines.filter((line) => line.includes('"lease_renew_slow"')).length >= 3, 'rounds with the renewal unanswered');
+    expect(sent).toBe(1);
+    expect(t.manager.find(MATCH)).toBe(room);
+    clock += 100;
+    await until(() => t.manager.list().length === 0, 'the room let go');
+    expect(a.closed).toBe(1012);
+    expect(t.lines.filter((line) => line.includes('"lease_lost"'))).toHaveLength(1);
+    expect(sent).toBe(1);
+  });
+
+  it('a renewal counts from when it was sent, not from when its answer came (review of PR #51, finding 3)', async () => {
+    let clock = 1_800_000_000_000;
+    const t = setup({ renewEveryMs: 10, now: () => clock });
+    const { room } = await runningMatch(t);
+    const directory = t.directory as FakeDirectory & { leaseTtlMs: number };
+    (directory as { leaseTtlMs: number }).leaseTtlMs = 120;
+    let answer: ((held: boolean) => void) | null = null;
+    let failing = false;
+    directory.renew = () => {
+      if (failing) return Promise.reject(new Error('redis away'));
+      return new Promise<boolean>((resolve) => (answer = resolve));
+    };
+    t.manager.start();
+    await until(() => answer !== null, 'a renewal sent');
+    // The answer comes 90 ms after the renewal was sent; then renewals fail.
+    clock += 90;
+    failing = true;
+    answer!(true);
+    // 10 ms later the lease has been unconfirmed 100 ms since the renewal was sent: let go.
+    clock += 10;
+    await until(() => t.manager.list().length === 0, 'the room let go');
+    expect(t.manager.find(MATCH)).toBeUndefined();
+    void room;
+  });
+
+  it('a lost lease while a step is being written: once the write is done the room writes and sends nothing more (review of PR #51, finding 8)', async () => {
+    const events: Event[] = [];
+    const pending = new FakePendingStore(events);
+    const t = setup({ renewEveryMs: 10, pending });
+    const { room, a, b } = await runningMatch(t);
+    const release = t.persistence.hold('persistStep');
+    await t.command(room, a, 'act', { step: 1, action: { bid: hand(a)[0] } });
+    void room.command(b, { id: 'held', t: 'act', d: { step: 1, action: { bid: hand(b)[0] } } } as RoomCommand);
+    await until(() => t.persistence.count('persistStep') === 2, 'the write started');
+    t.manager.start();
+    t.directory.leases.set(MATCH, 'b');
+    await until(() => t.manager.list().length === 0, 'the room let go');
+    expect([a.closed, b.closed]).toEqual([1012, 1012]);
+    const calls = t.persistence.calls.length;
+    const sent = t.events.filter((event) => event.k === 'send').length;
+    const storeCalls = pending.calls.length;
+    release();
+    await room.settled();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(t.persistence.calls.length).toBe(calls);
+    expect(t.events.filter((event) => event.k === 'send').length).toBe(sent);
+    expect(pending.calls.length).toBe(storeCalls);
+    expect(t.directory.leases.get(MATCH)).toBe('b');
+  });
+
+  it('a stop while the last leave is being written: the match end is not stored after it (review of PR #51, finding 8)', async () => {
+    const t = setup();
+    const { room, a, b } = await runningMatch(t);
+    await t.command(room, a, 'resign');
+    const release = t.persistence.hold('persistLeave');
+    void room.command(b, { id: 'last', t: 'resign', d: {} } as RoomCommand);
+    await until(() => t.persistence.count('persistLeave') === 2, 'the leave being written');
+    const stopped = t.manager.stop();
+    expect([a.closed, b.closed]).toEqual([1012, 1012]);
+    const sent = t.events.filter((event) => event.k === 'send').length;
+    release();
+    await stopped;
+    expect(t.persistence.count('finish')).toBe(0);
+    expect(t.events.filter((event) => event.k === 'send').length).toBe(sent);
+    expect(t.directory.leases.size).toBe(0);
+  });
+
+  it('a stop waits for a take-up in progress and lets go of what it took; nothing is made or taken up after it (review of PR #51, finding 4)', async () => {
+    const t = setup();
+    const { room, a, b } = await runningMatch(t);
+    // The room fails and is dropped; a connection takes it up again from storage, slowly.
+    t.persistence.failNext('persistStep');
+    t.persistence.failNext('load');
+    for (const conn of [a, b]) await t.command(room, conn, 'act', { step: 1, action: { bid: hand(conn)[0] } });
+    await until(() => !t.directory.leases.has(MATCH), 'the failed room let go');
+    const release = t.persistence.hold('load');
+    const loads = t.persistence.count('load');
+    const taking = t.manager.obtain(MATCH);
+    await until(() => t.persistence.count('load') === loads + 1, 'the take-up reading storage');
+    expect(t.directory.leases.get(MATCH)).toBe('a');
+    const mirrored = t.nodes.length;
+    const stopped = t.manager.stop();
+    release();
+    await stopped;
+    // The stop waited for it: by the time it is done the room is let go and its lease released.
+    expect(t.manager.list()).toEqual([]);
+    expect(t.directory.leases.size).toBe(0);
+    expect(t.nodes.at(-1)).toBeNull();
+    // Never shown as this node's after the stop, and not reported as taken up.
+    expect(t.nodes.slice(mirrored)).not.toContain('a');
+    expect(await taking).toEqual({ ok: false, reason: 'unavailable' });
+    expect(t.lines.filter((line) => line.includes('"room_taken_up"'))).toEqual([]);
+    // After the stop: nothing is taken up, and nothing is made; not even a lease is asked for.
+    let asked = 0;
+    const acquire = t.directory.acquire.bind(t.directory);
+    t.directory.acquire = (matchId) => {
+      asked += 1;
+      return acquire(matchId);
+    };
+    expect(await t.manager.obtain(MATCH)).toEqual({ ok: false, reason: 'unavailable' });
+    await expect(t.manager.create({ ...lobby(), matchId: 'another-match', code: 'MGTST2' })).rejects.toThrow('stopped');
+    expect(asked).toBe(0);
+    expect(t.directory.leases.size).toBe(0);
+  });
+
+  it('a take-up still in progress when the stop has stopped waiting lets go of its room itself', async () => {
+    const t = setup();
+    t.persistence.lobby = lobby();
+    t.persistence.status = 'running';
+    // A waiting room's rows are read through the queries; hold the lease answer instead.
+    const acquire = t.directory.acquire.bind(t.directory);
+    let answer: (() => void) | null = null;
+    t.directory.acquire = async (matchId) => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return acquire(matchId);
+    };
+    t.persistence.status = 'waiting';
+    const taking = t.manager.obtain(MATCH);
+    await until(() => answer !== null, 'the take-up asking for the lease');
+    await t.manager.stop();
+    answer!();
+    expect(await taking).toEqual({ ok: false, reason: 'unavailable' });
+    expect(t.manager.list()).toEqual([]);
+    expect(t.directory.leases.size).toBe(0);
+  }, 10_000);
 
   it('a stop closes every connection with 1012, lets the write in progress finish, then releases the leases (T046)', async () => {
     const t = setup({ renewEveryMs: 10 });

@@ -93,8 +93,9 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('restart on %s (T045, T0
     const bid = await act(a, 1);
     // The pending store has it (T038), as the data model gives it.
     const kept = await server.redis.hgetall(`m:${matchId}:pending`);
-    expect(Object.keys(kept)).toEqual(['0']);
-    expect(JSON.parse(kept['0']!)).toMatchObject({ step: 1, action: { bid } });
+    const atStep1 = Object.entries(kept).filter(([field, text]) => field !== '#seq' && (JSON.parse(text) as { step: number }).step === 1);
+    expect(atStep1.map(([field]) => field.split(':')[0])).toEqual(['0']);
+    expect(JSON.parse(atStep1[0]![1])).toMatchObject({ step: 1, action: { bid } });
     expect(await server.redis.pttl(`m:${matchId}:pending`)).toBeGreaterThan(9 * 60_000);
 
     const players = table.seats.map((client) => ReconnectingPlayer.adopt(server, client, matchId));
@@ -116,6 +117,9 @@ describe.skipIf(skipLiveTests).each(selectedRuntimes())('restart on %s (T045, T0
     }
     expect(syncs[0]!.d.mine).toEqual({ bid });
     expect(syncs[1]!.d.mine).toBeNull();
+    // The kept move outlives the reopened decision by the grace, so a second restart finds it too.
+    const dueAt = Math.max(...syncs[0]!.d.decision!.clocks.map((clock) => clock.dueAt));
+    await waitFor(() => server.redis.pttl(`m:${matchId}:pending`), (ttl) => Date.now() + ttl >= dueAt + 10 * 60_000 - 2000, 'the expiry moved to the new deadline');
     // Nothing had to be sent again: the server kept it.
     expect(players.flatMap((player) => player.resent)).toEqual([]);
 
