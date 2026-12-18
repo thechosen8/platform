@@ -97,7 +97,7 @@ What the tables hold beyond the rows above; the reasons are in research.md, "Cho
 | Key | Type | TTL | Content |
 |---|---|---|---|
 | `room:{matchId}` | string | 15 s, renewed every 5 s | `nodeId` holding the room (FR-023). |
-| `m:{matchId}:pending` | hash seat → JSON `{action, cmdId, step, at}` | deadline + 10 min | Accepted, unresolved submissions (FR-022), fed again as `submit` inputs after `resumeHost`. |
+| `m:{matchId}:pending` | hash: field `{seat}:{n}` → JSON `{action, cmdId, step, at}`, one per accepted revision in the order accepted, and field `#seq` holding the counter `n` (review of PR #51) | deadline + 10 min; moved to the reopened decision's deadline + 10 min after a refeed | Accepted, unresolved submissions (FR-022), every revision fed again as `submit` inputs in order after `resumeHost`, so a resent older revision can't undo a later one. |
 | `rl:code:{userId}` / `rl:code:ip:{ip}` | token bucket | 1 min | Code lookups (FR-003), through 003's rate limiter (keys hashed as it does). |
 | the limiter's bucket for room creation | token bucket | 1 h | 10 rooms an hour per identity. |
 | `ticket:{sha256 of the ticket}` | string | 30 s | `{ userId, matchId }` for one upgrade; deleted when used (protocol contract, section 2). The ticket itself is never stored. |
