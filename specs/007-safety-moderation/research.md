@@ -46,7 +46,7 @@ Phase 0 of the plan. Versions and API names are confirmed at install time; nothi
 ## R8. Privacy and terms
 
 - **Decision**: Markdown sources under `apps/web/src/lib/legal/{privacy,terms}/vN.md` rendered server-side; `policy_versions` and `policy_acceptances` tables; a blocking notice before the next rated match after a new terms version.
-- **Open**: applicable privacy law is marked for the owner in the spec (FR-028); the minimum age is asked once, in 003 FR-030, and FR-027 refers to it. The texts need a lawyer's review before launch.
+- **Decided by Mihailo on 2026-12-18**: the applicable privacy law is the EU's GDPR and California's CCPA (FR-028); the minimum age is 16 (003 FR-030, to which FR-027 refers). The texts need a lawyer's review before launch.
 
 ## R10. Automated play (spec US7)
 

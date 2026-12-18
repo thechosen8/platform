@@ -56,7 +56,7 @@ Re-check as built (T046, 2026-12-17, lead, at the end of wave 6): every principl
 | V | Settled Once, Recomputable Forever | Pass | The host persists a step before it sends it and saves each leave at once; `initialState` and `applyStep` rebuild a match from its config and steps, and "replay equals live" is tested. Refbid version 1 is frozen by golden replays, and the registry is keyed by game and rules version. Settlement itself is 005; this feature hands over the same result on every retry. |
 | VI | Original Work Only | Pass | `bun run originality` passes on the game's files. Refbid and the prototype are registered with `audience: 'tools'`, so neither is offered to players. |
 | VII | Small, Portable, Explicit | Pass | The engine has no dependency; the tests of the engine, the kit, the registry, refbid and the simulator, and the simulator itself, run on Bun and on Node in CI. Both entries of Complexity Tracking still hold: `packages/engine-testkit` is its own package, and `tools/sim` still has the balance simulator beside `match.ts` until 008 moves the game fully onto the contract. |
-| VIII | Players First | Pass | A player who runs out of time, never shows up or leaves is played on by the stand-in bot, so no match stalls; the scripted lifecycle cases cover each path. Six owner questions on leaving, cancelling, reclaiming and timeouts are open on issue #7; the recommended behaviour is what is built. |
+| VIII | Players First | Pass | A player who runs out of time, never shows up or leaves is played on by the stand-in bot, so no match stalls; the scripted lifecycle cases cover each path. The six owner questions on leaving, cancelling, reclaiming and timeouts (issue #7) were decided by Mihailo on 2026-12-18 as built. |
 
 ## Project Structure
 

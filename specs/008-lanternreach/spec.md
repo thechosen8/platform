@@ -217,7 +217,7 @@ The game looks like a strategy game rather than a casual one. The board reads as
 - **FR-004**: Every table MUST have a guild in every seat RULES.md defines; seats without a human are played by bots.
 - **FR-005**: Orders MUST be secret until the Tide resolves; players, spectators and bots MUST see only whether another seat has locked in, never what it ordered.
 - **FR-006**: The planning time, the longer first planning time and early resolution when every human has locked in MUST follow RULES.md.
-- **FR-007**: A player who misses the planning time MUST have their guild played by the platform's stand-in for that Tide, with control returned from the next Tide once they take the seat back (004). (002 and 004 first said the timed-out Tide gets the game's default, a pass: open owner question 6 on issue #7; the stand-in applies until decided.)
+- **FR-007**: A player who misses the planning time MUST have their guild played by the platform's stand-in for that Tide, with control returned from the next Tide once they take the seat back (004). (002 and 004 first said the timed-out Tide gets the game's default, a pass; Mihailo decided for the stand-in on 2026-12-18, issue #7 question 6.)
 - **FR-008**: The match's secret randomness MUST stay hidden from everyone until the match ends.
 - **FR-009**: Every published rules version MUST stay loadable so its matches replay forever; tuning changes MUST be published as new rules versions. RULES.md drafts are not rules versions: the draft current when the game is first published on the platform (draft 3 today, or a later draft if tuning continues) becomes rules version 1 at that moment, and from then on every change to a rule or number creates a new version.
 - **FR-010**: The final places MUST follow RULES.md's ranking, including shared places for full ties.
@@ -254,7 +254,7 @@ The game looks like a strategy game rather than a casual one. The board reads as
   - the defensive (brace-only) bot wins under 5% of its matches;
   - one strong bot among seven standard bots wins at least 25% of its matches with an average place of 3.5 or better;
   - one weak bot among seven standard bots has an average place of 6.5 or worse;
-  - the rank correlation with the final standing is at least 0.2 for the standing at Bell 2, and between 0.4 and 0.75 for the standing at Bell 4;
+  - the rank correlation with the final standing is at least 0.2 for the standing at Bell 2, judged on a field of mixed strength (strong, standard and weak bots together), and between 0.4 and 0.75 for the standing at Bell 4, judged on equal (all-standard) bots. Decided by Mihailo on 2026-12-18, with no rule change: with evened bots the Bell 2 figure is low because equal players give early standings little to separate, not because early play does not matter;
   - the leader changes in the last Tide in at most 25% of matches;
   - at least 20% of guilds in the bottom half of the standing at Bell 4 finish in the top half;
   - the average final Glow of 1st place is at most 3.0 times that of 8th place;
@@ -342,5 +342,5 @@ The game looks like a strategy game rather than a casual one. The board reads as
 - One pace (the planning time in RULES.md) and one rating pool for the game at launch.
 - RULES.md may keep changing as drafts until the game is published on the platform; only then does a draft become rules version 1 (FR-009).
 - The ladder bots stay measurement and reference tools unless the owner later decides to offer difficulty levels; that would be a separate decision with its own requirements (for example how a stronger bot in a rated match affects ratings).
-- The rule options that are off in the base game (the Tailwind, a heavier final Bell, more Tides per Bell) are not offered at launch, except as part of the long-match preset if its tuning chooses them (FR-046, FR-047). A casual mode that switches some of them on is an open question in RULES.md; if the owner adopts it, it gets its own rules parameters, its own balance report and its own rating treatment, decided then.
+- The rule options that are off in the base game (the Tailwind, a heavier final Bell, more Tides per Bell) are not offered at launch, except as part of the long-match preset if its tuning chooses them (FR-046, FR-047). Lanternreach has no casual mode at launch (decided by Mihailo on 2026-12-18); one that switches some of these options on can be proposed again after the beta, and would then get its own rules parameters, its own balance report and its own rating treatment.
 - The board's tablet and desktop layout and reading rule numbers from the match's parameters (FR-018b, FR-018c) come from the owner's first feedback and are being built in the interface round in progress on 2026-12-17.

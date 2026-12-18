@@ -91,7 +91,7 @@ Feature 002 is complete and 003 has its auth core and guests, so the details the
 
 - **Decision**: Entries the registry offers to players (`offeredGames()`, 002's `GameEntry.audience`), in their newest rules version. `ROOM_TOOL_GAMES=1` also admits entries registered for tools. The development Compose file, the tests and the acceptance check set it; production does not.
 - **Rationale**: The reference game is a test fixture (`audience: 'tools'`), and M3's acceptance check plays it. Without the setting no room could be made until 008 registers the finished game; with it always on, a fixture would be offered on the live site.
-- **Open for the owner**: whether the live site offers the reference game between M3 and Lanternreach's publication. Recommendation: no. Recorded on the feature's issue.
+- **Decided by Mihailo on 2026-12-18**: the live site never offers the reference game to players.
 
 ## R16. Match ids
 

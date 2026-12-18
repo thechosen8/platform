@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -33,5 +33,5 @@
 
 - **No implementation details**: the spec names no product, framework or language. It does use operational concepts the feature is about (HTTPS, certificate, container health check, lockfile, two runtimes "named in the constitution"), because the actors are developers and an operator. Judged acceptable for an infrastructure feature.
 - **Non-technical stakeholders**: fails by nature. The readers are the owner acting as operator and future developers; the stories are written for them in plain language, but a non-technical reader would not follow FR-009 (import rules). Left as is.
-- **NEEDS CLARIFICATION**: one marker remains, FR-027: where off-server backup copies are stored and who pays. This is the owner's decision (cost and vendor choice). The plan keeps the copy step pluggable so everything else can be built first. SC-001's "a backup restores" can be met with on-server backups; FR-027 and Story 5 scenario 1 stay open until the copy target exists.
+- **NEEDS CLARIFICATION**: the one marker, FR-027 (where off-server backup copies are stored), was decided by Mihailo on 2026-12-18: S3-compatible object storage at a different company from the VPS provider. The copy step stays pluggable; Story 5 scenario 1 is met once that storage is set up on the real server.
 - Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`. The two open items above are accepted for planning: one is inherent to the feature, the other is an owner decision recorded in research R8.

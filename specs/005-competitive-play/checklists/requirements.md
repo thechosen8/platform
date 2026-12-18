@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,7 +31,7 @@
 
 ## Notes
 
-- One marker remains, FR-031 (leaderboard order: shown number vs. cautious estimate). It is a product decision for the owner. The plan proceeds with option B (cautious estimate) as the default because the reviewed plan's stored `ordinal` column exists for it; option A changes one index and one sort.
+- The one marker, FR-031 (leaderboard order), was decided by Mihailo on 2026-12-18: the cautious estimate (option B), with the usual rating shown.
 - "Requirements are testable": FR-020 depends on a calibration whose target is SC-007; the target numbers in SC-003, SC-004 and SC-007 are proposals recorded under Assumptions.
 - "No implementation details": the spec names no library or storage. It mentions the Elo rating by name because players know it, and explains the multiplayer method in player terms; the concrete model and mapping are in plan.md.
 - SC-001 is the M4 acceptance check from the reviewed plan.

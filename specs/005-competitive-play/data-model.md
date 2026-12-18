@@ -29,7 +29,7 @@ Pools are per game, mode and pace, never per table size.
 | last_played_at | timestamptz | null until the first rated match |
 | frozen | boolean | default false; set by 007 rating freeze |
 
-Indexes: PK `(user_id, pool_id)`; `(pool_id, ordinal DESC) WHERE provisional = false`; `(pool_id, display DESC) WHERE provisional = false` (only if the owner picks FR-031 option A).
+Indexes: PK `(user_id, pool_id)`; `(pool_id, ordinal DESC) WHERE provisional = false`. No index on `display`: leaderboards are ordered by `ordinal` (FR-031, decided 2026-12-18).
 
 ## RatingEvent (`rating_events`)
 

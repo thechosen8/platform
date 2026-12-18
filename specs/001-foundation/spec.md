@@ -151,7 +151,7 @@ Every night the database is backed up automatically, and a copy is kept off the 
 **Backups and restore**
 
 - **FR-026**: The database MUST be backed up automatically every night as a consistent snapshot.
-- **FR-027**: Backups MUST be kept for 7 daily and 4 weekly generations on the server, and each backup MUST also be copied to [NEEDS CLARIFICATION: where should off-server backup copies be stored (for example a second server, an object-storage bucket from a named provider, or the owner's own machine), and who pays for it?].
+- **FR-027**: Backups MUST be kept for 7 daily and 4 weekly generations on the server, and each backup MUST also be copied off the server, to S3-compatible object storage at a different company from the VPS provider (for example Backblaze B2 or Cloudflare R2). Decided by Mihailo on 2026-12-18.
 - **FR-028**: Every backup MUST carry a checksum, and listing backups MUST show date, size and whether the checksum verifies.
 - **FR-029**: The operator MUST be able to restore any listed backup with one documented command; the command MUST refuse to restore into a non-empty database unless explicitly overridden.
 - **FR-030**: A restore drill MUST run automatically at least weekly: restore the latest backup into a scratch database, verify the migration history and per-table row counts against the values recorded at backup time, record the result, and remove the scratch database.

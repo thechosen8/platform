@@ -43,7 +43,7 @@ Make matches playable live. The server gains a `MatchRoom` shell around 002's pu
 | VII | Small, Portable, Explicit | Pass | Runtime-specific WebSocket code stays in 001's adapter; no room framework; one node at launch (R1, R3). |
 | VIII | Players First | Pass | Autopilot, bot takeover and no-show handling keep tables moving; keyboard, 44 px targets, symbols with colour, reduced motion; no free-text chat for guests and none at all until the owner decides (FR-016, FR-028, FR-030). |
 
-Post-design re-check (after Phase 1): unchanged. Chat content is gated on the spec's open question; until answered, only quick phrases ship, which keeps principle VIII satisfied either way.
+Post-design re-check (after Phase 1): unchanged. Chat content: quick phrases only until moderation exists (Mihailo, 2026-12-18), which keeps principle VIII satisfied.
 
 Re-check when the feature was tasked (2026-12-17, lead): unchanged, against 002 as built. The protocol contract is now version 1 and carries the host's messages unchanged, so principle II rests on the host's own tests plus the leak inspector here. Principle III gained a rule: a room is made only for an entry offered to players, or for a tool entry when `ROOM_TOOL_GAMES` is set (R15), and a game's interface is reached through its own entry point of the registry (R17). Principle VI: the reference game stays a fixture and is not offered on the live site unless the owner decides otherwise.
 

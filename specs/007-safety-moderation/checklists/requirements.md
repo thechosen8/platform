@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [ ] Success criteria are technology-agnostic (no implementation details)
@@ -31,7 +31,7 @@
 
 ## Notes
 
-- One marker remains, a legal decision for the owner: FR-028 (applicable privacy law). The minimum age is no longer asked here; FR-027 refers to 003 FR-030, where the owner answers it once (working default: at least 16). The plan proceeds; the launch gate in quickstart step 5 blocks public launch until FR-028 and 003 FR-030 are answered.
+- The one marker, FR-028 (applicable privacy law), was decided by Mihailo on 2026-12-18: the EU's GDPR and California's CCPA. The minimum age is asked once, in 003 FR-030, decided the same day: at least 16. The launch gate in quickstart step 5 still needs the lawyer's review of the texts.
 - Implementation detail, accepted on purpose: FR-030 to FR-032 and SC-001 to SC-003 name a server size (4 virtual CPUs, 8 GB), memory growth and a "primary" and "fallback runtime". These come verbatim from the reviewed plan's M6 acceptance check, which the spec must contain; the runtimes are not named in the spec. The three items above stay unchecked to make this visible.
 - FR-020 says "hashed network prefix and device identifier": a privacy requirement (what may be stored), not a design choice.
 - FR-016 numbers are the launch values from the architecture draft.

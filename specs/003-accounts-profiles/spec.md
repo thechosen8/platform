@@ -39,11 +39,11 @@ A visitor creates an account with an email address, a password and a handle, acc
 
 **Acceptance Scenarios**:
 
-1. **Given** a visitor on the sign-up page, **When** they submit a valid email, a password of at least 8 characters, an available handle and accept the terms, **Then** an account is created, they are signed in, and a verification email is sent.
+1. **Given** a visitor on the sign-up page, **When** they submit a valid email, a password of at least 8 characters, an available handle and accept the terms, **Then** an account is created and a verification email is sent; nobody is signed in by the sign-up, and the person signs in afterwards with the password, so the answer is the same for a new address and a registered one (FR-010; decided by Mihailo on 2026-12-18).
 2. **Given** an unverified account, **When** the player follows the verification link within 24 hours, **Then** the account is marked verified; **When** the link is older than 24 hours or already used, **Then** it is refused with an offer to send a new one.
 3. **Given** a sign-up or reset request for an email address, **When** the platform responds, **Then** the response is the same whether or not that address already has an account.
 4. **Given** a player who requests a password reset, **When** they follow the emailed link within 1 hour and set a new password, **Then** the new password works, the link cannot be used again, and all their other sessions are signed out.
-5. **Given** 5 failed sign-in attempts for one account or from one network address within a minute, **When** a 6th attempt is made, **Then** it is refused until the minute has passed.
+5. **Given** 5 failed sign-in attempts from one network address within a minute, or 5 for one account from one network address, or 20 for one account from all addresses, **When** another attempt is made in that minute, **Then** it is refused until the minute has passed (FR-011).
 
 ---
 
@@ -59,7 +59,7 @@ A guest who has been playing creates an account (with email and password, or wit
 
 1. **Given** a guest with recorded activity, **When** they complete sign-up from the guest session, **Then** the resulting account has the same identity (same internal id) and all recorded activity is still attached.
 2. **Given** a guest upgrading, **When** they choose a handle, **Then** the generated guest handle is replaced by the chosen one and the guest marker is removed.
-3. **Given** a guest upgrading with an email or social account that already belongs to an existing account, **When** they submit, **Then** the upgrade is refused with an explanation, and nothing is merged.
+3. **Given** a guest upgrading with an email or social account that already belongs to an existing account, **When** they submit, **Then** the upgrade is refused with an explanation that the address or provider account already has an account, and nothing is merged. Attempts are limited to 5 a minute per guest and per network address, and refusals to 20 an hour per network address (decided by Mihailo on 2026-12-18 to keep it as built).
 
 ---
 
@@ -118,12 +118,13 @@ A player downloads a copy of all personal data the platform holds about them in 
 ### Edge Cases
 
 - Two people choose the same handle at the same moment: one succeeds, the other is told it was just taken.
-- Handles that differ only in letter case, or that look alike through Unicode tricks: handles are limited to ASCII letters, digits, `_` and `-`, so look-alikes cannot occur; case-insensitive uniqueness prevents the rest.
+- Handles that differ only in letter case, or that look alike through Unicode tricks: handles are limited to ASCII letters, digits, `_` and `-`, so Unicode look-alikes cannot occur; case-insensitive uniqueness prevents the rest.
+- Handles that differ only by look-alike ASCII characters (`Alice` and `AIice`, `adm1n` and `admin`, `rnod` and `mod`) count as the same handle: a small fixed folding set (for example `I`, `l` and `1`; `O` and `0`; `rn` and `m`) is applied when checking whether a handle is taken, reserved or held (FR-020). Decided by Mihailo on 2026-12-18; it ships before the first real accounts exist.
 - A guest clears browser storage: the guest identity is lost (there is no way to recover it); the guest prompt explains this before they play.
 - A guest inactive for 90 days: the guest identity is deleted; their match results stay under an anonymous placeholder.
 - A guest chooses a handle while upgrading: this is their first choice of handle, so the 30-day limit on changes (FR-021) starts only with a later change. An account can never take a handle that starts with `guest-` (engineering, 2026-12-17).
 - Verification email never arrives: the player can request a new one at most once per minute; the latest link invalidates earlier ones.
-- A player changes their email address: the new address must be verified before it replaces the old one; the old address is notified of the change.
+- A player changes their email address: the change asks for the current password; the new address must be verified before it replaces the old one; the old address is notified of the change, and the notice shows the new address masked (for example `j***@e***.com`), not in full (both decided by Mihailo on 2026-12-18).
 - A provider returns no email address (possible with Discord): the account is still created, verified by the provider; password reset is unavailable until an email is added and verified.
 - A session cookie is stolen: the player can sign out all other sessions from settings; password reset does this automatically.
 - Deletion requested while the player is in a running match (once 004 exists): the seat is handed to a bot as a forfeit and deletion proceeds.
@@ -146,9 +147,10 @@ A player downloads a copy of all personal data the platform holds about them in 
 - **FR-006**: Visitors MUST be able to create an account with email, password and handle, after accepting the current terms and privacy policy; the accepted versions and time MUST be recorded.
 - **FR-007**: Passwords MUST be at least 8 and at most 128 characters, with no other composition rules, and MUST be stored only as a slow, salted hash.
 - **FR-008**: The platform MUST send a verification email on sign-up and on email change; verification links MUST expire after 24 hours, be single-use, and be invalidated by a newer link. Resending MUST be limited to once per minute.
-- **FR-009**: Players MUST be able to reset a forgotten password through an emailed single-use link that expires after 1 hour; a successful reset MUST end all other sessions.
-- **FR-010**: Responses to sign-up, sign-in and reset requests MUST NOT reveal whether an email address has an account.
-- **FR-011**: Sign-in attempts MUST be limited to 5 per minute per account and per network address.
+- **FR-009**: Players MUST be able to reset a forgotten password through an emailed single-use link that expires after 1 hour; a successful reset MUST end all other sessions, and so MUST every password change (decided by Mihailo on 2026-12-18).
+- **FR-010**: Responses to sign-up, sign-in and reset requests MUST NOT reveal whether an email address has an account. A sign-up signs nobody in. A sign-up with a registered address mails that address's owner a notice, at most once an hour per address. Sign-up is limited to 5 an hour per network address; reset requests to 5 an hour per network address and 3 an hour per account (all decided by Mihailo on 2026-12-18, as built). A guest saving progress is the one exception: FR-019 tells the guest that the address has an account.
+- **FR-011**: Failed sign-in attempts MUST be limited to 5 a minute from each network address, 5 a minute for each account from each network address, and 20 a minute for each account from all addresses together, so that a stranger alone cannot lock someone out of their account. Decided by Mihailo on 2026-12-18, replacing 5 a minute for the account in all.
+- **FR-011a**: While the store that counts these limits is down, guest creation, sign-in, saving a guest's progress and resending mail MUST be refused rather than allowed uncounted (decided by Mihailo on 2026-12-18, as built).
 - **FR-012**: Visitors MUST be able to sign up and sign in with Google and with Discord; accounts created this way MUST be marked verified.
 - **FR-013**: The platform MUST NOT link a provider account to an existing account automatically; linking MUST happen only from the signed-in account's settings.
 - **FR-014**: Players MUST be able to list, add and remove sign-in methods; removing the last remaining method MUST be refused.
@@ -163,7 +165,7 @@ A player downloads a copy of all personal data the platform holds about them in 
 
 **Handles and profiles**
 
-- **FR-020**: Handles MUST be 3-20 characters of ASCII letters, digits, `_` and `-`, start with a letter, be unique regardless of letter case, and not be on a reserved list maintained by the platform.
+- **FR-020**: Handles MUST be 3-20 characters of ASCII letters, digits, `_` and `-`, start with a letter, be unique regardless of letter case and of look-alike characters, and not be on a reserved list maintained by the platform. Look-alikes are folded by a small fixed set (for example `I`, `l` and `1`; `O` and `0`; `rn` and `m`) before a handle is checked against taken, reserved and held handles (decided by Mihailo on 2026-12-18; it must ship before the first real accounts exist).
 - **FR-021**: Handles MUST be changeable at most once every 30 days; a handle released by a change or by account deletion MUST NOT be available to others for 90 days.
 - **FR-022**: Each account MUST have a public profile page at an address containing its handle, matched regardless of letter case, showing handle, optional display name (1-32 characters), generated avatar, join date and verified status.
 - **FR-023**: Profile pages MUST be complete without JavaScript, MUST include a page title and description for search engines and link previews, and MUST return a "not found" status for unknown, guest or deleted handles.
@@ -176,7 +178,7 @@ A player downloads a copy of all personal data the platform holds about them in 
 - **FR-027**: Players MUST be able to delete their account after re-confirming their password or provider sign-in within the last 5 minutes.
 - **FR-028**: Deletion MUST end all sessions immediately, remove email, password hash, sign-in methods, display name and profile at once, and replace the player in match results with an anonymous placeholder that keeps results and rating history intact (constitution V).
 - **FR-029**: The platform MUST have a privacy policy page and a terms page, readable without JavaScript and linked from sign-up and from every page footer.
-- **FR-030**: Account creation MUST be limited to people of at least [NEEDS CLARIFICATION: minimum age for an account (for example 13, or 16 to avoid parental-consent rules in some EU countries), and whether sign-up asks for a birth date or only a "I am at least N" confirmation].
+- **FR-030**: Account creation MUST be limited to people of at least 16 (decided by Mihailo on 2026-12-18). Sign-up asks for an "I am at least 16" confirmation and stores when it was given; no birth date is asked for or stored.
 
 **Email**
 

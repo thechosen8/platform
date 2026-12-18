@@ -35,7 +35,7 @@ Gains and losses are shown with sign and word, never with colour alone (principl
 
 ## Leaderboard eligibility
 
-`provisional = false AND games >= minGamesLeaderboard AND last_played_at > now() − activityDays`. Order: `ordinal DESC, display DESC, user_id` (default, FR-031 option B) or `display DESC, ordinal DESC, user_id` (option A).
+`provisional = false AND games >= minGamesLeaderboard AND last_played_at > now() − activityDays`. Order: `ordinal DESC, display DESC, user_id` (FR-031, the cautious estimate, decided by Mihailo on 2026-12-18).
 
 ## Changing the mapping
 

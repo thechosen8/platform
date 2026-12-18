@@ -196,7 +196,7 @@ The operator can recompute every rating of a game from the stored match results,
 **Leaderboards**
 
 - **FR-030**: Each rating pool MUST have a public leaderboard of established players (not provisional, at least a minimum number of rated matches, and at least one rated match within the activity window).
-- **FR-031**: [NEEDS CLARIFICATION: Should the leaderboard order follow the shown rating number exactly (A), or follow a cautious estimate that ranks steady performers above lucky streaks but can occasionally place a player with a slightly lower shown number above one with a higher number (B)? The architecture draft implies B.]
+- **FR-031**: Leaderboards MUST be ordered by the cautious estimate (the rating minus its uncertainty), so steady performers rank above lucky streaks; the rating shown to players stays the usual number. A player with a slightly lower shown rating can therefore stand above one with a higher one. Decided by Mihailo on 2026-12-18.
 - **FR-032**: A leaderboard MUST reflect rating changes within one refresh interval (60 seconds by default) and MUST render without client-side scripting.
 - **FR-033**: The platform MUST keep a weekly snapshot of each leaderboard so past standings can be shown.
 

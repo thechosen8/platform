@@ -2,7 +2,7 @@
 
 **Feature**: 002-engine-core | **Version**: 1 | **Date**: 2026-12-17
 
-**Status: version 1, published by the lead on 2026-12-17.** It replaces draft v0. Games and platform features build against it; later changes are additive (constitution III). Six owner questions on leaving, cancelling, reclaiming and timeouts are open on issue #7; until Mihailo answers, the recommended behaviour written here applies. What changed from v0, and why, is listed in [section 12](#12-what-changed-from-draft-v0).
+**Status: version 1, published by the lead on 2026-12-17.** It replaces draft v0. Games and platform features build against it; later changes are additive (constitution III). The six owner questions on leaving, cancelling, reclaiming and timeouts (issue #7) were decided by Mihailo on 2026-12-18, each as written here. What changed from v0, and why, is listed in [section 12](#12-what-changed-from-draft-v0).
 
 The types live in `packages/engine/src/contract.ts`. The engine package has no third-party dependencies. The match host that calls these functions is specified in [match-state-machine.md](./match-state-machine.md).
 
@@ -412,7 +412,7 @@ Corrections to v0 beyond the notes:
 8. **`MatchConfig` carries no user ids** and no stored public seed. The host needs to know only whether a seat is a human or which bot it is; the public seed is derived when needed.
 9. **Wording.** v0 described two turn styles by naming existing games. Those names are removed.
 
-Changed on the day of publication (2026-12-17, lead), before anything was built against version 1: a player who runs out of time is played by the stand-in in that same decision, and `defaultAction` is only the fallback for a failing bot (sections 4 and 7). The specs disagreed on this (002 and 004: default action; 008 FR-007: stand-in), so it is owner question 6 on issue #7.
+Changed on the day of publication (2026-12-17, lead), before anything was built against version 1: a player who runs out of time is played by the stand-in in that same decision, and `defaultAction` is only the fallback for a failing bot (sections 4 and 7). The specs disagreed on this (002 and 004: default action; 008 FR-007: stand-in), so it was owner question 6 on issue #7; Mihailo kept the stand-in on 2026-12-18.
 Clarified when the first engine code was reviewed (2026-12-17, lead, additive): `deriveSeed` refuses domain 0, and arguments outside the definitions throw (section 5); `checkOutcome` has four refusal codes (section 8); `finalPlacements` is listed among the engine functions (section 2).
 
 Settled when the match host was reviewed (2026-12-17, lead, additive): `checkConfig` never throws and refuses with one of ten codes, checked in this order: `CONFIG_SHAPE`, `CONFIG_VERSION`, `CONFIG_GAME`, `CONFIG_SEATS`, `CONFIG_TEAMS`, `CONFIG_BOTS`, `CONFIG_OPTIONS`, `CONFIG_CLOCK`, `CONFIG_SEED`, `CONFIG_SETTINGS`. It accepts any clock whose values are in range (a preset is what a lobby offers, not a limit of the engine) and any key of the entry's `bots` as `standInBot` (a shell normally copies the entry's). A leave record now also says whether the player had acted (`Leave.acted`, host contract section 2); `finalPlacements` still needs only `seat` and `step`.

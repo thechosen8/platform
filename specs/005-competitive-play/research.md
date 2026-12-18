@@ -14,7 +14,7 @@ Phase 0 of the plan. Versions and API names below are to be confirmed at install
 - **Decision**: shown = `round(1500 + 40 × (mu − 25))`; provisional while `sigma > σ_prov`; `ordinal = mu − 3·sigma` stored. Details in [contracts/rating-display.md](./contracts/rating-display.md).
 - **Rationale**: Players know 1500-centred Elo numbers. Showing a mean-based number means a player's rating does not rise merely because the platform becomes more certain, which would happen if the shown number were the ordinal.
 - **Alternatives considered**: showing the ordinal scaled (rises with match count alone; confusing); showing `mu` and `sigma` (not understood by players).
-- **Open**: leaderboard order (FR-031). Default until the owner answers: rank by `ordinal` among established players, which is what the reviewed plan's stored `ordinal` column exists for, and show the shown rating beside it. If the owner picks option A, the index changes to `(pool_id, display DESC)` and `ordinal` stays stored for analysis.
+- **Decided by Mihailo on 2026-12-18**: leaderboard order (FR-031) is by `ordinal` among established players, and the usual shown rating is displayed beside it.
 
 ## R3. Calibrating the provisional threshold
 

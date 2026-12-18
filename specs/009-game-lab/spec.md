@@ -140,7 +140,7 @@ A member sees all their proposals in one place: each version, its status (checki
 
 **Submission and the automated gate**
 
-- **FR-009**: Only accounts that the platform allows to submit (see Open decision 3) MUST be able to submit proposals, and each account MUST be limited to a number of submissions per month (recommended: 3), counting new versions of an existing proposal as submissions.
+- **FR-009**: Only verified accounts older than 30 days with no moderation action in the last 90 days MUST be able to submit proposals, and each account MUST be limited to 3 submissions a month, counting new versions of an existing proposal as submissions (Decision 3, Mihailo, 2026-12-18).
 - **FR-010**: A submitted proposal MUST be stored unchanged, with its version number, its submitter and the time, and MUST never be changed afterwards; a fix is a new version.
 - **FR-011**: The platform MUST never run proposal code on the servers that host live matches, accounts or data. Proposal code MUST run only in an isolated sandbox with no network access, no access to the platform's data or secrets, and fixed limits on run time, memory, processor and disk.
 - **FR-012**: The sandbox MUST run every kit check again, plus a 10,000-match balance run, and MUST produce a report that says for each check whether it passed and, if not, why; a run stopped by a limit MUST say which limit.
@@ -177,7 +177,7 @@ A member sees all their proposals in one place: each version, its status (checki
 
 **Terms and records**
 
-- **FR-031**: Before their first submission, a member MUST accept the contributor terms (see Open decision 2); the accepted version and time MUST be recorded with each submission.
+- **FR-031**: Before their first submission, a member MUST accept the contributor terms (Decision 2: the contributor keeps ownership and grants CHOSEN8 a perpetual licence to run and change the game, and is credited as its author); the accepted version and time MUST be recorded with each submission.
 - **FR-032**: Every status change of a proposal MUST be recorded with its time and, where a person made it, who and why, so that a proposal's history can be read in full.
 
 ### Key Entities
@@ -204,17 +204,18 @@ A member sees all their proposals in one place: each version, its status (checki
 - **SC-007**: No lab match ever changes a rating, badge or leaderboard.
 - **SC-008**: Within 6 months of the lab opening, at least one community game is promoted to a full game.
 
-## Open decisions for the owner
+## Decisions of the owner
 
-These follow Mihailo's approval of 2026-12-17 and need his choice before the parts that depend on them are built. The recommendations are used as working assumptions until then.
+Mihailo decided these on 2026-12-18, after his approval of the feature on 2026-12-17.
 
-1. **Publishing the engine contract and the kit.** The platform's repository is private with all rights reserved, so outsiders cannot build against it today. Recommended: publish the engine contract, the kit and the reference game as a separate public package under a permissive licence, and keep the platform itself private. If not published, the kit goes only to invited contributors under an agreement.
-2. **Contributor terms.** Who owns a submitted game (a transfer of rights, or a licence to the platform), how creators are credited, and whether they share in any revenue. Needs legal advice before the lab opens. Recommended: contributors grant the platform a perpetual, worldwide licence to host, change and offer their game, keep their authorship and are credited by name; any revenue share is decided before the lab opens.
-3. **Who may submit.** Recommended: accounts with a verified email address, older than 30 days and in good standing (no moderation action in the last 90 days), at most 3 submissions a month.
+1. **Publishing the engine contract and the kit.** The engine contract, the game kit and the reference game are published as a separate public package or repository under a permissive licence (MIT or Apache-2.0, chosen at publication). The platform itself stays private with all rights reserved.
+2. **Contributor terms.** Contributors keep ownership of a submitted game and grant CHOSEN8 a perpetual licence to run and change it. They are credited as its authors. Any revenue share is decided before the lab opens, and the terms get legal advice before the lab opens.
+3. **Who may submit.** Accounts with a verified email address, older than 30 days and with no moderation action in the last 90 days, at most 3 submissions a month.
 
 ## Assumptions
 
-- The kit and the automated gate are built after live play (feature 004, milestone M3), because lab games run on live play. The Game lab, ratings and promotion come after safety and moderation (feature 007, M6) and after Lanternreach's closed beta (M7), because the lab hosts other people's content in front of players.
+- The kit and the automated gate are built after live play (feature 004, milestone M3), because lab games run on live play.
+- **Prerequisite (Mihailo, 2026-12-18): a card game prototype on the engine contract.** Before the lab invites outside developers, and after M3, the team prototypes a small original card game on the engine contract: players take turns, hands are hidden, and there is an out-of-turn call window that uses `resolveWhen: 'any'`. It is rules, a bot and simulator runs only, registered for tools only like the reference game, and never offered to players. It proves that the contract and the kit carry a kind of game unlike Lanternreach and the reference game before outsiders depend on them. It uses no name, term or rules text from an existing card game. The Game lab, ratings and promotion come after safety and moderation (feature 007, M6) and after Lanternreach's closed beta (M7), because the lab hosts other people's content in front of players.
 - The engine contract version 1 is enough for most turn-based and simultaneous-turn games; the lab never changes the engine for one game. Offering a game only in the lab needs one additive change to the registry entry's `audience` (today `'players' | 'tools'`), made by the lead.
 - The kit's checks are the platform's own: the property kit, the simulator, the originality list and the import rules of features 001 and 002, packaged for outside use, so a game that passes them locally is judged by the same rules in the sandbox.
 - The sandbox and the lab's match servers can run on the same kind of host as the platform but are separated from it; how they are separated is a planning choice.

@@ -16,7 +16,7 @@ Elo updates two players from one win, loss or draw. A table here ends in a ranki
 |---|---|---|
 | Shown rating | `round(1500 + 40 × (mu − 25))` | The one number on profiles, match pages, leaderboards. New players show 1500. |
 | Provisional | `sigma > σ_prov` (calibrated, see research R3) | Shows the "?" mark; excludes from leaderboards. |
-| Ordinal | `mu − 3 × sigma`, stored in `ratings.ordinal` | Cautious estimate; leaderboard order if the owner picks option B of FR-031. |
+| Ordinal | `mu − 3 × sigma`, stored in `ratings.ordinal` | Cautious estimate; the leaderboard order (FR-031, decided by Mihailo on 2026-12-18). |
 | Shown change | `display_after − display_before` | "+14" after a match. |
 
 Bots are removed and human places closed up before `rate` is called (FR-021). The scale factor 40 makes one default `sigma` (8.33) equal to about 333 shown points, so a new player's plausible range (±3 sigma) is roughly 500-2500. How far an established rating moves per match is measured in the calibration run (R3), not assumed. The constants are pinned per `algo_version`; changing them is a recompute (FR-023).

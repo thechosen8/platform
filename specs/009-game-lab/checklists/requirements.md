@@ -32,5 +32,5 @@
 ## Notes
 
 - The Model Context Protocol is named because the owner asked for it: it is what the feature offers, not a choice of how to build it. TypeScript and the registry's `audience` field appear only in Assumptions, as constraints inherited from the engine contract.
-- Three owner decisions (publishing the contract and kit, contributor terms, who may submit) are recorded as open decisions with recommendations rather than as clarification markers; the recommendations are the working assumptions. They are also listed in the roadmap's decisions table.
+- Three owner decisions (publishing the contract and kit, contributor terms, who may submit) were decided by Mihailo on 2026-12-18 and are recorded in the spec's "Decisions of the owner", with a card game prototype as a prerequisite in Assumptions.
 - Ready for `/speckit-plan` when its turn comes (after M3 for the kit and the gate).

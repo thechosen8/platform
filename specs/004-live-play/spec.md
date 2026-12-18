@@ -44,7 +44,7 @@ Each player sees how much time they and everyone else have left for the current 
 **Acceptance Scenarios**:
 
 1. **Given** a running decision, **When** players look at the clocks, **Then** the remaining time shown on each screen is within 0.5 seconds of the server's deadline.
-2. **Given** a player's turn time and bank run out, **When** the deadline passes, **Then** the stand-in bot moves for that seat in this decision, and all players see a "timed out" mark on that seat. (Stand-in or the game's default move: open owner question 6 on issue #7; the stand-in applies until decided.)
+2. **Given** a player's turn time and bank run out, **When** the deadline passes, **Then** the stand-in bot moves for that seat in this decision, and all players see a "timed out" mark on that seat. (The stand-in, not the game's default move: decided by Mihailo on 2026-12-18, issue #7 question 6.)
 3. **Given** a player whose device clock is wrong by minutes, **When** they play, **Then** their clocks are still correct.
 
 ---
@@ -120,7 +120,7 @@ Anyone with the room link can watch a match if the host allows spectators. Spect
 
 ### User Story 7 - Talk during a match (Priority: P5)
 
-Players in a match can send messages to the table, and spectators can talk among themselves in a separate channel that players do not see. At this milestone, messages are limited to [NEEDS CLARIFICATION: is free-text chat allowed in private rooms before blocking, reporting and moderation exist (006, 007), or only a fixed set of quick phrases such as "Good luck", "Well played", "One moment"? The constitution forbids public chat before moderation; whether private-room chat counts as public is the owner's call.].
+Players in a match can send messages to the table, and spectators can talk among themselves in a separate channel that players do not see. At this milestone, messages are limited to a fixed set of quick phrases such as "Good luck", "Well played", "One moment", in private rooms too, until blocking, reporting and moderation exist (006, 007). Decided by Mihailo on 2026-12-18.
 
 **Why this priority**: The channel is a hook that 006 builds on; it is not needed to play.
 
@@ -240,4 +240,4 @@ Players in a match can send messages to the table, and spectators can talk among
 - Spectators in private rooms default to allowed; the host may turn them off before the start.
 - Rated matches do not exist until 005; the 2-round spectator delay is implemented and tested now with a match flagged as rated in tests.
 - The lobby (seating, bots, start) is handled here, and the finished seat list is handed to 002's state machine at start.
-- The reference game is a test fixture, registered for tools and not offered to players (002). In development, in the tests and in the acceptance check a server setting admits it; on the live site a room can be made only for a game offered to players, so until Lanternreach is published (008) the live site has no game to make a room for. Whether the live site should offer the reference game in between is an open owner question on the feature's issue; the recommendation is no.
+- The reference game is a test fixture, registered for tools and not offered to players (002). In development, in the tests and in the acceptance check a server setting admits it; on the live site a room can be made only for a game offered to players, so until Lanternreach is published (008) the live site has no game to make a room for. The live site never offers the reference game to players (decided by Mihailo on 2026-12-18).

@@ -338,4 +338,4 @@ T024 games/refbid/ui   T025 registry ./ui   T026 the match shell
 - Tests use made-up identities and hands; no real address, token or secret in a fixture or in test output (AGENTS.md, Privacy).
 - Heavy runs on the shared development machine: at most two at once, Vitest with two workers, Playwright with one; check free RAM first; stop every server, browser and container a check started and remove its volumes.
 - Never `bunx` or `npx`; the repository's scripts only.
-- Free-text chat, the stand-in against the default move on a timeout, and whether the live site offers the reference game are open owner questions; what is built follows the recommendations in spec.md and research.md.
+- Free-text chat, the stand-in against the default move on a timeout, and whether the live site offers the reference game were decided by Mihailo on 2026-12-18 as built: quick phrases only until moderation exists, the stand-in plays the decision, and the live site never offers the reference game.

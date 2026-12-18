@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -33,7 +33,7 @@
 
 - **Implementation details**: the spec says "connection", "server process" and "cache" in a few requirements (FR-014, FR-019, FR-023, Assumptions) because reconnect and restart behaviour are the feature; no product, protocol library or language is named. FR-014's 16 KB limit and FR-019's 20-second liveness interval are numbers from the input, kept because they are testable.
 - **Stakeholders**: stories 1-7 are written as player experiences; requirements FR-008 to FR-023 are more technical but each maps to an observable behaviour.
-- **NEEDS CLARIFICATION**: one marker, in User Story 7 (referenced by FR-029): whether free-text chat is allowed in private rooms before blocking, reporting and moderation exist. Owner's decision under constitution VIII. Until answered, the plan ships quick phrases only.
+- **NEEDS CLARIFICATION**: the one marker, in User Story 7 (referenced by FR-029), was decided by Mihailo on 2026-12-18: quick phrases only in private rooms too until moderation exists.
 - **SC-001 to SC-003** together are the M3 acceptance check from the plan.
 - **Native-app readiness**: FR-014 (origin allow-list) and FR-014a (cookie or token) and FR-014b (language-neutral schemas) are constraints added after review so a later store app is not blocked.
-- Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`. The open item has a safe default and does not block planning.
+- Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`. No item is open.

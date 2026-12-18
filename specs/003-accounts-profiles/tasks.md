@@ -221,12 +221,26 @@ description: "Task list for 003-accounts-profiles"
 ## Phase 9: Polish & Cross-Cutting Concerns
 
 - [ ] T067 ⚑ Ask first. Add 003's environment variables to the table in `specs/001-foundation/contracts/operations.md` section 2 (the lead adds the variables of T006 when wave 1 merges, since some are required from then on; this task checks the table against the final `env.ts`)
-- [ ] T068 When the owner answers spec FR-030 (minimum age), record the dated decision in `specs/003-accounts-profiles/spec.md` FR-030 and research R9, set the `MIN_ACCOUNT_AGE` default in `apps/server/src/env.ts`, and adjust the sign-up wording; no other code change is expected. Until then the default `16` applies and this task is not a blocker
+- [ ] T068 When the owner answers spec FR-030 (minimum age), record the dated decision in `specs/003-accounts-profiles/spec.md` FR-030 and research R9, set the `MIN_ACCOUNT_AGE` default in `apps/server/src/env.ts`, and adjust the sign-up wording; no other code change is expected. Until then the default `16` applies and this task is not a blocker. Mihailo decided 16 on 2026-12-18, recorded in spec FR-030 and research R9; the `MIN_ACCOUNT_AGE` default is already `16`, so what is left is to check the sign-up page's wording against FR-030
 - [ ] T069 [P] Timing checks: guest under 3 s (SC-003), email sign-up and verification under 3 minutes (SC-004), profile readable within 1 s on a throttled mobile profile (SC-006), recorded in the milestone PR
 - [ ] T070 Measure email delivery (95% within 1 minute, SC-005) against the provider the owner chooses; blocked on that choice (research R5)
 - [ ] T071 Run quickstart sections B-F for real and record the acceptance check (SC-001, SC-002) in the milestone PR
 - [ ] T072 Re-run the plan's Constitution Check and update `specs/003-accounts-profiles/plan.md` if anything changed
 - [ ] T073 Stop the development stack, remove its volumes, Mailpit data and test OAuth sessions
+
+---
+
+## Phase 10: Owner decisions of 2026-12-18
+
+**Goal**: Build the three decisions of Mihailo of 2026-12-18 (issue #8, research.md D8) that change code already built: look-alike handles fold together, the email-change notice masks the new address, and a stranger alone cannot lock an account by wrong passwords.
+
+**Wave**: one wave, listed by the lead on [#8](https://github.com/thechosen8/platform/issues/8), in one PR of its own (T074 changes a migration and T076 the sign-in limits, so the lead reviews the PR alone). T074 must merge before the first real accounts exist.
+
+- [ ] T074 ⚑ Ask first. Fold look-alike characters in handles (spec FR-020, edge case "look-alike ASCII characters"; research.md D8). Add `handleFoldKey(handle)` beside `handleKey` in `packages/platform/src/handles/format.ts`: lower case, then a small fixed folding set (`i`, `l`, `1` to one character; `o` and `0` to one; `rn` to `m`; `vv` to `w`), written out in one table and recorded in `specs/003-accounts-profiles/research.md`; any further pair the implementer proposes is named in the PR for the lead to accept. Use it wherever a handle is checked as taken, reserved or held: `handleSkeleton` and `isReservedHandle` in `packages/platform/src/handles/reserved.ts` (fold the reserved lists the same way, and strip trailing digits before folding so `admin1` and `adm1n` are both still refused), `decideHandleClaim` in `packages/platform/src/handles/validate.ts`, holds in `packages/platform/src/handles/holds.ts`, the claims in `packages/platform/src/auth/handle-claim.ts`, `packages/platform/src/profiles/update.ts` and `packages/platform/src/privacy/delete.ts`. In the database, uniqueness moves to the folded key so two claims at the same moment cannot both pass: a folded column on `profiles` (a generated column or one the platform writes; record the choice in research.md) with a unique index, and the hold keyed by the folded handle, in `packages/db/src/schema/profiles.ts`, with one migration in `packages/db/drizzle/` and a test that ties the SQL folding to `handleFoldKey`, as `schema-parity.test.ts` ties `HANDLE_PATTERN`. There are no real accounts yet, so the migration needs no merging rule: it refuses to proceed, naming how many profiles collide (no handle or address in the message), if two existing handles or two holds fold to the same key. Tests: `packages/platform/test/handles/validate.test.ts`, `reserved.test.ts` and `holds.test.ts` (`AIice` is taken when `Alice` exists, `adm1n`, `Adrnin` and `rnod` are reserved, a held `lumen_fox` also holds `Iumen_fox` for everyone but the one who released it, a handle that folds to no other stays free), `packages/db/test/accounts-schema.int.test.ts` (the index refuses `AIice` beside `Alice`, also inserted at the same moment; the migration stops on a colliding pair), and `apps/server/test/profiles/update.int.test.ts` (a change to a look-alike of another player's handle answers `HANDLE_TAKEN`)
+- [ ] T075 [P] Show the new address masked in the email-change notice to the old address (research.md D8; spec edge case "A player changes their email address"): `newAddressInNotice` in `packages/platform/src/mail/templates.ts` keeps the first character of the local part and of the domain's first label, replaces the rest of each with `***`, and keeps the top-level domain (`jane@example.com` gives `j***@e***.com`), in both the text and the HTML part. Tests in `packages/platform/test/mail/templates.test.ts` (the masked form for short and long parts and for a domain with several labels; the full new address appears in neither part) and, where it reads the notice, `apps/server/test/auth/email-change.int.test.ts`
+- [ ] T076 [P] ⚑ Ask first; touches the rate-limit logic, the lead's to review. Wrong-password limits (spec FR-011, Story 2 scenario 5; research.md D8): failed attempts are limited to 5 a minute per client address (`signIn`, unchanged), 5 a minute per account from each client address (`signInAccountFromAddress`), and 20 a minute per account in all (`signInAccount`, from 5), in `DEFAULT_LIMITS` in `packages/platform/src/ratelimit.ts`, with its comment brought up to date. Check that the routes in `apps/server/src/routes/auth.ts` that take only `signInAccount` (a wrong current password on a password change and on an email change) also take `signInAccountFromAddress`, so 5 wrong passwords from one address still stop that address; update research.md "Sign-in limits" and `specs/003-accounts-profiles/contracts/http-api.md` where they name the numbers. Tests in `packages/platform/test/ratelimit.test.ts` and `apps/server/test/auth/enumeration-and-limits.int.test.ts`: the 6th failed attempt on one account from one address is refused; from a second address the same account can still be tried; the 21st failed attempt on one account across addresses in a minute is refused, the right password included; a password change and an email change count in the same buckets
+
+**Checkpoint**: The three decisions are built; handles are folded before any real account exists.
 
 ---
 
@@ -243,12 +257,13 @@ description: "Task list for 003-accounts-profiles"
 - **US5 (Phase 7)**: after Phase 2; its guest-upgrade test needs US3.
 - **US6 (Phase 8)**: after Phase 2; T058 reuses the test-only table from T041 (US3).
 - **Polish (Phase 9)**: after all stories, except T068 (whenever the owner answers) and T070 (when the provider is chosen).
+- **Owner decisions (Phase 10)**: after Phase 8; independent of wave 6 (US5) except that T074 and wave 6's `/welcome` handle choice both reach the handle claim, so whichever merges second takes the other in. T074 must merge before the first real accounts exist (before the run on the real server opens sign-up to anyone).
 
 ### Within Each User Story
 
 - Tests first, failing before implementation.
 - Server routes before the pages that call them.
-- T012 and T025 both edit `apps/server/src/middleware/session.ts`; T024 and T037 both edit `apps/server/src/routes/auth.ts`; T026, T049 and T063 all edit `apps/server/src/routes/me.ts`; `apps/web/src/routes/settings/account/` is edited by T040, T056 and T065. Do these in order, not in parallel.
+- T012 and T025 both edit `apps/server/src/middleware/session.ts`; T024, T037 and T076 all edit `apps/server/src/routes/auth.ts`; T026, T049 and T063 all edit `apps/server/src/routes/me.ts`; `apps/web/src/routes/settings/account/` is edited by T040, T056 and T065. Do these in order, not in parallel.
 
 ### Parallel Opportunities
 

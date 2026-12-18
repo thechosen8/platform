@@ -71,7 +71,7 @@ The user id is a public identifier: it is the default `avatar_seed` and 004 broa
 | `handle_changed_at` | timestamptz, nullable | Next change allowed 30 days after. |
 | `terms_version`, `privacy_version` | text, nullable | Versions accepted at sign-up or upgrade. |
 | `terms_accepted_at` | timestamptz, nullable | |
-| `age_confirmed_at` | timestamptz, nullable | Pending spec FR-030. |
+| `age_confirmed_at` | timestamptz, nullable | When the "at least 16" confirmation was given (spec FR-030, decided 2026-12-18). |
 | `last_seen_at` | timestamptz, not null | Drives guest expiry after 90 days (FR-005). Written at most once an hour per identity, on a request with a session, without the request waiting for it; so it can be up to two hours behind the last request, and a failed write is only logged. Indexed (`profiles_last_seen_at_idx`) for the guest expiry. |
 | `created_at` | timestamptz, not null | Shown as join date. |
 

@@ -14,7 +14,7 @@ Turn the current npm workspace (Lanternreach rules core, bots, simulator, demo) 
 
 **Primary Dependencies**: Hono with `@hono/node-server` and `@hono/node-ws` for Node; Drizzle ORM and Drizzle Kit with the `postgres` driver; `ioredis`; Zod; dependency-cruiser; ESLint; Vitest; SvelteKit (skeleton only). All versions confirmed at install time.
 
-**Storage**: PostgreSQL (source of truth; only the migration ledger exists after this feature), Redis (cache; reachability only in this feature), a Docker volume for backups plus an off-server copy target (owner to choose).
+**Storage**: PostgreSQL (source of truth; only the migration ledger exists after this feature), Redis (cache; reachability only in this feature), a Docker volume for backups plus an off-server copy target: S3-compatible object storage at a different company from the VPS provider (Mihailo, 2026-12-18, FR-027).
 
 **Testing**: Vitest (Node, two workers) for unit tests; server integration tests run the server as a subprocess on Bun and Node; dependency-cruiser and ESLint as checks; a Compose smoke test in the nightly workflow; a manual run of the quickstart for the acceptance check.
 

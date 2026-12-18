@@ -220,7 +220,7 @@ Before launch, the operator proves that one server of the planned size carries t
 - **FR-025**: Sign-up MUST record the accepted terms version; after a new version, a signed-in player MUST accept it before their next rated match.
 - **FR-026**: The privacy policy MUST describe every category of personal data stored (account, sessions, hashed network and device signals, coarse interaction evidence and reference-bot agreement in rated matches, chat, reports, match history), why, and for how long, and MUST link to account deletion and data export (003).
 - **FR-027**: The privacy policy and terms MUST state the minimum age for accounts decided under 003 FR-030 (the owner's decision is asked there once; its working default is at least 16), and the sign-up age check of 003 MUST be described in the privacy policy.
-- **FR-028**: The privacy policy and data handling MUST satisfy [NEEDS CLARIFICATION: which jurisdictions' privacy law the operator must follow (for example EU GDPR, UK GDPR, others), which decides the legal bases, the contact for data requests and whether a representative is needed].
+- **FR-028**: The privacy policy and data handling MUST satisfy the EU's GDPR and California's CCPA (decided by Mihailo on 2026-12-18). These decide the legal bases, the contact for data requests and whether a representative is needed.
 - **FR-029**: Reports, evidence snapshots and the action log MUST be kept for 1 year after closing, then deleted; hashed network and device signals for 90 days after last use.
 
 **Capacity and runtime fallback**

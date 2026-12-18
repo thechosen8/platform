@@ -58,7 +58,7 @@ Record each as passed in the admin settings before `chat.lobby.public` can be sw
 - [ ] Reports from message, profile and match work; snapshots survive deletion and renaming.
 - [ ] Moderation panel: every action, reversal and expiry checked; log append-only.
 - [ ] Word filter, report button on every message, first-match rule, guest phrases.
-- [ ] Privacy and terms pages live, readable without scripting, acceptance recorded; lawyer review done; FR-028 and the minimum age (003 FR-030, referenced by FR-027) answered by the owner.
+- [ ] Privacy and terms pages live, readable without scripting, acceptance recorded; lawyer review done; the texts written for FR-028 (GDPR and CCPA) and the minimum age of 16 (003 FR-030, referenced by FR-027), both decided by Mihailo on 2026-12-18.
 - [ ] Account deletion and data export (003) work end to end.
 - [ ] Load, soak and switch drill passed (steps 3 and 4).
 - [ ] Automated-play checks passed (step 2a); terms forbid automated play and move-by-move assistance in rated matches; privacy policy discloses interaction evidence and agreement analysis.

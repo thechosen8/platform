@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -32,8 +32,8 @@
 ## Notes
 
 - **Implementation details**: Google and Discord are named because they are product decisions in the input, not implementation choices. FR-016 describes cookie properties ("cannot be read by page scripts", "only over HTTPS") as security requirements rather than naming mechanisms; judged acceptable.
-- **NEEDS CLARIFICATION**: one marker, FR-030: minimum age for an account and how it is confirmed. This affects privacy obligations and is the owner's decision. Research R9 uses an "at least 16" confirmation as a provisional default so work is not blocked.
+- **NEEDS CLARIFICATION**: the one marker, FR-030 (minimum age), was decided by Mihailo on 2026-12-18: at least 16, confirmed by an "I am at least 16" box.
 - **SC-001 and SC-002** together are the M2 acceptance check from the plan.
 - **Scope note**: account deletion appears in the plan's M6 row as well; the spec states in Assumptions that this feature builds it and M6 hardens it.
 - **Native-app readiness**: FR-032 and FR-033 are constraints added after review so a later store app is not blocked; Sign in with Apple and in-app deletion apply only when a store app is made.
-- Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`. The open item is an owner decision with a provisional default.
+- Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`. No item is open.
